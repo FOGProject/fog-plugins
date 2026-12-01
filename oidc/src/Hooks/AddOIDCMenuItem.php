@@ -80,19 +80,19 @@ class AddOIDCMenuItem extends \FOG\Base\Hook
     {
         // Provider groups are a node of their own, so they need their own
         // Export entry. FOGPage::export() is inherited and works for any
-        // node; what the core menu builder keys off ($foglang[$refNode]) has
-        // no entry for a plugin node, so without this the page exists and is
-        // permission-gated but nothing links to it.
+        // node; the core menu builder only adds Export/Import for the core
+        // nodes it names, so without this the page exists and is
+        // permission-gated but nothing links to it. Each label is one whole
+        // msgid: a translated verb glued to a translated noun cannot be
+        // translated in a language that inflects or reorders.
         if ($arguments['node'] == self::GROUP_NODE) {
-            $arguments['menu']['export'] = self::$foglang['Export']
-                . ' ' . _('Groups');
+            $arguments['menu']['export'] = _('Export Groups');
             return;
         }
         if ($arguments['node'] != $this->node) {
             return;
         }
-        $arguments['menu']['export'] = self::$foglang['Export']
-            . ' ' . _('Providers');
+        $arguments['menu']['export'] = _('Export Providers');
     }
     /**
      * Sets the menu item into the menu.
