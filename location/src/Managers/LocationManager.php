@@ -290,7 +290,7 @@ class LocationManager extends \FOG\Base\FOGManagerController
         return '<select class="form-control" name="storagenodeprotocol" '
             . 'id="storagenodeprotocol">'
             . '<option value="">- '
-            . self::$foglang['PleaseSelect']
+            . _('Please select an option')
             .' -</option>'
             . ob_get_clean()
             . '</select>';

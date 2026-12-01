@@ -107,20 +107,21 @@ class AddLDAPMenuItem extends \FOG\Base\Hook
     {
         // Directory groups are a node of their own, so they need their own
         // Export entry. FOGPage::export() is inherited and works for any
-        // node; what the core menu builder keys off ($foglang[$refNode])
-        // has no entry for a plugin node, so without this the page exists
-        // and is permission-gated but nothing links to it.
+        // node; the core menu builder only adds Export/Import for the core
+        // nodes it names, so without this the page exists and is
+        // permission-gated but nothing links to it. Each label is one whole
+        // msgid: a translated verb glued to a translated noun cannot be
+        // translated in a language that inflects or reorders.
         if ($arguments['node'] == self::GROUP_NODE) {
-            $arguments['menu']['export'] = self::$foglang['Export']
-                . ' ' . _('LDAP Groups');
+            $arguments['menu']['export'] = _('Export LDAP Groups');
             return;
         }
         if ($arguments['node'] != $this->node) {
             return;
         }
         $arguments['menu']['globalsettings'] = _('Global Options');
-        $arguments['menu']['export'] = self::$foglang['Export'] . ' ' . _('LDAP');
-        $arguments['menu']['import'] = self::$foglang['Import'] . ' ' . _('LDAP');
+        $arguments['menu']['export'] = _('Export LDAP');
+        $arguments['menu']['import'] = _('Import LDAP');
     }
     /**
      * Sets the menu item into the menu
