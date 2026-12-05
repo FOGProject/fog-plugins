@@ -85,6 +85,48 @@ class CaponeTasking extends \FOG\Base\FOGBase
         );
     }
     /**
+     * The storage node FOS reads one Capone image from, or null to skip it.
+     *
+     * The image id lets the core's image deploy policy steer the pick
+     * (fogproject#2429): under Require Verified only a node with a verified
+     * copy is offered, and a group with none throws DeployRefused. That image
+     * is then left out of the listing, as an image with no valid node already
+     * is, rather than handed to FOS from an unverified copy. FOS reads the
+     * answer as base64 lines and cannot show a reason, so the reason goes to
+     * the server's error log.
+     *
+     * Capone hands FOS the node, so it checks the final node, as every core
+     * hand-off does: a listener of the core's OPTIMAL_STORAGE_NODE event can
+     * replace the node after the filter.
+     *
+     * A core without the policy ignores the extra argument, has no
+     * DeployPolicy to call, and picks as before. The classes are named as
+     * strings so the plugin loads on such a core.
+     *
+     * @param object $Image the image
+     *
+     * @return object|null
+     */
+    public static function nodeFor($Image)
+    {
+        try {
+            $StorageNode = $Image
+                ->getStorageGroup()
+                ->getOptimalStorageNode((int)$Image->get('id'));
+            $policy = 'FOG\Util\DeployPolicy';
+            if ($StorageNode && method_exists($policy, 'assertNodeVerified')) {
+                $policy::assertNodeVerified($Image, $StorageNode);
+            }
+            return $StorageNode;
+        } catch (\Exception $e) {
+            if (is_a($e, 'FOG\Exception\DeployRefused')) {
+                error_log('FOG Capone: ' . $e->getMessage());
+                return null;
+            }
+            throw $e;
+        }
+    }
+    /**
      * Initializes the Capone tasking class.
      *
      * @return void
@@ -111,11 +153,10 @@ class CaponeTasking extends \FOG\Base\FOGBase
                     foreach ($capones as &$Capone) {
                         $Image = new \FOG\Items\Image($Capone->imageID);
                         $OS = $Image->getOS();
-                        $StorageNode = $Image
-                            ->getStorageGroup()
-                            ->getOptimalStorageNode();
+                        $StorageNode = self::nodeFor($Image);
                         if (!$Image->isValid()
                             || !$OS->isValid()
+                            || !$StorageNode
                             || !$StorageNode->isValid()
                         ) {
                             continue;
