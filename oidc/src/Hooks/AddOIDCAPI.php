@@ -60,10 +60,41 @@ class AddOIDCAPI extends \FOG\Base\Hook
         parent::__construct();
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
+            ['API_CLASS_POLICY', 'declareClassPolicy'],
             ['API_SENSITIVE_FIELDS', 'declareSensitiveFields'],
             ['OIDC_EXPORT_ITEMS', 'stripClientSecret'],
             ['CUSTOMIZE_DT_COLUMNS', 'customizeDT']
         ]);
+    }
+    /**
+     * Declares the policy of the two REST classes that match no permission
+     * node.
+     *
+     * 'oidcidentity' links an OIDC subject to a FOG account, and whoever
+     * holds the link signs in as that account. So it is admin-only, with
+     * full create, update and delete: an administrator linking an account
+     * is a legitimate action, and anyone else doing it is an escalation.
+     *
+     * 'oidcusergrant' is the ledger of what this plugin granted to each
+     * user. Only this plugin writes it, at sign in. It is a REST class so
+     * DELETEMASS_API can name it as a removeItems target, not so a caller
+     * can write it. So it is admin-only, and read and delete only.
+     *
+     * An older core ignores this event. The classes then stay admin-only,
+     * log the "not mapped" warning on every request, and keep full CRUD.
+     *
+     * @param mixed $arguments The arguments to modify.
+     *
+     * @return void
+     * @see https://github.com/FOGProject/fog-plugins/issues/56
+     */
+    public function declareClassPolicy($arguments)
+    {
+        $arguments['policies']['oidcidentity'] = ['adminOnly' => true];
+        $arguments['policies']['oidcusergrant'] = [
+            'adminOnly' => true,
+            'readDeleteOnly' => true
+        ];
     }
     /**
      * Declares the client secret as something the API must never emit.

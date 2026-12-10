@@ -1,0 +1,126 @@
+<?php
+/**
+ * The LDAP and OIDC plugins declare the policy of the REST classes that match
+ * no permission node (#56).
+ *
+ * `ldapusergrant`, `oidcidentity` and `oidcusergrant` are REST classes so
+ * DELETEMASS_API can name them as removeItems targets. None of them matches a
+ * permission node, so core fell back to "administrators only" and logged
+ * "API class is not mapped to a permission node" on every request. The
+ * plugins now say what they mean through API_CLASS_POLICY:
+ *
+ *   - oidcidentity: admin-only, full create, update and delete. Linking an
+ *     account is an administrator's action. Whoever holds a link signs in as
+ *     that account, so write access to it is an escalation path.
+ *   - oidcusergrant, ldapusergrant: admin-only AND read-and-delete-only. The
+ *     ledger of what a plugin granted is written only by the plugin, at sign
+ *     in, so no create or update route has a legitimate caller.
+ *
+ * Driven against the real hook classes, with core's Hook stubbed. The hook
+ * is called the way core calls it: the policy array arrives by reference.
+ *
+ * Usage: php tests/rest-classes-declare-their-policy.test.php
+ * Exit status 0 = pass, 1 = fail.
+ *
+ * PHP version 7.4+
+ *
+ * @category Tests
+ * @package  FOGProject
+ * @author   Tom Elliott <tommygunsster@gmail.com>
+ * @license  http://opensource.org/licenses/gpl-3.0 GPLv3
+ * @link     https://fogproject.org
+ */
+
+$root = dirname(__DIR__);
+require $root . '/tests/stubs/fog-stubs.php';
+require $root . '/ldap/src/Hooks/AddLDAPAPI.php';
+require $root . '/oidc/src/Hooks/AddOIDCAPI.php';
+
+$fails = [];
+
+/**
+ * What a plugin hook declares, and the classes it adds to validClasses.
+ *
+ * @param object $hook the hook
+ *
+ * @return array [policies, validClasses, registeredEvents]
+ */
+$declared = function ($hook) {
+    $policies = [];
+    $hook->declareClassPolicy(['policies' => &$policies]);
+    $valid = [];
+    $hook->injectAPIElements(['validClasses' => &$valid]);
+    $events = array_map(
+        function ($pair) {
+            return $pair[0];
+        },
+        $hook->registered
+    );
+    return [$policies, $valid, $events];
+};
+
+$ldap = $declared(new \FOG\Plugins\LDAP\Hooks\AddLDAPAPI());
+$oidc = $declared(new \FOG\Plugins\OIDC\Hooks\AddOIDCAPI());
+
+$expect = [
+    'ldap' => [
+        $ldap,
+        ['ldapusergrant' => ['adminOnly' => true, 'readDeleteOnly' => true]]
+    ],
+    'oidc' => [
+        $oidc,
+        [
+            'oidcidentity' => ['adminOnly' => true],
+            'oidcusergrant' => ['adminOnly' => true, 'readDeleteOnly' => true]
+        ]
+    ]
+];
+foreach ($expect as $plugin => $row) {
+    list($got, $want) = $row;
+    if ($got[0] !== $want) {
+        $fails[] = "$plugin declares " . json_encode($got[0])
+            . ', expected ' . json_encode($want);
+    }
+    if (!in_array('API_CLASS_POLICY', $got[2], true)) {
+        $fails[] = "$plugin does not register the API_CLASS_POLICY event, so "
+            . 'core never asks it and the declaration is dead';
+    }
+    // A declaration for a class the plugin does not add is a typo that the
+    // core silently accepts.
+    foreach (array_keys($want) as $class) {
+        if (!in_array($class, $got[1], true)) {
+            $fails[] = "$plugin declares a policy for '$class', which it does "
+                . 'not add to validClasses';
+        }
+    }
+}
+
+// The three classes of the issue are the whole set the plugins add that match
+// no permission node. 'ldapgroup' and 'oidcgroup' match their own node, and
+// the *association classes match by their suffix, so they stay as they are.
+$mustDeclare = ['ldapusergrant', 'oidcidentity', 'oidcusergrant'];
+$all = array_merge(array_keys($ldap[0]), array_keys($oidc[0]));
+sort($all);
+if ($all !== $mustDeclare) {
+    $fails[] = 'the plugins declare ' . json_encode($all) . ', expected '
+        . json_encode($mustDeclare);
+}
+
+// The grant ledgers are never writable over REST. oidcidentity is the only
+// one an administrator may write.
+foreach (['ldapusergrant' => $ldap, 'oidcusergrant' => $oidc] as $class => $d) {
+    if (true !== ($d[0][$class]['readDeleteOnly'] ?? false)) {
+        $fails[] = "$class must be read-and-delete-only: only the plugin "
+            . 'writes the ledger of what it granted';
+    }
+}
+if (isset($oidc[0]['oidcidentity']['readDeleteOnly'])) {
+    $fails[] = 'oidcidentity must keep create and update for administrators';
+}
+
+if ($fails) {
+    fwrite(STDERR, "FAIL:\n  - " . implode("\n  - ", $fails) . "\n");
+    exit(1);
+}
+echo "ok  rest classes declare their policy\n";
+exit(0);
