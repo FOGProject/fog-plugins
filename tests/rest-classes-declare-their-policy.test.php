@@ -50,13 +50,10 @@ $declared = function ($hook) {
     $hook->declareClassPolicy(['policies' => &$policies]);
     $valid = [];
     $hook->injectAPIElements(['validClasses' => &$valid]);
-    $events = array_map(
-        function ($pair) {
-            return $pair[0];
-        },
-        $hook->registered
-    );
-    return [$policies, $valid, $events];
+    // The [event, method] pairs, so the method name is checked and not only
+    // the event: core calls the method it was registered with.
+    $events = $hook->registered;
+    return [$policies, $valid, $events, $hook];
 };
 
 $ldap = $declared(new \FOG\Plugins\LDAP\Hooks\AddLDAPAPI());
@@ -81,9 +78,24 @@ foreach ($expect as $plugin => $row) {
         $fails[] = "$plugin declares " . json_encode($got[0])
             . ', expected ' . json_encode($want);
     }
-    if (!in_array('API_CLASS_POLICY', $got[2], true)) {
-        $fails[] = "$plugin does not register the API_CLASS_POLICY event, so "
-            . 'core never asks it and the declaration is dead';
+    $pairs = array_values(
+        array_filter(
+            $got[2],
+            function ($pair) {
+                return 'API_CLASS_POLICY' === $pair[0];
+            }
+        )
+    );
+    if ($pairs !== [['API_CLASS_POLICY', 'declareClassPolicy']]) {
+        $fails[] = "$plugin registers " . json_encode($pairs) . ', expected '
+            . '[["API_CLASS_POLICY","declareClassPolicy"]], so core never '
+            . 'asks it or calls a method that does not exist';
+    }
+    foreach ($pairs as $pair) {
+        if (!method_exists($got[3], $pair[1])) {
+            $fails[] = "$plugin registers API_CLASS_POLICY for {$pair[1]}, "
+                . 'which is not a method of its hook';
+        }
     }
     // A declaration for a class the plugin does not add is a typo that the
     // core silently accepts.
