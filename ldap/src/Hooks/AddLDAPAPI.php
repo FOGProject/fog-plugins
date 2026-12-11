@@ -71,6 +71,7 @@ class AddLDAPAPI extends \FOG\Base\Hook
         // statement.
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
+            ['API_CLASS_POLICY', 'declareClassPolicy'],
             ['API_SENSITIVE_FIELDS', 'declareSensitiveFields'],
             ['CUSTOMIZE_DT_COLUMNS', 'customizeDT'],
             ['LDAP_EXPORT_ITEMS', 'stripBindPassword'],
@@ -164,6 +165,30 @@ class AddLDAPAPI extends \FOG\Base\Hook
             'formatter' => function ($d, $row) {
                 return LDAPGroup::serverLinkCell($d);
             }
+        ];
+    }
+    /**
+     * Declares the policy of the REST class that matches no permission node.
+     *
+     * 'ldapusergrant' is the ledger of what this plugin granted to each
+     * LDAP user. Only this plugin writes it, at sign in. It is a REST class
+     * so DELETEMASS_API can name it as a removeItems target, not so a caller
+     * can write it: a row there decides which roles an LDAP account holds,
+     * so write access to it is an escalation path. So it is admin-only, and
+     * read and delete only. An older core ignores this event. The class then
+     * stays admin-only, logs the "not mapped" warning on every request, and
+     * keeps its create and update routes.
+     *
+     * @param mixed $arguments The arguments to modify.
+     *
+     * @return void
+     * @see https://github.com/FOGProject/fog-plugins/issues/56
+     */
+    public function declareClassPolicy($arguments)
+    {
+        $arguments['policies']['ldapusergrant'] = [
+            'adminOnly' => true,
+            'readDeleteOnly' => true
         ];
     }
     /**
