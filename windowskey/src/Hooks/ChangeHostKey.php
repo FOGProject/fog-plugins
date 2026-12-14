@@ -85,15 +85,26 @@ class ChangeHostKey extends \FOG\Base\Hook
         if ($cnt !== 1) {
             return;
         }
-        $find = ['id' => $windowskeys];
-        $windowskeys = \FOG\Router\Route::getIds(
-            'windowskey',
-            $find,
-            'key'
-        );
+        // Read the key through the model. Route::getIds() refuses a
+        // sensitive field, and on the web SAPI that refusal exits 400 and
+        // ends deploy completion (fog-plugins#58).
+        $windowskey = $this->loadKey(array_shift($windowskeys));
         $productKey = trim(
-            array_shift($windowskeys)
+            \FOG\Plugins\WindowsKey\Items\WindowsKey::decodeStoredKey(
+                $windowskey->get('key')
+            )
         );
         $arguments['Host']->set('productKey', $productKey)->save();
+    }
+    /**
+     * Loads the Windows key model. A seam, so a test can supply the model.
+     *
+     * @param mixed $id The Windows key id.
+     *
+     * @return \FOG\Plugins\WindowsKey\Items\WindowsKey
+     */
+    protected function loadKey($id)
+    {
+        return new \FOG\Plugins\WindowsKey\Items\WindowsKey($id);
     }
 }

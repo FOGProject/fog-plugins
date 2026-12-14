@@ -90,6 +90,18 @@ namespace FOG\Base {
             return self::$settings[$key] ?? '';
         }
         /**
+         * FOGBase::aesdecrypt() returns its input when it holds no "|", which
+         * is every plain key. That is the one behavior the stub keeps.
+         *
+         * @param string $encdata the stored value
+         *
+         * @return string
+         */
+        public static function aesdecrypt($encdata)
+        {
+            return $encdata;
+        }
+        /**
          * Never reached: a test asserting on save() asserts on what it refuses.
          *
          * @return bool
@@ -445,6 +457,25 @@ namespace FOG\Router {
         public static function getList($class, $where = [])
         {
             return self::$lists[$class] ?? [];
+        }
+        /**
+         * Ids getIds() returns, keyed by class name.
+         *
+         * @var array
+         */
+        public static $ids = [];
+        /**
+         * Returns the ids a test put in $ids for the class.
+         *
+         * @param string $class the class name
+         * @param array  $where the conditions, ignored
+         * @param string $field the field, ignored
+         *
+         * @return array
+         */
+        public static function getIds($class, $where = [], $field = 'id')
+        {
+            return self::$ids[$class] ?? [];
         }
     }
 }
