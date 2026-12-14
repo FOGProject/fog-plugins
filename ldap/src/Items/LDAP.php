@@ -905,21 +905,11 @@ class LDAP extends \FOG\Base\FOGController
          * to run the main parsing checks.
          */
         if (!empty($bindDN)) {
-            /**
-             * Trims the bind pass.
-             */
-            $bindPass = trim($bindPass);
-            /**
-             * We need to decrypt the stored pass.
-             */
-            $bindPasstest = self::aesdecrypt($bindPass);
-            if ($test_base64 = base64_decode($bindPasstest)) {
-                if (mb_detect_encoding($test_base64, 'utf-8', true)) {
-                    $bindPass = $test_base64;
-                }
-            } elseif (mb_detect_encoding($bindPasstest, 'utf-8', true)) {
-                $bindPass = $bindPasstest;
-            }
+            // Core's strict decoder (in every core since 1.6.0): it trims,
+            // decrypts, and takes base64 only when it round-trips. The lenient
+            // base64_decode() turned a plain password such as "admin" into
+            // bytes the admin never typed (fog-plugins#61).
+            $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored($bindPass);
             /**
              * If no bind password return immediately
              */
@@ -1288,21 +1278,8 @@ class LDAP extends \FOG\Base\FOGController
          * to run the main parsing checks.
          */
         if ($useGroupMatch > 0 && !empty($bindDN)) {
-            /**
-             * Trims the bind pass.
-             */
-            $bindPass = trim($bindPass);
-            /**
-             * We need to decrypt the stored pass.
-             */
-            $bindPasstest = self::aesdecrypt($bindPass);
-            if ($test_base64 = base64_decode($bindPasstest)) {
-                if (mb_detect_encoding($test_base64, 'utf-8', true)) {
-                    $bindPass = $test_base64;
-                }
-            } elseif (mb_detect_encoding($bindPasstest, 'utf-8', true)) {
-                $bindPass = $bindPasstest;
-            }
+            // Core's strict decoder, as in getDisplayName() (fog-plugins#61).
+            $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored($bindPass);
             /**
              * If no bind password return immediately
              */
@@ -1456,21 +1433,8 @@ class LDAP extends \FOG\Base\FOGController
          * to run the main parsing checks.
          */
         if (!empty($bindDN)) {
-            /**
-             * Trims the bind pass.
-             */
-            $bindPass = trim($bindPass);
-            /**
-             * We need to decrypt the stored pass.
-             */
-            $bindPasstest = self::aesdecrypt($bindPass);
-            if ($test_base64 = base64_decode($bindPasstest)) {
-                if (mb_detect_encoding($test_base64, 'utf-8', true)) {
-                    $bindPass = $test_base64;
-                }
-            } elseif (mb_detect_encoding($bindPasstest, 'utf-8', true)) {
-                $bindPass = $bindPasstest;
-            }
+            // Core's strict decoder, as in getDisplayName() (fog-plugins#61).
+            $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored($bindPass);
             /**
              * If no bind password return immediately
              */

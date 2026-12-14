@@ -176,6 +176,15 @@ $bare = 'FCYMQXY6GT8YCBJBX39WXHMKV';
 if ($bare !== $decoder::decodeStoredKey($bare)) {
     $failures[] = "decodeStoredKey('$bare') does not return the plain key";
 }
+// Base64 of a key, as older rows hold it, still decodes (fog-plugins#61).
+if ($plain !== $decoder::decodeStoredKey(base64_encode($plain))) {
+    $failures[] = 'decodeStoredKey() does not decode base64 of a key';
+}
+// A value that is not base64 comes back as typed. A lenient base64_decode()
+// read "admin" as three bytes of valid UTF-8 (fog-plugins#61).
+if ('admin' !== $decoder::decodeStoredKey('admin')) {
+    $failures[] = "decodeStoredKey('admin') does not return 'admin'";
+}
 
 // Another class's grid is left alone.
 $other = [['db' => 'x', 'dt' => 'key']];
