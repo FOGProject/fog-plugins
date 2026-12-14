@@ -17,8 +17,9 @@
             {data: 'name'}, // 0
             {data: 'description'}, // 1
             {data: 'createdBy'}, // 2
-            {data: 'createdTime'}, // 3
-            {data: 'key'} // 4
+            {data: 'createdTime'} // 3
+            // No key column: the export drops every secret field, so the
+            // header row has four columns and the key is not in the rows.
         ],
         columnDefs: [
             {

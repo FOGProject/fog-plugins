@@ -212,16 +212,7 @@ class WindowsKeyManagement extends \FOG\Base\FOGPage
                 'key'
             ) ?: $this->obj->get('key')
         );
-        // For compatibility
-        $keytest = self::aesdecrypt($key);
-        $test_base64 = base64_decode($keytest);
-        $keyb64 = mb_detect_encoding($test_base64, 'utf-8', true);
-        $keyenc = mb_detect_encoding($keytest, 'utf-8', true);
-        if ($keyb64) {
-            $key = $test_base64;
-        } elseif ($keyenc) {
-            $key = $keytest;
-        }
+        $key = \FOG\Plugins\WindowsKey\Items\WindowsKey::decodeStoredKey($key);
         $key = self::productKeyMask($key);
 
         $labelClass = 'col-sm-3 col-form-label';

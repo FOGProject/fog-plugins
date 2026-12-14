@@ -5,7 +5,9 @@
         ],
         columns: [
             {data: 'mainlink'},
-            {data: 'key'}
+            // Core strips the real key from every list grid. This is the
+            // server-built masked value (last five characters).
+            {data: 'keymasked'}
         ],
         rowId: 'id',
         columnDefs: [

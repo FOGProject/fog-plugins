@@ -59,7 +59,92 @@ class AddWindowskeyAPI extends \FOG\Base\Hook
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
             ['API_SENSITIVE_FIELDS', 'declareSensitiveFields'],
+            ['CUSTOMIZE_DT_COLUMNS', 'customizeDT'],
         ]);
+    }
+    /**
+     * Adds the masked key column the list grid shows.
+     *
+     * Core strips every tier 1 and tier 2 field from a web list grid, and
+     * `key` is tier 2, so the grid can no longer read it. The grid reads
+     * `keymasked` instead: a value built here, on the server, from the last
+     * five characters of the key. The full key appears only on the key's
+     * own edit page, under its existing permission.
+     *
+     * The real `key` column stays in the list. WindowsKey_Report reads it
+     * through the same listem() call, and core's grid emitter is what strips
+     * it from the page.
+     *
+     * REST lists carry `keymasked` too, because listem() fires this event
+     * there. It is not secret. REST filter and sort reject it.
+     *
+     * 'nosearch' and 'noorder' are set by hand. Core flags those by `dt`
+     * name only, and `keymasked` is not a declared secret. Its `db` is the
+     * real key, so without the flags a column search would LIKE-match the
+     * real key and a sort would order by it. Either one is an oracle on a
+     * value the response never shows.
+     *
+     * @param mixed $arguments The arguments to modify.
+     *
+     * @return void
+     */
+    public function customizeDT($arguments)
+    {
+        if ($arguments['classname'] != $this->node) {
+            return;
+        }
+        foreach ($arguments['columns'] as $index => $column) {
+            if (($column['dt'] ?? '') !== 'key') {
+                continue;
+            }
+            // The real key column must not be orderable: a sort on it is an
+            // ordering oracle on a value the response never shows. Core gets
+            // the same fix in #2792; this is belt and braces for a core
+            // without it.
+            $arguments['columns'][$index]['noorder'] = true;
+            $arguments['columns'][] = [
+                'db' => $column['db'],
+                'dt' => 'keymasked',
+                'nosearch' => true,
+                'noorder' => true,
+                'formatter' => function ($d, $row) {
+                    $plain = \FOG\Plugins\WindowsKey\Items\WindowsKey::decodeStoredKey(
+                        $d
+                    );
+                    // A stored blob that decodes to nothing is not an empty
+                    // key: show the bullets, as for any other non-key.
+                    if ($plain === '' && (string)$d !== '') {
+                        return str_repeat('•', 5);
+                    }
+                    return static::maskKey($plain);
+                }
+            ];
+            return;
+        }
+    }
+    /**
+     * Masks a decoded key for the list grid.
+     *
+     * A valid product key (five groups of five letters or digits, joined by
+     * hyphens, any case) returns five bullets, a hyphen and the last five
+     * characters. Anything else returns the bullets only, so bytes that are
+     * not a real key are never shown. An empty key returns ''.
+     *
+     * @param mixed $key The decoded key.
+     *
+     * @return string
+     */
+    public static function maskKey($key)
+    {
+        $key = (string)$key;
+        if ($key === '') {
+            return '';
+        }
+        $bullets = str_repeat('•', 5);
+        if (!preg_match('/^[A-Z0-9]{5}(-[A-Z0-9]{5}){4}\z/i', $key)) {
+            return $bullets;
+        }
+        return $bullets . '-' . substr($key, -5);
     }
     /**
      * Classifies this plugin's two pattern-matching columns.
@@ -70,10 +155,9 @@ class AddWindowskeyAPI extends \FOG\Base\Hook
      * a direct single-entity GET included. It used to be in the ordinary
      * tier, which a single GET keeps, so any windowskey.view holder could
      * read one key at a time. Core moved host.productKey to 'always' for
-     * the same reason (GHSA-q38j-qx5x-w25v). The plugin's own pages are
-     * unaffected: they read the model directly, and the list grid is served
-     * by the web tier at ?node=windowskey&sub=list, not by the API emitter
-     * that strips.
+     * the same reason (GHSA-q38j-qx5x-w25v). The edit page is unaffected: it
+     * reads the model directly. The list grid at ?node=windowskey&sub=list
+     * is stripped too, so it shows customizeDT()'s `keymasked` column.
      *
      * windowskeyassociation.windowskeyID is the opposite case. It matches
      * Redaction::CREDENTIAL_PATTERN only because the word "key" is in the
