@@ -82,6 +82,16 @@ foreach ($files as $file) {
         }
         // A call to the PHP function: not a method, not a declaration.
         $prev = significant($tokens, $i, -1);
+        // `use function base64_decode as b64;` would hide every lenient call
+        // behind the alias, so the import itself is refused.
+        $before = $prev >= 0 ? significant($tokens, $prev, -1) : -1;
+        if ($prev >= 0 && is_array($tokens[$prev]) && T_FUNCTION === $tokens[$prev][0]
+            && $before >= 0 && is_array($tokens[$before]) && T_USE === $tokens[$before][0]
+        ) {
+            $failures[] = $file . ':' . $token[2]
+                . ' imports base64_decode; call it by name, with true';
+            continue;
+        }
         if ($prev >= 0 && is_array($tokens[$prev])
             && in_array($tokens[$prev][0], [T_FUNCTION, T_OBJECT_OPERATOR, T_DOUBLE_COLON], true)
         ) {
@@ -97,7 +107,8 @@ foreach ($files as $file) {
         $depth = 0;
         for ($j = $open; $j < count($tokens); $j++) {
             $text = is_array($tokens[$j]) ? $tokens[$j][1] : $tokens[$j];
-            if (in_array($text, ['(', '[', '{'], true)) {
+            // "${" and "#[" open a level that a plain "}" or "]" closes.
+            if (in_array($text, ['(', '[', '{', '${', '#['], true)) {
                 $depth++;
                 if (1 === $depth) {
                     continue;
