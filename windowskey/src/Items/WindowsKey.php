@@ -94,9 +94,15 @@ class WindowsKey extends \FOG\Base\FOGController
         if (self::_isKeyShape($keytest)) {
             return $keytest;
         }
-        // Rows from older releases may be base64 of the key.
-        $test_base64 = base64_decode($keytest);
-        if (mb_detect_encoding($test_base64, 'utf-8', true)) {
+        // Rows from older releases may be base64 of the key. Strict, with a
+        // round trip, as core's decoder does: a lenient base64_decode()
+        // reads almost any text as base64 (fog-plugins#61).
+        $test_base64 = base64_decode($keytest, true);
+        if (false !== $test_base64
+            && '' !== $test_base64
+            && base64_encode($test_base64) === $keytest
+            && mb_detect_encoding($test_base64, 'utf-8', true)
+        ) {
             return $test_base64;
         }
         if (mb_detect_encoding($keytest, 'utf-8', true)) {
