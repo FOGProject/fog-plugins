@@ -2,7 +2,7 @@
     $.registerListPage({
         columns: [
             {data: 'id'},
-            {data: 'token'},
+            {data: 'user'},
             {data: 'name'}
         ]
     });

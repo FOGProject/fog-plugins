@@ -123,7 +123,18 @@ class AddSlackAPI extends \FOG\Base\Hook
                 case 'token':
                     $arguments['columns'][] = [
                         'db' => $real,
-                        'dt' => $common,
+                        // The value is the Slack auth.test user name, not the
+                        // token. A 'token' key would collide with the field
+                        // the grid emitters always strip.
+                        'dt' => 'user',
+                        // The db column is still the token. Route flags
+                        // nosearch by dt name, and 'user' is not a secret
+                        // field, so without this a column search would run
+                        // a LIKE on the token and confirm it a character at
+                        // a time through recordsFiltered. Ordering on it
+                        // would rank the tokens, so that is off too.
+                        'nosearch' => true,
+                        'noorder' => true,
                         'formatter' => function ($d, $row) {
                             $team = (new \FOG\Plugins\Slack\Items\Slack($row['sID']))->call('auth.test');
                             return $team['user'];
