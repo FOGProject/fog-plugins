@@ -1,6 +1,7 @@
 <?php
 /**
- * The Location deprecation notice shows on FOG 1.8 and not before (#2892).
+ * The Location retirement notice shows on FOG 1.8 and not before (#2892,
+ * #2962).
  *
  * Phases 1 to 3 of #2892 are 1.8 code. On 1.6 and 1.7 the notice would say
  * that scopes do Location's job when they do not, so it must not render.
@@ -69,10 +70,20 @@ namespace {
         $check(
             'version ' . $case[0] . ($case[1] ? '' : ' without scopes')
             . ($case[2] ? ' shows the notice' : ' shows nothing'),
-            $case[2] ? false !== strpos($html, 'Location is deprecated in FOG 1.8')
+            $case[2] ? false !== strpos($html, 'Location is retired in FOG 1.8')
                 : '' === $html
         );
     }
+    // #2962: the helper now pins what it does not move, so the notice no
+    // longer tells the admin to keep a host in a location as its pin.
+    $notice = ScopeMigration::notice(true, $url, '1.8.0', true);
+    $check('the notice says retired, not deprecated', false === strpos($notice, 'deprecated in FOG'));
+    $check('the notice no longer says to keep a host in a location', false === strpos($notice, 'Keep a host in a location only'));
+    $check(
+        'the notice says the helper moves or pins each host',
+        false !== strpos($notice, 'The helper moves each host to its new scope, or pins it to its site when no new scope covers it.')
+    );
+    $check('the notice keeps its id for selectors', false !== strpos($notice, 'id="location-deprecated"'));
     $with = ScopeMigration::notice(true, $url, '1.8.0', true);
     $without = ScopeMigration::notice(false, $url, '1.8.0', true);
     $check('the helper button shows to a user who can change settings', false !== strpos($with, 'sub=migrate'));

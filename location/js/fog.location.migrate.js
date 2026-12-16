@@ -61,7 +61,7 @@
                     network: tr.find('.migrate-network').text(),
                     prefix: tr.find('.migrate-prefix').val(),
                     family: String(tr.data('family')),
-                    // Unchecked: the hosts keep the location (the pin).
+                    // Unchecked: the hosts of this network keep the location.
                     moveHosts: tr.find('.migrate-move').is(':checked') ? '1' : '0'
                 };
             }).get();

@@ -256,12 +256,109 @@ class LocationManager extends \FOG\Base\FOGManagerController
         return $res['error'] === null;
     }
     /**
-     * Uninstalls the database
+     * Whether an uninstall may drop Location's tables (#2962).
+     *
+     * On FOG 1.8 the drop is the data loss: a host still in a location
+     * loses its site. So the uninstall stops while any host link remains,
+     * and when the links cannot be counted. Before 1.8 there is no helper to
+     * move the hosts, and the uninstall goes ahead as it always did.
+     *
+     * @param string   $version   the FOG version
+     * @param bool     $hasScopes whether core has the NetworkScopes class
+     * @param int|null $count     the host links, null when the count failed
+     *
+     * @return string '' to go ahead, else why the uninstall stops
+     */
+    public static function uninstallBlock($version, $hasScopes, $count)
+    {
+        if (!\FOG\Plugins\Location\Util\ScopeMigration::supports(
+            $version,
+            $hasScopes
+        )) {
+            return '';
+        }
+        // Core sets the plugin inactive before it calls uninstall(), and a
+        // refusal does not set it back.
+        $again = _('Activate Location again to run the helper.');
+        if (null === $count) {
+            return _('Location could not count its host links, so nothing was removed.')
+                . ' ' . $again;
+        }
+        if ((int)$count > 0) {
+            return sprintf(
+                _('Location still links %d host(s). Run Move from Location to scopes, or remove the hosts from their locations, then uninstall.'),
+                (int)$count
+            ) . ' ' . $again;
+        }
+        return '';
+    }
+    /**
+     * The number of host links in locationAssoc, every row.
+     *
+     * Raw SQL rather than Route::getCount(): that path answers 0 on a
+     * failed query, and it may apply the caller's host scope.
+     *
+     * @return int|null null when the count failed
+     */
+    public function linkCount()
+    {
+        try {
+            $res = self::$DB->query(
+                sprintf(
+                    'SELECT COUNT(*) AS `n` FROM `%s`',
+                    (new \FOG\Plugins\Location\Managers\LocationAssociationManager())
+                        ->tablename
+                )
+            );
+            if (false !== $res->error) {
+                return $this->_countFailed((string)$res->error);
+            }
+            $rows = $res->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+        } catch (\Throwable $ex) {
+            return $this->_countFailed($ex->getMessage());
+        }
+        if (!is_array($rows) || !isset($rows[0]['n'])) {
+            return $this->_countFailed('no row returned');
+        }
+        return (int)$rows[0]['n'];
+    }
+    /**
+     * Logs why linkCount() failed: the admin's message has no cause in it.
+     *
+     * @param string $why the error
+     *
+     * @return null
+     */
+    private function _countFailed($why)
+    {
+        error_log('FOG location: counting locationAssoc for uninstall failed: ' . $why);
+        return null;
+    }
+    /**
+     * Uninstalls the database.
+     *
+     * On FOG 1.8 it stops first, with nothing dropped or deleted, while a
+     * host is still in a location (uninstallBlock()). Core shows only the
+     * message of an exception, so the refusal throws.
+     *
+     * @throws \Exception when uninstallBlock() refuses
      *
      * @return bool
      */
     public function uninstall()
     {
+        $version = defined('FOG_VERSION') ? FOG_VERSION : '0';
+        $hasScopes = class_exists('\FOG\Net\NetworkScopes');
+        // Counted only where the answer matters: before 1.8 no new query
+        // runs.
+        $count = \FOG\Plugins\Location\Util\ScopeMigration::supports(
+            $version,
+            $hasScopes
+        ) ? $this->linkCount() : 0;
+        $block = self::uninstallBlock($version, $hasScopes, $count);
+        if ('' !== $block) {
+            throw new \Exception($block);
+        }
         $res = true;
         \FOG\Router\Route::deletemass(
             'setting',

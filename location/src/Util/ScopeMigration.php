@@ -14,8 +14,8 @@
 namespace FOG\Plugins\Location\Util;
 
 /**
- * Location is deprecated in FOG 1.8 (#2892 phase 4): network scopes do its
- * job by address. This class holds what that needs.
+ * Location is retired in FOG 1.8 (#2892 phase 4, #2962): network scopes do
+ * its job by address. This class holds what that needs.
  *
  * - supports() / enabled(): the gate. Phases 1 to 3 of #2892 are 1.8 code,
  *   so on 1.6 and 1.7 the notice and the helper would say something false.
@@ -27,8 +27,10 @@ namespace FOG\Plugins\Location\Util;
  *
  * A located host keeps Location's precedence over every scope, so create()
  * also takes the location's hosts whose address is in a scope it stored out
- * of the location, unless the row opts out (moveHosts = '0'). A host outside
- * that network keeps its location: that is the per-host pin.
+ * of the location, unless the row opts out (moveHosts = '0'). Then it pins
+ * the location's other hosts to the site of one of those scopes and takes
+ * them out too (#2962), so Location can be uninstalled with no loss. A host
+ * in the network of an opted-out row keeps its location.
  *
  * @category ScopeMigration
  * @package  FOGProject
@@ -103,7 +105,7 @@ class ScopeMigration
         $html = '<div class="alert alert-warning" id="location-deprecated">';
         $html .= '<p><strong>';
         $html .= $e(
-            _('Location is deprecated in FOG 1.8. Network scopes now do its job by address:')
+            _('Location is retired in FOG 1.8. Network scopes now do its job by address:')
         );
         $html .= '</strong></p><ul>';
         $html .= '<li>' . $e(_('Multicast runs from the site node.')) . '</li>';
@@ -115,7 +117,7 @@ class ScopeMigration
         $html .= $e(_('You set all of them on Network > DHCP Scopes.'));
         $html .= '</p><p>';
         $html .= $e(
-            _('A host in a location ignores every scope, so a scope does nothing for it until you take it out of the location. Keep a host in a location only to pin it to a site that its address does not show.')
+            _('A host in a location ignores every scope, so a scope does nothing for it until you take it out of the location. The helper moves each host to its new scope, or pins it to its site when no new scope covers it.')
         );
         $html .= '</p><p>';
         if ($canMigrate) {
@@ -244,21 +246,103 @@ class ScopeMigration
         return $ids;
     }
     /**
+     * The hosts of one location that a pin pass pins (#2962).
+     *
+     * Every host of the location, whatever its address, except the hosts a
+     * move row of this request already handled (moved, or failed to move)
+     * and the hosts in the network of a row stored with moveHosts = '0'.
+     *
+     * @param array $hosts   load()'s hosts: locationID, hostID, ip
+     * @param int   $lid     the location
+     * @param int[] $handled the hosts its move rows covered
+     * @param array $keep    its opted-out rows: family, network, prefix
+     *
+     * @return int[] host ids, ascending
+     */
+    public static function leftBehind(
+        array $hosts,
+        $lid,
+        array $handled,
+        array $keep
+    ) {
+        $skip = array_fill_keys(array_map('intval', $handled), true);
+        foreach ($keep as $k) {
+            $covered = self::coveredHosts(
+                $hosts,
+                $lid,
+                $k['family'],
+                $k['network'],
+                (int)$k['prefix']
+            );
+            foreach ($covered as $id) {
+                $skip[$id] = true;
+            }
+        }
+        $ids = [];
+        foreach ($hosts as $h) {
+            $id = (int)$h['hostID'];
+            if ((int)$h['locationID'] === (int)$lid && !isset($skip[$id])) {
+                $ids[$id] = $id;
+            }
+        }
+        sort($ids);
+        return array_values($ids);
+    }
+    /**
      * Takes hosts out of a location, by the same model path the location's
      * Hosts tab uses (Location::removeHost(), then save()).
+     *
+     * A failed delete inside core's Route::deletemass() does not come back
+     * here: core answers the request with the error and ends it. The scopes
+     * and pins written before it stay, and the hosts stay in the location,
+     * so Location still decides for them.
      *
      * @param int   $lid the location
      * @param int[] $ids the hosts
      *
-     * @return void
+     * @return bool false when the location is gone or the write throws
      */
     public static function removeHosts($lid, array $ids)
     {
-        $Location = new \FOG\Plugins\Location\Items\Location((int)$lid);
-        if (!$Location->isValid()) {
-            return;
+        try {
+            $Location = new \FOG\Plugins\Location\Items\Location((int)$lid);
+            if (!$Location->isValid()) {
+                return false;
+            }
+            $Location->removeHost($ids)->save();
+        } catch (\Throwable $ex) {
+            // Counted as not moved or not pinned; the log keeps the cause.
+            error_log('FOG location: removing hosts failed: ' . $ex->getMessage());
+            return false;
         }
-        $Location->removeHost($ids)->save();
+        return true;
+    }
+    /**
+     * Pins hosts to a site scope (#2962).
+     *
+     * Writes the pin column alone, not a full Host save(), so a concurrent
+     * edit of another field of the host is not overwritten. A pin the host
+     * already has is replaced: the location wins over it today, so the
+     * location's scope is the site the host really uses.
+     *
+     * @param int   $sid the scope id
+     * @param int[] $ids the hosts
+     *
+     * @return bool whether the write succeeded
+     */
+    public static function pinHosts($sid, array $ids)
+    {
+        try {
+            // update() returns false on a failed write, and logs it.
+            return true === (new \FOG\Managers\HostManager())->update(
+                ['id' => array_values($ids)],
+                '',
+                ['siteScopeID' => (int)$sid]
+            );
+        } catch (\Throwable $ex) {
+            error_log('FOG location: pinning hosts failed: ' . $ex->getMessage());
+            return false;
+        }
     }
     /**
      * "<location> <network>/<prefix>", the location part cut to fit.
@@ -612,10 +696,12 @@ class ScopeMigration
             return _('Ready');
         }
         if ('overlaps' === $row['error'] && '' !== (string)$row['conflict']) {
-            // A shared network: the other scope keeps it, and this
-            // location's hosts are not moved.
+            // A shared network: the other scope keeps it, and no host of
+            // this location moves to it. A move row of this location that
+            // is stored can still pin those hosts to the location's own
+            // scope (#2962), so this does not say they stay.
             return sprintf(
-                _('This network overlaps the scope %s. The hosts of this location stay in it.'),
+                _('This network overlaps the scope %s. No host of this location moves to that scope.'),
                 $row['conflict']
             );
         }
@@ -692,13 +778,20 @@ class ScopeMigration
      * created before it. A site-only scope is stored disabled, as core does,
      * and audited with the row core writes for a new scope.
      *
+     * Then one pin pass per location that got a scope from a move row in
+     * this request (#2962): its hosts the moves left behind are pinned to
+     * the lowest of those scope ids and taken out of the location. Every
+     * scope of one location carries the same site source, so the choice
+     * does not change where a host boots.
+     *
      * @param array      $posted the rows: locationID, name, network, prefix,
-     *                           family, moveHosts ('0' keeps the hosts in
-     *                           the location; anything else moves the
-     *                           covered ones)
+     *                           family, moveHosts ('0' keeps the hosts of
+     *                           that network in the location; anything else
+     *                           moves the covered ones and pins the rest)
      * @param int        $userId the acting user's id
      * @param array|null $data   load()'s answer; only a test passes it
-     *                           (plus removeHosts and writeBlockArgs seams)
+     *                           (plus removeHosts, pinHosts and
+     *                           writeBlockArgs seams)
      *
      * @return array 'code' => the HTTP status, 'body' => the JSON payload
      */
@@ -739,9 +832,17 @@ class ScopeMigration
             $byID[(int)$l['id']] = $l;
         }
         $manager = new \FOG\Managers\NetworkScopeManager();
+        $remove = $data['removeHosts'] ?? [self::class, 'removeHosts'];
         $others = $data['scopes'];
         $results = [];
         $created = 0;
+        // For the pin pass, by location: the scope ids stored from move
+        // rows, the opted-out rows stored, and the hosts the move rows
+        // covered (moved, or failed to move).
+        $pinTo = [];
+        $keep = [];
+        $handled = [];
+        $notMoved = 0;
         foreach (array_slice($posted, 0, self::MAX_ROWS) as $row) {
             $row = is_array($row) ? $row : [];
             $text = function ($key) use ($row) {
@@ -822,10 +923,13 @@ class ScopeMigration
             // A host in a location ignores every scope (Location wins), so
             // the new scope changes nothing until its hosts leave the
             // location. Move the hosts of THIS location whose address is in
-            // the scope just stored, unless the row opts out. A host outside
-            // the network keeps its location: that is the pin.
+            // the scope just stored, unless the row opts out. The pin pass
+            // below handles the location's other hosts.
             $result['moved'] = 0;
-            if ('0' !== $text('moveHosts')) {
+            if ('0' === $text('moveHosts')) {
+                $keep[$lid][] = $values;
+            } else {
+                $pinTo[$lid][] = (int)$id;
                 $ids = self::coveredHosts(
                     $data['hosts'],
                     $lid,
@@ -834,9 +938,13 @@ class ScopeMigration
                     (int)$values['prefix']
                 );
                 if ([] !== $ids) {
-                    $remove = $data['removeHosts'] ?? [self::class, 'removeHosts'];
-                    $remove($lid, $ids);
-                    $result['moved'] = count($ids);
+                    $handled[$lid] = array_merge($handled[$lid] ?? [], $ids);
+                    if (true === $remove($lid, $ids)) {
+                        $result['moved'] = count($ids);
+                    } else {
+                        // Still in the location: not moved, and not pinned.
+                        $notMoved += count($ids);
+                    }
                 }
             }
             $results[] = $result;
@@ -852,15 +960,59 @@ class ScopeMigration
                 ]
             ];
         }
+        // The pin pass (#2962). The hosts the moves left behind, any address
+        // or none, keep their site through a pin to the lowest scope id of
+        // their location's move rows, then leave the location. A host is
+        // pinned only when both writes succeed. A failed pin skips the
+        // removal, so the host stays linked. A failed removal leaves the
+        // host with both, and Location still wins, as before.
+        $pin = $data['pinHosts'] ?? [self::class, 'pinHosts'];
+        $pinned = 0;
+        $notPinned = 0;
+        ksort($pinTo);
+        foreach ($pinTo as $lid => $sids) {
+            $ids = self::leftBehind(
+                $data['hosts'],
+                $lid,
+                $handled[$lid] ?? [],
+                $keep[$lid] ?? []
+            );
+            if ([] === $ids) {
+                continue;
+            }
+            if (true !== $pin(min($sids), $ids)) {
+                $notPinned += count($ids);
+                continue;
+            }
+            if (true !== $remove($lid, $ids)) {
+                $notPinned += count($ids);
+                continue;
+            }
+            $pinned += count($ids);
+        }
+        $msg = sprintf(
+            _('%1$d scope(s) created. They are disabled. %2$d host(s) were taken out of their location, so the scope now decides for them. %3$d host(s) outside the new scopes were pinned to their site.'),
+            $created,
+            array_sum(array_column($results, 'moved')),
+            $pinned
+        );
+        if ($notMoved + $notPinned > 0) {
+            // Only the toast reaches the admin, so a failure is said there.
+            // True for both counts: a host whose pin was written but whose
+            // removal failed is still in its location too.
+            $msg .= ' ' . sprintf(
+                _('%d host(s) could not leave their location, so Location still decides for them.'),
+                $notMoved + $notPinned
+            );
+        }
         return [
             'code' => 200,
             'body' => [
-                'msg' => sprintf(
-                    _('%1$d scope(s) created. They are disabled. %2$d host(s) were taken out of their location, so the scope now decides for them.'),
-                    $created,
-                    array_sum(array_column($results, 'moved'))
-                ),
+                'msg' => $msg,
                 'results' => $results,
+                'pinned' => $pinned,
+                'notPinned' => $notPinned,
+                'notMoved' => $notMoved,
                 'title' => $title
             ]
         ];

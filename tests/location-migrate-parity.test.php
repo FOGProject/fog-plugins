@@ -5,8 +5,8 @@
  * Pinned here:
  *  - errorText() says what core's NetworkManagement::_netScopeError() says
  *    for the same code;
- *  - an overlap row's status says the location's hosts stay in it, and the
- *    overlap is a refusal that moves no host;
+ *  - an overlap row's status says no host of the location moves to that
+ *    scope, and the overlap is a refusal that moves no host;
  *  - load() leaves out a host that Route::getList() did not return (scoped
  *    away from this user) instead of counting it as "no address";
  *  - the validateSite() fake keeps core's codes: a duplicate name differs
@@ -50,9 +50,11 @@ foreach ([
 }
 
 // The status of an overlap row.
+// Not "the hosts stay": a stored move row of the location can pin them
+// (#2962).
 $check(
-    'an overlap with a named scope says the hosts stay',
-    'This network overlaps the scope Main 10.1.0.0/16. The hosts of this location stay in it.'
+    'an overlap with a named scope says no host moves to that scope',
+    'This network overlaps the scope Main 10.1.0.0/16. No host of this location moves to that scope.'
     === ScopeMigration::statusText(['error' => 'overlaps', 'conflict' => 'Main 10.1.0.0/16'])
 );
 $check('a valid row is Ready', 'Ready' === ScopeMigration::statusText(['error' => '', 'conflict' => '']));
@@ -75,6 +77,11 @@ $answer = ScopeMigration::create(
         'writeBlockArgs' => [['NET_interface' => 'eth0'], true],
         'removeHosts' => function ($lid, array $ids) use (&$moved) {
             $moved[] = [$lid, $ids];
+            return true;
+        },
+        'pinHosts' => function ($sid, array $ids) use (&$moved) {
+            $moved[] = ['pin', $sid, $ids];
+            return true;
         }
     ]
 );

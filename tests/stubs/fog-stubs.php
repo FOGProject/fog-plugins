@@ -120,6 +120,29 @@ namespace FOG\Base {
     class FOGManagerController
     {
         /**
+         * The database handle. Null unless a test sets a fake, so a manager
+         * that queries without one fails loudly.
+         *
+         * @var object|null
+         */
+        public static $DB;
+        /**
+         * Every uninstall() call, as the table it would drop.
+         *
+         * @var array
+         */
+        public static $uninstalled = [];
+        /**
+         * Records the drop instead of running one.
+         *
+         * @return bool
+         */
+        public function uninstall()
+        {
+            self::$uninstalled[] = $this->tablename ?? static::class;
+            return true;
+        }
+        /**
          * Passes a createTable() call straight through.
          *
          * The real one (GH-1245) fills a default into every NOT NULL column that
