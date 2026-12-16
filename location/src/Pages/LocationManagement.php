@@ -597,7 +597,8 @@ class LocationManagement extends \FOG\Base\FOGPage
             _('Boot files from site nodes'),
             _('Status'),
             _('Move hosts'),
-            ''
+            // Two checkbox columns sit side by side; name this one.
+            _('Create')
         ] as $head) {
             echo '<th>' . $e($head) . '</th>';
         }
