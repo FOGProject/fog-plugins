@@ -59,6 +59,37 @@ class LocationManagement extends \FOG\Base\FOGPage
         ];
     }
     /**
+     * The deprecation callout, or '' when this server has no network scopes.
+     *
+     * @return string
+     */
+    protected function deprecationNotice()
+    {
+        return \FOG\Plugins\Location\Util\ScopeMigration::notice(
+            \FOG\Auth\Authorization::can('settings.edit'),
+            '../management/index.php?node=location&sub=migrate',
+            defined('FOG_VERSION') ? FOG_VERSION : '0',
+            \FOG\Plugins\Location\Util\ScopeMigration::enabled()
+        );
+    }
+    /**
+     * The list page, with the deprecation notice above the grid.
+     *
+     * The grid's own data request (AJAX) must stay pure JSON, so the notice
+     * is echoed only for the HTML page.
+     *
+     * @param mixed ...$args whatever the core list takes
+     *
+     * @return void
+     */
+    public function index(...$args)
+    {
+        if (!self::$ajax && false !== self::$showhtml) {
+            echo $this->deprecationNotice();
+        }
+        return parent::index(...$args);
+    }
+    /**
      * Builds the create-form fields (shared by add() and addModal()).
      *
      * @return array
@@ -487,7 +518,182 @@ class LocationManagement extends \FOG\Base\FOGPage
             ]
         ];
 
+        echo $this->deprecationNotice();
         echo self::tabFields($tabData, $this->obj);
+    }
+    /**
+     * The migration helper: a table of proposed scopes, one per location and
+     * network, for the administrator to edit and choose.
+     *
+     * Reading needs only what the Location list needs. Creating needs
+     * settings.edit, so a user without it sees the table and no button.
+     *
+     * @return void
+     */
+    public function migrate()
+    {
+        $this->title = _('Propose scopes from locations');
+        if (!\FOG\Plugins\Location\Util\ScopeMigration::enabled()) {
+            echo '<div class="alert alert-info">';
+            echo \Initiator::e(
+                _('This version of FOG has no network scopes.')
+            );
+            echo '</div>';
+            return;
+        }
+        $canEdit = \FOG\Auth\Authorization::can('settings.edit');
+        // Core's own hard block (no network settings, not the master node):
+        // the write refuses it, so the page hides the controls and says why.
+        $block = $canEdit
+            ? \FOG\Plugins\Location\Util\ScopeMigration::writeBlock()
+            : '';
+        $canCreate = $canEdit && '' === $block;
+        $data = \FOG\Plugins\Location\Util\ScopeMigration::load();
+        $result = \FOG\Plugins\Location\Util\ScopeMigration::propose(
+            $data['locations'],
+            $data['hosts'],
+            $data['scopes'],
+            $data['nodeIDs']
+        );
+        $e = function ($text) {
+            return \Initiator::e($text);
+        };
+        echo '<div class="card">';
+        echo '<div class="card-body">';
+        echo '<p>';
+        echo $e(
+            _('Each row is a site scope for the network that the hosts of a location checked in from. You can change the prefix and the name.')
+        );
+        echo '</p><p>';
+        echo $e(
+            _('A scope is saved disabled, and it hands out no addresses.')
+        );
+        echo '</p><p>';
+        // Location wins over every scope, so a scope does nothing for a host
+        // that stays in its location: say what the Move column does.
+        echo $e(
+            _('A host in a location ignores every scope. With Move hosts checked, FOG takes the location\'s hosts whose address is in the new scope out of the location, so the scope decides for them. A host outside the network keeps the location. Clear Move hosts to keep every host in the location.')
+        );
+        echo '</p>';
+        if (!$canEdit) {
+            echo '<div class="alert alert-info">';
+            echo $e(_('You need permission to change settings to create scopes.'));
+            echo '</div>';
+        } elseif ('' !== $block) {
+            echo '<div class="alert alert-info">';
+            echo $e($block);
+            echo '</div>';
+        }
+        echo '<table class="table table-sm" id="location-migrate-table"'
+            . ' data-url="../management/index.php?node=location&amp;sub=migrate">';
+        echo '<thead><tr>';
+        foreach ([
+            _('Location'),
+            _('Network'),
+            _('Prefix'),
+            _('Scope Name'),
+            _('Hosts covered'),
+            _('Site nodes'),
+            _('Boot files from site nodes'),
+            _('Status'),
+            _('Move hosts'),
+            // Two checkbox columns sit side by side; name this one.
+            _('Create')
+        ] as $head) {
+            echo '<th>' . $e($head) . '</th>';
+        }
+        echo '</tr></thead><tbody>';
+        foreach ($result['rows'] as $row) {
+            $nodes = [];
+            foreach ($row['nodeIDs'] as $id) {
+                $nodes[] = $data['nodeNames'][$id] ?? (string)$id;
+            }
+            $status = \FOG\Plugins\Location\Util\ScopeMigration::statusText($row);
+            echo '<tr data-location-id="' . (int)$row['locationID'] . '"'
+                . ' data-family="' . $e($row['family']) . '"'
+                . ' data-base="' . $e($row['network']) . '"'
+                . ' data-location="' . $e($row['location']) . '"'
+                . ' data-auto-name="' . $e($row['name']) . '">';
+            echo '<td>' . $e($row['location']) . '</td>';
+            echo '<td class="migrate-network">' . $e($row['network']) . '</td>';
+            echo '<td><input type="number" class="form-control form-control-sm'
+                . ' migrate-prefix" min="8" max="30" value="'
+                . (int)$row['prefix'] . '"'
+                . ('v6' === $row['family'] ? ' disabled' : '') . '/></td>';
+            echo '<td><input type="text" class="form-control form-control-sm'
+                . ' migrate-name" maxlength="64" value="'
+                . $e($row['name']) . '"/></td>';
+            echo '<td>' . (int)$row['hosts'] . '</td>';
+            echo '<td>' . (
+                [] === $nodes
+                ? $e(
+                    _('The scope will use the storage nodes inside its network.')
+                )
+                : $e(implode(', ', $nodes))
+            ) . '</td>';
+            // From the location's Kernels/Inits from location.
+            echo '<td>' . $e($row['bootFiles'] ? _('Yes') : _('No')) . '</td>';
+            echo '<td class="migrate-status">' . $e($status) . '</td>';
+            // On by default: without it the new scope does nothing for the
+            // hosts of this location (Location wins over a scope).
+            echo '<td><input type="checkbox" class="migrate-move" checked'
+                . ('' === $row['error'] && $canCreate ? '' : ' disabled')
+                . '/></td>';
+            echo '<td><input type="checkbox" class="migrate-pick"'
+                . ('' === $row['error'] && $canCreate ? '' : ' disabled')
+                . '/></td>';
+            echo '</tr>';
+        }
+        echo '</tbody></table>';
+        foreach ($result['noAddress'] as $lid => $count) {
+            foreach ($data['locations'] as $l) {
+                if ((int)$l['id'] === (int)$lid) {
+                    echo '<p class="form-text">' . $e(
+                        sprintf(
+                            _('%1$s: %2$d host(s) have no address and get no scope.'),
+                            $l['name'],
+                            $count
+                        )
+                    ) . '</p>';
+                }
+            }
+        }
+        echo '</div>';
+        if ($canCreate) {
+            echo '<div class="card-footer">';
+            echo self::makeButton(
+                'migrate-send',
+                _('Create selected scopes'),
+                'btn btn-primary float-end'
+            );
+            echo '</div>';
+        }
+        echo '</div>';
+    }
+    /**
+     * Creates the scopes chosen on the helper page.
+     *
+     * The permission gate and the writes live in ScopeMigration::create(),
+     * which checks settings.edit, the permission core checks to create a
+     * scope. The page-level gate above it (location.edit for a POST) is the
+     * second lock, not a replacement.
+     *
+     * @return void
+     */
+    public function migratePost()
+    {
+        self::checkAuthAndCSRF();
+        $posted = filter_input(
+            INPUT_POST,
+            'rows',
+            FILTER_UNSAFE_RAW,
+            FILTER_REQUIRE_ARRAY
+        );
+        $answer = \FOG\Plugins\Location\Util\ScopeMigration::create(
+            is_array($posted) ? $posted : [],
+            (int)self::$FOGUser->get('id')
+        );
+        $this->_jsonExit($answer['code'], $answer['body']);
     }
     /**
      * Actually update the location.
