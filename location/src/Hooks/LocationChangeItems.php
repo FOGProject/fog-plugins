@@ -238,7 +238,41 @@ class LocationChangeItems extends \FOG\Base\Hook
             if (!$StorageNode->isValid()) {
                 continue;
             }
-            $ip = $StorageNode->get('ip');
+            // Keep the scheme of this boot (core's $httpproto). An https boot
+            // moves to the node only when core says the node can serve https;
+            // otherwise the values stay on the main server, which serves
+            // https. Never downgrade an https boot to http. (#2892)
+            // Core's isHttpsBoot() also counts a TLS proxy's
+            // X-Forwarded-Proto/Forwarded; an older core has only $httpproto.
+            $sbf = '\FOG\Net\SiteBootFiles';
+            $scheme = (method_exists($sbf, 'isHttpsBoot') && $sbf::isHttpsBoot())
+                ? 'https'
+                : self::$httpproto;
+            if ('https' === $scheme
+                && !(method_exists($sbf, 'httpsEligible')
+                && $sbf::httpsEligible($StorageNode))
+            ) {
+                continue;
+            }
+            $ip = trim((string)$StorageNode->get('ip'));
+            $webroot = (string)$StorageNode->get('webroot');
+            if (method_exists($sbf, 'nodeBase')) {
+                // Core's one URL builder: brackets IPv6 and refuses a web
+                // root that could leave service/ipxe.
+                $base = $sbf::nodeBase($scheme, $ip, $webroot);
+                if (null === $base) {
+                    continue;
+                }
+            } else {
+                // The node's own web root; empty means the root of its web server.
+                $webroot = trim($webroot, '/');
+                $base = sprintf(
+                    '%s://%s/%sservice/ipxe/',
+                    $scheme,
+                    $ip,
+                    '' === $webroot ? '' : $webroot . '/'
+                );
+            }
             if (!isset($memtest)) {
                 $memtest = $arguments['memtest'];
             }
@@ -252,10 +286,10 @@ class LocationChangeItems extends \FOG\Base\Hook
                 $initrd = $arguments['initrd'];
             }
             $arguments['webserver'] = $ip;
-            $arguments['memdisk'] = "http://${ip}/fog/service/ipxe/$memdisk";
-            $arguments['memtest'] = "http://${ip}/fog/service/ipxe/$memtest";
-            $arguments['bzImage'] = "http://${ip}/fog/service/ipxe/$bzImage";
-            $arguments['imagefile'] = "http://${ip}/fog/service/ipxe/$initrd";
+            $arguments['memdisk'] = $base . $memdisk;
+            $arguments['memtest'] = $base . $memtest;
+            $arguments['bzImage'] = $base . $bzImage;
+            $arguments['imagefile'] = $base . $initrd;
             unset($Location);
             unset($LocationAssoc);
         }
