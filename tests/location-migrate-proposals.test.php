@@ -158,6 +158,55 @@ $check(
 );
 $check('the cut name is accepted', '' === $out['rows'][0]['error']);
 
+// The site source: a group, kept as a group, when core can store one.
+$src = function (array $loc, $groupSource) use ($validNodes) {
+    return ScopeMigration::sourceFor($loc, $validNodes, [8], $groupSource);
+};
+$groupOnly = ['id' => 1, 'storagenodeID' => 0, 'storagegroupID' => 8, 'nodeIDs' => [6, 4]];
+$check(
+    'a group-only location with a group source gives the group and no nodes',
+    [[], 8] === $src($groupOnly, true)
+);
+$check(
+    'without a group source the group nodes are copied',
+    [[4, 6], null] === $src($groupOnly, false)
+);
+$check(
+    'a location with its own node gives that node and no group',
+    [[5], null] === $src(['storagenodeID' => 5] + $groupOnly, true)
+);
+$check(
+    'an empty group still gives the group',
+    [[], 8] === $src(['nodeIDs' => []] + $groupOnly, true)
+);
+$check(
+    'a group that does not exist falls back to the node copy',
+    [[4, 6], null] === $src(['storagegroupID' => 77] + $groupOnly, true)
+);
+$out = ScopeMigration::propose(
+    [['id' => 1, 'name' => 'Depot'] + $groupOnly],
+    [['locationID' => 1, 'ip' => '10.8.8.8']],
+    [],
+    $validNodes,
+    [8],
+    true
+);
+$check(
+    'propose carries the group and no nodes on the row',
+    8 === $out['rows'][0]['storageGroupID'] && [] === $out['rows'][0]['nodeIDs']
+);
+$out = ScopeMigration::propose(
+    [['id' => 1, 'name' => 'Depot'] + $groupOnly],
+    [['locationID' => 1, 'ip' => '10.8.8.8']],
+    [],
+    $validNodes
+);
+$check(
+    'propose without the group arguments copies the nodes',
+    null === $out['rows'][0]['storageGroupID'] && [4, 6] === $out['rows'][0]['nodeIDs']
+);
+$check('the stub core can store a group source', ScopeMigration::groupSource());
+
 if ($fails) {
     echo 'FAIL (' . count($fails) . ")\n";
     exit(1);

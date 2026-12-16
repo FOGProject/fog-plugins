@@ -196,7 +196,7 @@ $check(
     2 === count(\FOG\Audit\Audit::$rows)
     && 'netscope.added' === \FOG\Audit\Audit::$rows[0]['type']
     && 'settings.edit' === \FOG\Audit\Audit::$rows[0]['permission']
-    && 'Annex 10.1.1.0/24 10.1.1.0/24 boot files on' === \FOG\Audit\Audit::$rows[0]['text']
+    && 'Annex 10.1.1.0/24 10.1.1.0/24 boot files on site group none' === \FOG\Audit\Audit::$rows[0]['text']
 );
 $results = $answer['body']['results'];
 $check(
@@ -240,6 +240,36 @@ $check(
     $addedBefore === count(\FOG\Managers\NetworkScopeManager::$added)
     && $auditBefore === count(\FOG\Audit\Audit::$rows)
     && $removedBefore === count($removed)
+);
+
+// A core with group sources: a location with only a group stores the group
+// id from the server's row and no nodes, whatever the request names.
+$addedBefore = count(\FOG\Managers\NetworkScopeManager::$added);
+$auditBefore = count(\FOG\Audit\Audit::$rows);
+$grouped = $data;
+$grouped['locations'] = [
+    ['id' => 3, 'name' => 'Depot', 'storagenodeID' => 0, 'storagegroupID' => 8, 'nodeIDs' => [4, 6], 'tftp' => false],
+];
+$grouped['hosts'] = [];
+$grouped['scopes'] = [];
+$grouped['groupIDs'] = [8];
+$grouped['groupSource'] = true;
+$answer = ScopeMigration::create(
+    [$row(3, 'Depot 10.3.3.0/24', '10.3.3.0', ['storageGroupID' => '9', 'storageNodeIDs' => ['5']])],
+    7,
+    $grouped
+);
+$stored = \FOG\Managers\NetworkScopeManager::$added[$addedBefore][0] ?? [];
+$check('a group-only location is created', 200 === $answer['code']);
+$check(
+    'a group-only location stores the group from the server and no nodes',
+    8 === ($stored['storageGroupID'] ?? null) && [] === ($stored['storageNodeIDs'] ?? null)
+);
+$check(
+    'the audit row names the site group',
+    ($auditBefore + 1) === count(\FOG\Audit\Audit::$rows)
+    && 'Depot 10.3.3.0/24 10.3.3.0/24 boot files off site group 8'
+    === \FOG\Audit\Audit::$rows[$auditBefore]['text']
 );
 
 if ($fails) {

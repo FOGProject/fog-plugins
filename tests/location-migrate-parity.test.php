@@ -87,7 +87,8 @@ $check(
 // load(): a host that getList() did not return is left out.
 \FOG\Router\Route::$lists = [
     'storagenode' => [],
-    'location' => [(object)['id' => 2, 'name' => 'Branch', 'storagenodeID' => 0, 'storagegroupID' => 0, 'tftp' => 0]],
+    'storagegroup' => [(object)['id' => 3, 'name' => 'Depot group']],
+    'location' => [(object)['id' => 2, 'name' => 'Branch', 'storagenodeID' => 0, 'storagegroupID' => 3, 'tftp' => 0]],
     'locationassociation' => [
         (object)['hostID' => 1, 'locationID' => 2],
         // Host 2 is site-scoped away from this user: getList() omits it.
@@ -101,6 +102,12 @@ $check(
     ],
 ];
 $loaded = ScopeMigration::load();
+$check(
+    'load() returns the group ids, names and the group source',
+    [3] === $loaded['groupIDs'] && [3 => 'Depot group'] === $loaded['groupNames']
+    && true === $loaded['groupSource']
+    && 3 === $loaded['locations'][0]['storagegroupID']
+);
 $ids = array_column($loaded['hosts'], 'hostID');
 sort($ids);
 $check('a host getList() did not return is not loaded', [1, 3] === $ids);

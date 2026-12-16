@@ -553,7 +553,9 @@ class LocationManagement extends \FOG\Base\FOGPage
             $data['locations'],
             $data['hosts'],
             $data['scopes'],
-            $data['nodeIDs']
+            $data['nodeIDs'],
+            $data['groupIDs'],
+            $data['groupSource']
         );
         $e = function ($text) {
             return \Initiator::e($text);
@@ -607,6 +609,13 @@ class LocationManagement extends \FOG\Base\FOGPage
             $nodes = [];
             foreach ($row['nodeIDs'] as $id) {
                 $nodes[] = $data['nodeNames'][$id] ?? (string)$id;
+            }
+            if (null !== $row['storageGroupID']) {
+                $gid = (int)$row['storageGroupID'];
+                $nodes[] = sprintf(
+                    _('Storage group %s (its enabled nodes at boot)'),
+                    $data['groupNames'][$gid] ?? (string)$gid
+                );
             }
             $status = \FOG\Plugins\Location\Util\ScopeMigration::statusText($row);
             echo '<tr data-location-id="' . (int)$row['locationID'] . '"'
