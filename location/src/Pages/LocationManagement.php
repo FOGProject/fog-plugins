@@ -556,20 +556,17 @@ class LocationManagement extends \FOG\Base\FOGPage
         echo '<div class="card-body">';
         echo '<p>';
         echo $e(
-            _(
-                'Each row is a site scope for the network that the hosts of '
-                . 'a location checked in from. You can change the prefix and '
-                . 'the name.'
-            )
+            _('Each row is a site scope for the network that the hosts of a location checked in from. You can change the prefix and the name.')
         );
         echo '</p><p>';
         echo $e(
-            _(
-                'A scope is saved disabled, and it hands out no addresses. '
-                . 'Nothing changes for any host or location. A host in a '
-                . 'location keeps the location until you remove it from the '
-                . 'location.'
-            )
+            _('A scope is saved disabled, and it hands out no addresses.')
+        );
+        echo '</p><p>';
+        // Location wins over every scope, so a scope does nothing for a host
+        // that stays in its location: say what the Move column does.
+        echo $e(
+            _('A host in a location ignores every scope. With Move hosts checked, FOG takes the location\'s hosts whose address is in the new scope out of the location, so the scope decides for them. A host outside the network keeps the location. Clear Move hosts to keep every host in the location.')
         );
         echo '</p>';
         if (!$canCreate) {
@@ -587,7 +584,9 @@ class LocationManagement extends \FOG\Base\FOGPage
             _('Scope Name'),
             _('Hosts covered'),
             _('Site nodes'),
+            _('Boot files from site nodes'),
             _('Status'),
+            _('Move hosts'),
             ''
         ] as $head) {
             echo '<th>' . $e($head) . '</th>';
@@ -628,14 +627,18 @@ class LocationManagement extends \FOG\Base\FOGPage
             echo '<td>' . (
                 [] === $nodes
                 ? $e(
-                    _(
-                        'The scope will use the storage nodes inside its '
-                        . 'network.'
-                    )
+                    _('The scope will use the storage nodes inside its network.')
                 )
                 : $e(implode(', ', $nodes))
             ) . '</td>';
+            // From the location's Kernels/Inits from location.
+            echo '<td>' . $e($row['bootFiles'] ? _('Yes') : _('No')) . '</td>';
             echo '<td class="migrate-status">' . $e($status) . '</td>';
+            // On by default: without it the new scope does nothing for the
+            // hosts of this location (Location wins over a scope).
+            echo '<td><input type="checkbox" class="migrate-move" checked'
+                . ('' === $row['error'] && $canCreate ? '' : ' disabled')
+                . '/></td>';
             echo '<td><input type="checkbox" class="migrate-pick"'
                 . ('' === $row['error'] && $canCreate ? '' : ' disabled')
                 . '/></td>';

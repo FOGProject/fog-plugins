@@ -77,7 +77,7 @@ namespace {
     $without = ScopeMigration::notice(false, $url, '1.8.0', true);
     $check('the helper button shows to a user who can change settings', false !== strpos($with, 'sub=migrate'));
     $check('the helper button is hidden from a user who cannot', false === strpos($without, 'sub=migrate'));
-    $check('the text stays for a user who cannot', false !== strpos($without, 'does one thing scopes cannot'));
+    $check('the text stays for a user who cannot', false !== strpos($without, 'ignores every scope'));
     $check('the notice links to the docs', false !== strpos($with, 'docs.fogproject.org/management/web/location'));
 
     // The real pages. FOG_VERSION is 1.8 for this process.

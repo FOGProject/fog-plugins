@@ -25,8 +25,10 @@ namespace FOG\Plugins\Location\Util;
  * - create(): the writer. It checks the same permission core checks to
  *   create a scope, then stores each chosen row the way core does.
  *
- * Nothing here changes a host or a location. A located host keeps Location's
- * precedence until the administrator removes it from the location.
+ * A located host keeps Location's precedence over every scope, so create()
+ * also takes the location's hosts whose address is in a scope it stored out
+ * of the location, unless the row opts out (moveHosts = '0'). A host outside
+ * that network keeps its location: that is the per-host pin.
  *
  * @category ScopeMigration
  * @package  FOGProject
@@ -101,10 +103,7 @@ class ScopeMigration
         $html = '<div class="alert alert-warning" id="location-deprecated">';
         $html .= '<p><strong>';
         $html .= $e(
-            _(
-                'Location is deprecated in FOG 1.8. Network scopes now do its '
-                . 'job by address:'
-            )
+            _('Location is deprecated in FOG 1.8. Network scopes now do its job by address:')
         );
         $html .= '</strong></p><ul>';
         $html .= '<li>' . $e(_('Multicast runs from the site node.')) . '</li>';
@@ -116,12 +115,7 @@ class ScopeMigration
         $html .= $e(_('You set all of them on Network > DHCP Scopes.'));
         $html .= '</p><p>';
         $html .= $e(
-            _(
-                'Location still does one thing scopes cannot: it pins a host '
-                . 'to a site that is not its address. Keep a host in a '
-                . 'location only for that. A location\'s host wins over the '
-                . 'scope.'
-            )
+            _('A host in a location ignores every scope, so a scope does nothing for it until you take it out of the location. Keep a host in a location only to pin it to a site that its address does not show.')
         );
         $html .= '</p><p>';
         if ($canMigrate) {
@@ -197,6 +191,74 @@ class ScopeMigration
             'network' => inet_ntop(substr($packed, 0, 8) . str_repeat("\0", 8)),
             'prefix' => 64
         ];
+    }
+    /**
+     * The hosts of one location whose last address is inside a network.
+     *
+     * @param array  $hosts    load()'s hosts: locationID, hostID, ip
+     * @param int    $lid      the location
+     * @param string $family   v4 or v6
+     * @param string $network  the network address
+     * @param int    $prefix   the prefix length
+     *
+     * @return int[] host ids, ascending
+     */
+    public static function coveredHosts(
+        array $hosts,
+        $lid,
+        $family,
+        $network,
+        $prefix
+    ) {
+        $net = @inet_pton((string)$network);
+        $bytes = 'v6' === $family ? 16 : 4;
+        if (false === $net || strlen($net) !== $bytes
+            || $prefix < 0 || $prefix > $bytes * 8
+        ) {
+            return [];
+        }
+        // The mask, byte by byte: full bytes, one partial byte, then zero.
+        $mask = str_repeat("\xff", intdiv($prefix, 8));
+        if ($prefix % 8) {
+            $mask .= chr((0xff << (8 - $prefix % 8)) & 0xff);
+        }
+        $mask = str_pad($mask, $bytes, "\0");
+        $ids = [];
+        foreach ($hosts as $h) {
+            if ((int)$h['locationID'] !== (int)$lid) {
+                continue;
+            }
+            $ip = trim((string)($h['ip'] ?? ''));
+            $packed = false === filter_var($ip, FILTER_VALIDATE_IP)
+                ? false
+                : inet_pton($ip);
+            if (false === $packed || strlen($packed) !== $bytes) {
+                continue;
+            }
+            if (($packed & $mask) === ($net & $mask)) {
+                $ids[] = (int)$h['hostID'];
+            }
+        }
+        $ids = array_values(array_unique($ids));
+        sort($ids);
+        return $ids;
+    }
+    /**
+     * Takes hosts out of a location, by the same model path the location's
+     * Hosts tab uses (Location::removeHost(), then save()).
+     *
+     * @param int   $lid the location
+     * @param int[] $ids the hosts
+     *
+     * @return void
+     */
+    public static function removeHosts($lid, array $ids)
+    {
+        $Location = new \FOG\Plugins\Location\Items\Location((int)$lid);
+        if (!$Location->isValid()) {
+            return;
+        }
+        $Location->removeHost($ids)->save();
     }
     /**
      * "<location> <network>/<prefix>", the location part cut to fit.
@@ -370,6 +432,7 @@ class ScopeMigration
                 'name' => $name,
                 'hosts' => $r['hosts'],
                 'nodeIDs' => self::nodesFor($loc, $validNodeIDs),
+                'bootFiles' => !empty($loc['tftp']),
                 'error' => $error,
                 'conflict' => $conflict
             ];
@@ -400,7 +463,11 @@ class ScopeMigration
                 'id' => (int)$l->id,
                 'name' => (string)$l->name,
                 'storagenodeID' => (int)($l->storagenodeID ?? 0),
-                'nodeIDs' => $groupNodes[(int)($l->storagegroupID ?? 0)] ?? []
+                'nodeIDs' => $groupNodes[(int)($l->storagegroupID ?? 0)] ?? [],
+                // Kernels/Inits from location: the scope's equivalent is
+                // "Serve boot files from site nodes" (#2892 phase 2).
+                'tftp' => (int)($l->tftp ?? 0) > 0
+
             ];
         }
         $assoc = [];
@@ -418,6 +485,7 @@ class ScopeMigration
             foreach ($locationIDs as $lid) {
                 $hosts[] = [
                     'locationID' => $lid,
+                    'hostID' => (int)$hostID,
                     'ip' => $ips[$hostID] ?? ''
                 ];
             }
@@ -471,7 +539,9 @@ class ScopeMigration
      * and audited with the row core writes for a new scope.
      *
      * @param array      $posted the rows: locationID, name, network, prefix,
-     *                           family
+     *                           family, moveHosts ('0' keeps the hosts in
+     *                           the location; anything else moves the
+     *                           covered ones)
      * @param int        $userId the acting user's id
      * @param array|null $data   load()'s answer; only a test passes it
      *
@@ -543,6 +613,8 @@ class ScopeMigration
                     $byID[$lid],
                     $data['nodeIDs']
                 ),
+                // From the server's location row, never the request.
+                'bootFiles' => !empty($byID[$lid]['tftp']),
                 'enabled' => false
             ];
             try {
@@ -565,7 +637,8 @@ class ScopeMigration
                     $id,
                     'dhcp scope',
                     $values['name'] . ' ' . $values['network'] . '/'
-                    . $values['prefix'] . ' boot files off'
+                    . $values['prefix'] . ' boot files '
+                    . ($values['bootFiles'] ? 'on' : 'off')
                 )
             );
             $others[] = [
@@ -575,6 +648,26 @@ class ScopeMigration
                 'prefix' => $values['prefix']
             ];
             $result['id'] = (int)$id;
+            // A host in a location ignores every scope (Location wins), so
+            // the new scope changes nothing until its hosts leave the
+            // location. Move the hosts of THIS location whose address is in
+            // the scope just stored, unless the row opts out. A host outside
+            // the network keeps its location: that is the pin.
+            $result['moved'] = 0;
+            if ('0' !== $text('moveHosts')) {
+                $ids = self::coveredHosts(
+                    $data['hosts'],
+                    $lid,
+                    $values['family'],
+                    $values['network'],
+                    (int)$values['prefix']
+                );
+                if ([] !== $ids) {
+                    $remove = $data['removeHosts'] ?? [self::class, 'removeHosts'];
+                    $remove($lid, $ids);
+                    $result['moved'] = count($ids);
+                }
+            }
             $results[] = $result;
             $created++;
         }
@@ -592,8 +685,9 @@ class ScopeMigration
             'code' => 200,
             'body' => [
                 'msg' => sprintf(
-                    _('%d scope(s) created. They are disabled.'),
-                    $created
+                    _('%1$d scope(s) created. They are disabled. %2$d host(s) were taken out of their location, so the scope now decides for them.'),
+                    $created,
+                    array_sum(array_column($results, 'moved'))
                 ),
                 'results' => $results,
                 'title' => $title

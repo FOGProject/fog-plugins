@@ -60,7 +60,9 @@
                     name: tr.find('.migrate-name').val(),
                     network: tr.find('.migrate-network').text(),
                     prefix: tr.find('.migrate-prefix').val(),
-                    family: String(tr.data('family'))
+                    family: String(tr.data('family')),
+                    // Unchecked: the hosts keep the location (the pin).
+                    moveHosts: tr.find('.migrate-move').is(':checked') ? '1' : '0'
                 };
             }).get();
             send.prop('disabled', true);
@@ -76,7 +78,11 @@
                     if (res.id > 0) {
                         // Created: lock the row so a second click cannot
                         // post it again.
-                        tr.find('.migrate-status').text('#' + res.id);
+                        // "#id" plus the hosts taken off the location, e.g.
+                        // "#12 -12 hosts"; the server's toast says it in words.
+                        tr.find('.migrate-status').text(
+                            '#' + res.id + (res.moved > 0 ? ' (-' + res.moved + ')' : '')
+                        );
                         tr.find('input').prop('disabled', true);
                         tr.find('.migrate-pick').prop('checked', false);
                     } else {
