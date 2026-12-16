@@ -658,9 +658,11 @@ class LocationManagement extends \FOG\Base\FOGPage
         foreach ($result['noAddress'] as $lid => $count) {
             foreach ($data['locations'] as $l) {
                 if ((int)$l['id'] === (int)$lid) {
+                    // No row of their own, but a stored move row of the
+                    // location pins them to its site (#2962).
                     echo '<p class="form-text">' . $e(
                         sprintf(
-                            _('%1$s: %2$d host(s) have no address and get no scope.'),
+                            _('%1$s: %2$d host(s) have no address, so no row covers them. A row of this location created with Move hosts checked pins them to its site.'),
                             $l['name'],
                             $count
                         )
