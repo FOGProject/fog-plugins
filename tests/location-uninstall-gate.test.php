@@ -34,6 +34,9 @@ use FOG\Base\FOGManagerController;
 use FOG\Plugins\Location\Managers\LocationManager;
 use FOG\Router\Route;
 
+// A failed count is logged; keep it out of the test output.
+ini_set('error_log', '/dev/null');
+
 /**
  * Enough of PDODB for linkCount(): query() records the SQL and can fail,
  * fetch() hands itself back, get() answers the rows.
@@ -102,28 +105,8 @@ if ($v16) {
     exit($ok ? 0 : 1);
 }
 
-// The pure decision.
-$check('on 1.8 a count of 1 gives the links message', $links === LocationManager::uninstallBlock('1.8.0-beta.202', true, 1));
-$check(
-    'on 1.8 the links message carries the count',
-    0 === strpos(LocationManager::uninstallBlock('1.8.0', true, 37), 'Location still links 37 host(s).')
-);
-$check('on 1.8 a failed count gives the count-failure message', $failed === LocationManager::uninstallBlock('1.8.0-beta.202', true, null));
-$check('on 1.8 a count of 0 goes ahead', '' === LocationManager::uninstallBlock('1.8.0-beta.202', true, 0));
-foreach (['1.6.0', '1.6.2', '1.7.3'] as $version) {
-    $check(
-        'on ' . $version . ' the decision is always to go ahead',
-        '' === LocationManager::uninstallBlock($version, true, 1)
-        && '' === LocationManager::uninstallBlock($version, true, null)
-        && '' === LocationManager::uninstallBlock($version, false, 1)
-    );
-}
-$check(
-    'on 1.8 code with no NetworkScopes class the decision is to go ahead',
-    '' === LocationManager::uninstallBlock('1.8.0-beta.202', false, 1)
-);
-
-// uninstall() on 1.8, driven.
+// uninstall() on 1.8, driven. First, so that on code without the gate
+// these checks fail on what uninstall() did, not on a missing function.
 $db = new UninstallGateDB();
 $db->rows = [['n' => '1']];
 list($returned, $message) = $uninstall($db);
@@ -174,6 +157,32 @@ foreach (['deletemass(', '->uninstall()', 'parent::uninstall()'] as $write) {
     $check(
         'uninstall() asks uninstallBlock() before ' . $write,
         false !== $gate && false !== $at && $gate < $at
+    );
+}
+
+// The pure decision. A missing function is one failure, not a fatal error
+// that hides the checks after it.
+if (!method_exists(LocationManager::class, 'uninstallBlock')) {
+    $check('LocationManager::uninstallBlock() exists', false);
+} else {
+    $check('on 1.8 a count of 1 gives the links message', $links === LocationManager::uninstallBlock('1.8.0-beta.202', true, 1));
+    $check(
+        'on 1.8 the links message carries the count',
+        0 === strpos(LocationManager::uninstallBlock('1.8.0', true, 37), 'Location still links 37 host(s).')
+    );
+    $check('on 1.8 a failed count gives the count-failure message', $failed === LocationManager::uninstallBlock('1.8.0-beta.202', true, null));
+    $check('on 1.8 a count of 0 goes ahead', '' === LocationManager::uninstallBlock('1.8.0-beta.202', true, 0));
+    foreach (['1.6.0', '1.6.2', '1.7.3'] as $version) {
+        $check(
+            'on ' . $version . ' the decision is always to go ahead',
+            '' === LocationManager::uninstallBlock($version, true, 1)
+            && '' === LocationManager::uninstallBlock($version, true, null)
+            && '' === LocationManager::uninstallBlock($version, false, 1)
+        );
+    }
+    $check(
+        'on 1.8 code with no NetworkScopes class the decision is to go ahead',
+        '' === LocationManager::uninstallBlock('1.8.0-beta.202', false, 1)
     );
 }
 

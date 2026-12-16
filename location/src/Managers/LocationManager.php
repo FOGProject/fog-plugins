@@ -311,16 +311,28 @@ class LocationManager extends \FOG\Base\FOGManagerController
                 )
             );
             if (false !== $res->error) {
-                return null;
+                return $this->_countFailed((string)$res->error);
             }
             $rows = $res->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
         } catch (\Throwable $ex) {
-            return null;
+            return $this->_countFailed($ex->getMessage());
         }
         if (!is_array($rows) || !isset($rows[0]['n'])) {
-            return null;
+            return $this->_countFailed('no row returned');
         }
         return (int)$rows[0]['n'];
+    }
+    /**
+     * Logs why linkCount() failed: the admin's message has no cause in it.
+     *
+     * @param string $why the error
+     *
+     * @return null
+     */
+    private function _countFailed($why)
+    {
+        error_log('FOG location: counting locationAssoc for uninstall failed: ' . $why);
+        return null;
     }
     /**
      * Uninstalls the database.
@@ -337,7 +349,8 @@ class LocationManager extends \FOG\Base\FOGManagerController
     {
         $version = defined('FOG_VERSION') ? FOG_VERSION : '0';
         $hasScopes = class_exists('\FOG\Net\NetworkScopes');
-        // Counted only where the answer matters: 1.6 runs no new query.
+        // Counted only where the answer matters: before 1.8 no new query
+        // runs.
         $count = \FOG\Plugins\Location\Util\ScopeMigration::supports(
             $version,
             $hasScopes

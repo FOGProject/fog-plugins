@@ -174,7 +174,7 @@ namespace {
         'the message says how many hosts were pinned, and no failure',
         false !== strpos($body['msg'], '2 host(s) outside the new scopes were pinned to their site.')
         && false !== strpos($body['msg'], '1 host(s) were taken out of their location')
-        && false === strpos($body['msg'], 'could not be moved')
+        && false === strpos($body['msg'], 'could not leave')
     );
 
     // Every stored row of the location opts out: no pin pass.
@@ -265,7 +265,7 @@ namespace {
     );
     $check(
         'the message says a host stays in its location',
-        false !== strpos($body['msg'], '1 host(s) could not be moved or pinned, so they stay in their location.')
+        false !== strpos($body['msg'], '1 host(s) could not leave their location, so Location still decides for them.')
     );
 
     // The pin write fails: no removal for those hosts.

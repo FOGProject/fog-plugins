@@ -292,6 +292,11 @@ class ScopeMigration
      * Takes hosts out of a location, by the same model path the location's
      * Hosts tab uses (Location::removeHost(), then save()).
      *
+     * A failed delete inside core's Route::deletemass() does not come back
+     * here: core answers the request with the error and ends it. The scopes
+     * and pins written before it stay, and the hosts stay in the location,
+     * so Location still decides for them.
+     *
      * @param int   $lid the location
      * @param int[] $ids the hosts
      *
@@ -691,10 +696,12 @@ class ScopeMigration
             return _('Ready');
         }
         if ('overlaps' === $row['error'] && '' !== (string)$row['conflict']) {
-            // A shared network: the other scope keeps it, and this
-            // location's hosts are not moved.
+            // A shared network: the other scope keeps it, and no host of
+            // this location moves to it. A move row of this location that
+            // is stored can still pin those hosts to the location's own
+            // scope (#2962), so this does not say they stay.
             return sprintf(
-                _('This network overlaps the scope %s. The hosts of this location stay in it.'),
+                _('This network overlaps the scope %s. No host of this location moves to that scope.'),
                 $row['conflict']
             );
         }
@@ -991,8 +998,10 @@ class ScopeMigration
         );
         if ($notMoved + $notPinned > 0) {
             // Only the toast reaches the admin, so a failure is said there.
+            // True for both counts: a host whose pin was written but whose
+            // removal failed is still in its location too.
             $msg .= ' ' . sprintf(
-                _('%d host(s) could not be moved or pinned, so they stay in their location.'),
+                _('%d host(s) could not leave their location, so Location still decides for them.'),
                 $notMoved + $notPinned
             );
         }
