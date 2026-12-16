@@ -34,8 +34,22 @@ use FOG\Base\FOGManagerController;
 use FOG\Plugins\Location\Managers\LocationManager;
 use FOG\Router\Route;
 
-// A failed count is logged; keep it out of the test output.
-ini_set('error_log', '/dev/null');
+// A failed count is logged. Capture the log, so a check can read the cause
+// and the test output stays clean.
+$log = tempnam(sys_get_temp_dir(), 'loc');
+ini_set('error_log', $log);
+// Every exit path, the 1.6 child's included, removes it.
+register_shutdown_function(
+    function () use ($log) {
+        @unlink($log);
+    }
+);
+// Answers what was logged since the last call, then empties the log.
+$logged = function () use ($log) {
+    $text = (string)@file_get_contents($log);
+    file_put_contents($log, '');
+    return $text;
+};
 
 /**
  * Enough of PDODB for linkCount(): query() records the SQL and can fail,
@@ -124,6 +138,11 @@ $check(
     'with a count query error uninstall() throws the count-failure message and removes nothing',
     $failed === $message && [] === Route::$deleted && [] === FOGManagerController::$uninstalled
 );
+// The admin's message has no cause in it, so the log must.
+$check(
+    'a count query error is logged with its cause',
+    false !== strpos($logged(), 'counting locationAssoc for uninstall failed: Table missing')
+);
 
 $db = new UninstallGateDB();
 $db->throw = new \PDOException('gone away');
@@ -132,6 +151,10 @@ $check(
     'with a count query that throws uninstall() refuses and removes nothing',
     $failed === $message && [] === Route::$deleted && [] === FOGManagerController::$uninstalled
 );
+$check(
+    'a count query that throws is logged with its cause',
+    false !== strpos($logged(), 'counting locationAssoc for uninstall failed: gone away')
+);
 
 $db = new UninstallGateDB();
 $db->rows = false;
@@ -139,6 +162,10 @@ list($returned, $message) = $uninstall($db);
 $check(
     'with a failed fetch uninstall() refuses and removes nothing',
     $failed === $message && [] === Route::$deleted && [] === FOGManagerController::$uninstalled
+);
+$check(
+    'a failed fetch is logged',
+    false !== strpos($logged(), 'counting locationAssoc for uninstall failed: no row returned')
 );
 
 $db = new UninstallGateDB();
