@@ -188,9 +188,15 @@ namespace {
 
         // A newer core is a different process: its class cannot be declared
         // once the stub autoloader has stood in for the missing one.
-        $out = [];
-        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' newcore', $out, $rc);
-        echo implode("\n", $out) . "\n";
+        $proc = proc_open(
+            [PHP_BINARY, __FILE__, 'newcore'],
+            [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+            $pipes
+        );
+        echo stream_get_contents($pipes[1]), stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        $rc = proc_close($proc);
         if (0 !== $rc) {
             $fails[] = 'newcore run';
         }
@@ -198,7 +204,16 @@ namespace {
         // Core's class, present: the node is not eligible, then eligible.
         eval('namespace FOG\Net; class SiteBootFiles {
             public static $eligible = false;
+            public static $proxied = false;
             public static function httpsEligible($node) { return self::$eligible; }
+            public static function isHttpsBoot() { return self::$proxied; }
+            // Core shape: IPv6 bracketed, a dot-segment web root refused.
+            public static function nodeBase($scheme, $host, $webroot) {
+                $webroot = trim($webroot, "/");
+                if (in_array("..", explode("/", $webroot), true)) { return null; }
+                $host = false !== strpos($host, ":") ? "[$host]" : $host;
+                return "$scheme://$host/" . ("" === $webroot ? "" : "$webroot/") . "service/ipxe/";
+            }
         }');
         $node->fields['webroot'] = 'fog';
         \FOG\Net\SiteBootFiles::$eligible = false;
@@ -221,6 +236,23 @@ namespace {
             'https://10.0.0.4/imaging/service/ipxe/bzImage' === $r['bzImage']
         );
 
+        // TLS ended at a proxy: $httpproto is http, core still says https.
+        \FOG\Net\SiteBootFiles::$eligible = false;
+        \FOG\Net\SiteBootFiles::$proxied = true;
+        $check('a proxied https boot with a non-eligible node leaves the values', $same($run('http')));
+        \FOG\Net\SiteBootFiles::$proxied = false;
+
+        // Core's builder: IPv6 bracketed, a web root that leaves the tree refused.
+        $node->fields['webroot'] = 'fog';
+        $node->fields['ip'] = 'fd00::4';
+        $r = $run('http');
+        $check(
+            'an IPv6 node is bracketed in the URL',
+            'http://[fd00::4]/fog/service/ipxe/bzImage' === $r['bzImage']
+        );
+        $node->fields['ip'] = '10.0.0.4';
+        $node->fields['webroot'] = '../etc';
+        $check('a web root with a dot segment leaves the values', $same($run('http')));
     }
 
     if ($fails) {
