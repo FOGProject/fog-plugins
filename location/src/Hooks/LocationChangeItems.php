@@ -238,7 +238,27 @@ class LocationChangeItems extends \FOG\Base\Hook
             if (!$StorageNode->isValid()) {
                 continue;
             }
+            // Keep the scheme of this boot (core's $httpproto). An https boot
+            // moves to the node only when core says the node can serve https;
+            // otherwise the values stay on the main server, which serves
+            // https. Never downgrade an https boot to http. (#2892)
+            $scheme = self::$httpproto;
+            if ('https' === $scheme
+                && !(class_exists('\FOG\Net\SiteBootFiles')
+                && method_exists('\FOG\Net\SiteBootFiles', 'httpsEligible')
+                && \FOG\Net\SiteBootFiles::httpsEligible($StorageNode))
+            ) {
+                continue;
+            }
             $ip = $StorageNode->get('ip');
+            // The node's own web root; empty means the root of its web server.
+            $webroot = trim((string)$StorageNode->get('webroot'), '/');
+            $base = sprintf(
+                '%s://%s/%sservice/ipxe/',
+                $scheme,
+                $ip,
+                '' === $webroot ? '' : $webroot . '/'
+            );
             if (!isset($memtest)) {
                 $memtest = $arguments['memtest'];
             }
@@ -252,10 +272,10 @@ class LocationChangeItems extends \FOG\Base\Hook
                 $initrd = $arguments['initrd'];
             }
             $arguments['webserver'] = $ip;
-            $arguments['memdisk'] = "http://${ip}/fog/service/ipxe/$memdisk";
-            $arguments['memtest'] = "http://${ip}/fog/service/ipxe/$memtest";
-            $arguments['bzImage'] = "http://${ip}/fog/service/ipxe/$bzImage";
-            $arguments['imagefile'] = "http://${ip}/fog/service/ipxe/$initrd";
+            $arguments['memdisk'] = $base . $memdisk;
+            $arguments['memtest'] = $base . $memtest;
+            $arguments['bzImage'] = $base . $bzImage;
+            $arguments['imagefile'] = $base . $initrd;
             unset($Location);
             unset($LocationAssoc);
         }

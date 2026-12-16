@@ -196,6 +196,12 @@ namespace FOG\Base {
          */
         public static $classes = [];
         /**
+         * The scheme of the current boot, as core's FOGBase holds it.
+         *
+         * @var string
+         */
+        public static $httpproto = 'http';
+        /**
          * Initialize.
          */
         public function __construct()
