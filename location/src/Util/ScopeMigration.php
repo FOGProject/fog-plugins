@@ -314,6 +314,48 @@ class ScopeMigration
         return '';
     }
     /**
+     * Whether this core can store a Storage Group as a scope's site source.
+     *
+     * A core without NetworkScopes::storageGroup() ignores the
+     * storageGroupID key, so the helper then copies nodes as before.
+     *
+     * @return bool
+     */
+    public static function groupSource()
+    {
+        return method_exists('\FOG\Net\NetworkScopes', 'storageGroup');
+    }
+    /**
+     * The site source a location gives a proposed scope.
+     *
+     * One source per scope. The location's own valid node wins. Else, with a
+     * group source, its valid Storage Group (kept as a group: its nodes
+     * are read at boot). Else the nodes copy of nodesFor().
+     *
+     * @param array $location      id, storagenodeID, storagegroupID, nodeIDs
+     * @param array $validNodeIDs  the ids of every storage node that exists
+     * @param array $validGroupIDs the ids of every storage group that exists
+     * @param bool  $groupSource   groupSource()'s answer
+     *
+     * @return array [node ids, group id or null]
+     */
+    public static function sourceFor(
+        array $location,
+        array $validNodeIDs,
+        array $validGroupIDs,
+        $groupSource
+    ) {
+        $own = (int)($location['storagenodeID'] ?? 0);
+        if ($own > 0 && in_array($own, $validNodeIDs, true)) {
+            return [[$own], null];
+        }
+        $gid = (int)($location['storagegroupID'] ?? 0);
+        if ($groupSource && $gid > 0 && in_array($gid, $validGroupIDs, true)) {
+            return [[], $gid];
+        }
+        return [self::nodesFor($location, $validNodeIDs), null];
+    }
+    /**
      * One proposed site scope per (location, network).
      *
      * Hosts group by the network of the address they last checked in from. A
@@ -327,9 +369,12 @@ class ScopeMigration
      * @param array $scopes       the existing scopes: name, family, network,
      *                            prefix
      * @param array $validNodeIDs the ids of every storage node that exists
+     * @param array $validGroupIDs the ids of every storage group that exists
+     * @param bool  $groupSource  groupSource()'s answer
      *
      * @return array 'rows' => each: key, locationID, location, family,
-     *               network, prefix, name, hosts, nodeIDs, error (a
+     *               network, prefix, name, hosts, nodeIDs, storageGroupID
+     *               (null unless the site source is a group), error (a
      *               validateSite code, '' when valid), conflict (the name of
      *               the scope it overlaps, else ''). 'noAddress' => location
      *               id => count of hosts with no address.
@@ -338,7 +383,9 @@ class ScopeMigration
         array $locations,
         array $hosts,
         array $scopes,
-        array $validNodeIDs
+        array $validNodeIDs,
+        array $validGroupIDs = [],
+        $groupSource = false
     ) {
         $byID = [];
         foreach ($locations as $l) {
@@ -421,6 +468,12 @@ class ScopeMigration
                     'prefix' => $r['prefix']
                 ];
             }
+            $source = self::sourceFor(
+                $loc,
+                $validNodeIDs,
+                $validGroupIDs,
+                $groupSource
+            );
             $out[] = [
                 'key' => $r['locationID'] . '|' . $r['network'] . '/'
                     . $r['prefix'],
@@ -431,7 +484,8 @@ class ScopeMigration
                 'prefix' => $r['prefix'],
                 'name' => $name,
                 'hosts' => $r['hosts'],
-                'nodeIDs' => self::nodesFor($loc, $validNodeIDs),
+                'nodeIDs' => $source[0],
+                'storageGroupID' => $source[1],
                 'bootFiles' => !empty($loc['tftp']),
                 'error' => $error,
                 'conflict' => $conflict
@@ -442,10 +496,15 @@ class ScopeMigration
     /**
      * Reads what propose() needs from FOG.
      *
-     * @return array locations, hosts, scopes, nodeIDs, nodeNames
+     * @return array locations, hosts, scopes, nodeIDs, nodeNames, groupIDs,
+     *               groupNames, groupSource
      */
     public static function load()
     {
+        $groups = [];
+        foreach (\FOG\Router\Route::getList('storagegroup') as $g) {
+            $groups[(int)$g->id] = (string)$g->name;
+        }
         $nodes = [];
         $names = [];
         $groupNodes = [];
@@ -463,6 +522,7 @@ class ScopeMigration
                 'id' => (int)$l->id,
                 'name' => (string)$l->name,
                 'storagenodeID' => (int)($l->storagenodeID ?? 0),
+                'storagegroupID' => (int)($l->storagegroupID ?? 0),
                 'nodeIDs' => $groupNodes[(int)($l->storagegroupID ?? 0)] ?? [],
                 // Kernels/Inits from location: the scope's equivalent is
                 // "Serve boot files from site nodes" (#2892 phase 2).
@@ -499,7 +559,10 @@ class ScopeMigration
             'hosts' => $hosts,
             'scopes' => (new \FOG\Managers\NetworkScopeManager())->all(),
             'nodeIDs' => $nodes,
-            'nodeNames' => $names
+            'nodeNames' => $names,
+            'groupIDs' => array_keys($groups),
+            'groupNames' => $groups,
+            'groupSource' => self::groupSource()
         ];
     }
     /**
@@ -709,11 +772,17 @@ class ScopeMigration
                 $results[] = $result;
                 continue;
             }
+            $source = self::sourceFor(
+                $byID[$lid],
+                $data['nodeIDs'],
+                (array)($data['groupIDs'] ?? []),
+                !empty($data['groupSource'])
+            );
             $values = $check['values'] + [
-                'storageNodeIDs' => self::nodesFor(
-                    $byID[$lid],
-                    $data['nodeIDs']
-                ),
+                'storageNodeIDs' => $source[0],
+                // One source per scope: the group id is set only when
+                // storageNodeIDs is empty. Server data, never the request.
+                'storageGroupID' => $source[1],
                 // From the server's location row, never the request.
                 'bootFiles' => !empty($byID[$lid]['tftp']),
                 'enabled' => false
@@ -740,6 +809,7 @@ class ScopeMigration
                     $values['name'] . ' ' . $values['network'] . '/'
                     . $values['prefix'] . ' boot files '
                     . ($values['bootFiles'] ? 'on' : 'off')
+                    . ' site group ' . ($values['storageGroupID'] ?? 'none')
                 )
             );
             $others[] = [

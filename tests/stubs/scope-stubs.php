@@ -227,6 +227,19 @@ namespace FOG\Net {
             ];
         }
         /**
+         * Present so groupSource() sees a core that stores a Storage Group
+         * as a site source (the real one is storageGroup() at the core
+         * commit that added storageGroupID).
+         *
+         * @param mixed $value the value
+         *
+         * @return mixed
+         */
+        public static function storageGroup($value)
+        {
+            return $value;
+        }
+        /**
          * Core's _textOk().
          *
          * @param string $text the text
@@ -406,6 +419,12 @@ namespace FOG\Managers {
                 $ex = self::$throwOnAdd;
                 self::$throwOnAdd = null;
                 throw $ex;
+            }
+            // Core's add() refuses two site sources.
+            if (!empty($values['storageGroupID'])
+                && [] !== ($values['storageNodeIDs'] ?? [])
+            ) {
+                throw new \InvalidArgumentException('one site source');
             }
             self::$added[] = [$values, $userId];
             return 100 + count(self::$added);
