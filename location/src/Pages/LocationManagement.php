@@ -572,9 +572,10 @@ class LocationManagement extends \FOG\Base\FOGPage
         );
         echo '</p><p>';
         // Location wins over every scope, so a scope does nothing for a host
-        // that stays in its location: say what the Move column does.
+        // that stays in its location: say what the Move column does, and
+        // the pin of the hosts outside the new scopes (#2962).
         echo $e(
-            _('A host in a location ignores every scope. With Move hosts checked, FOG takes the location\'s hosts whose address is in the new scope out of the location, so the scope decides for them. A host outside the network keeps the location. Clear Move hosts to keep every host in the location.')
+            _('A host in a location ignores every scope. With Move hosts checked, FOG takes the location\'s hosts whose address is in the new scope out of the location, so the scope decides for them. FOG pins the location\'s other hosts to the same site and takes them out too. Clear Move hosts to keep the hosts of that network in the location.')
         );
         echo '</p>';
         if (!$canEdit) {

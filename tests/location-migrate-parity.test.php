@@ -75,6 +75,11 @@ $answer = ScopeMigration::create(
         'writeBlockArgs' => [['NET_interface' => 'eth0'], true],
         'removeHosts' => function ($lid, array $ids) use (&$moved) {
             $moved[] = [$lid, $ids];
+            return true;
+        },
+        'pinHosts' => function ($sid, array $ids) use (&$moved) {
+            $moved[] = ['pin', $sid, $ids];
+            return true;
         }
     ]
 );

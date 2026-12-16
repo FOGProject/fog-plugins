@@ -373,6 +373,13 @@ namespace FOG\Managers {
          */
         public static $added = [];
         /**
+         * Ids add() returns next, in order; when empty it returns 100 plus
+         * the number stored. Lets a test give a later row a lower id.
+         *
+         * @var int[]
+         */
+        public static $nextIds = [];
+        /**
          * The existing scopes all() returns.
          *
          * @var array
@@ -427,6 +434,9 @@ namespace FOG\Managers {
                 throw new \InvalidArgumentException('one site source');
             }
             self::$added[] = [$values, $userId];
+            if ([] !== self::$nextIds) {
+                return array_shift(self::$nextIds);
+            }
             return 100 + count(self::$added);
         }
         /**

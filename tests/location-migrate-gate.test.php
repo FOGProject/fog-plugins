@@ -14,7 +14,9 @@
  *  - core's hard block (no network settings, not the master node) refuses
  *    the write with core's texts;
  *  - a duplicate on add (two saves at once) returns the error and moves no
- *    host.
+ *    host;
+ *  - a host the moves leave behind is pinned and leaves the location
+ *    (#2962; location-migrate-pins.test.php pins each case).
  *
  * Usage: php tests/location-migrate-gate.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -59,9 +61,16 @@ $data = [
     // Seam: record each removal instead of saving a Location.
     'removeHosts' => function ($lid, array $ids) use (&$removed) {
         $removed[] = [$lid, $ids];
+        return true;
+    },
+    // Seam: record each pin instead of writing hosts (#2962).
+    'pinHosts' => function ($sid, array $ids) use (&$pins) {
+        $pins[] = [$sid, $ids];
+        return true;
     }
 ];
 $removed = [];
+$pins = [];
 $row = function ($lid, $name, $network, $extra = []) {
     return $extra + [
         'locationID' => (string)$lid,
@@ -137,9 +146,19 @@ $added = \FOG\Managers\NetworkScopeManager::$added;
 $check('two rows are stored', 2 === count($added));
 // Location wins over a scope, so a stored scope only takes effect for the
 // hosts that leave the location.
+// Then the pin pass (#2962): Annex's host outside the new scope (13) is
+// pinned to that scope and leaves Annex too. Branch has only an opted-out
+// row stored, so it pins nothing.
 $check(
     'the hosts of the location inside the new scope leave that location only',
-    [[1, [11, 12]]] === $removed
+    [[1, [11, 12]], [1, [13]]] === $removed
+);
+$check(
+    'the host left behind is pinned to the location\'s scope',
+    [[101, [13]]] === $pins
+    && 1 === $answer['body']['pinned']
+    && 0 === $answer['body']['notPinned']
+    && 0 === $answer['body']['notMoved']
 );
 $check(
     'the result counts the hosts moved; an opted-out row moves none',
@@ -165,7 +184,7 @@ $check(
     )
 );
 $check(
-    'a host outside the network keeps its location (the pin)',
+    'a host outside the network is not moved by the row',
     !in_array(13, $removed[0][1] ?? [], true)
 );
 $check(
