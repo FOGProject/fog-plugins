@@ -79,7 +79,7 @@
                         // Created: lock the row so a second click cannot
                         // post it again.
                         // "#id" plus the hosts taken off the location, e.g.
-                        // "#12 -12 hosts"; the server's toast says it in words.
+                        // "#12 (-12)"; the server's toast says it in words.
                         tr.find('.migrate-status').text(
                             '#' + res.id + (res.moved > 0 ? ' (-' + res.moved + ')' : '')
                         );

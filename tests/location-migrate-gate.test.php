@@ -10,7 +10,11 @@
  *  - a scope is stored disabled, with the audit row core writes for a new
  *    scope;
  *  - a row is validated against the scopes created earlier in the same call;
- *  - a location that does not exist stores nothing.
+ *  - a location that does not exist stores nothing;
+ *  - core's hard block (no network settings, not the master node) refuses
+ *    the write with core's texts;
+ *  - a duplicate on add (two saves at once) returns the error and moves no
+ *    host.
  *
  * Usage: php tests/location-migrate-gate.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -50,6 +54,8 @@ $data = [
     'scopes' => [],
     'nodeIDs' => [4, 5, 6],
     'nodeNames' => [],
+    // Seam: network settings exist and this is the master node.
+    'writeBlockArgs' => [['NET_interface' => 'eth0'], true],
     // Seam: record each removal instead of saving a Location.
     'removeHosts' => function ($lid, array $ids) use (&$removed) {
         $removed[] = [$lid, $ids];
@@ -76,6 +82,39 @@ $check('without settings.edit no host leaves a location', [] === $removed);
 $check(
     'the gate asked for settings.edit',
     ['settings.edit'] === array_unique(\FOG\Auth\Authorization::$asked)
+);
+
+// Core's hard block: no network settings, or not the master node. The same
+// two refusals, in the same order, with core's texts.
+\FOG\Auth\Authorization::$allow = true;
+foreach ([
+    'no network settings' => [[[], true], 'FOG has no network settings for this server. Re-run the installer.'],
+    'not the master node' => [[['NET_interface' => 'eth0'], false], 'This is not the master node. Change the network settings on the master node.'],
+    // No settings is reported before the master check, as core does.
+    'no settings and not master' => [[[], false], 'FOG has no network settings for this server. Re-run the installer.'],
+] as $label => $case) {
+    $blocked = $data;
+    $blocked['writeBlockArgs'] = $case[0];
+    $answer = ScopeMigration::create(
+        [$row(1, 'Annex 10.1.1.0/24', '10.1.1.0')],
+        7,
+        $blocked
+    );
+    $check(
+        'with ' . $label . ' the answer is 422 with core\'s text',
+        422 === $answer['code'] && $case[1] === $answer['body']['error']
+        && $case[1] === ScopeMigration::writeBlock($case[0][0], $case[0][1])
+    );
+    $check(
+        'with ' . $label . ' nothing is stored, audited or moved',
+        [] === \FOG\Managers\NetworkScopeManager::$added
+        && [] === \FOG\Audit\Audit::$rows
+        && [] === $removed
+    );
+}
+$check(
+    'settings and the master node give no block',
+    '' === ScopeMigration::writeBlock(['NET_interface' => 'eth0'], true)
 );
 
 // Allowed.
@@ -179,6 +218,28 @@ $answer = ScopeMigration::create([$row(9, 'Ghost', '10.9.9.0')], 7, $data);
 $check(
     'nothing created is a 422',
     422 === $answer['code'] && 2 === count(\FOG\Managers\NetworkScopeManager::$added)
+);
+
+// A duplicate on add (two saves at once): the unique key refuses the second.
+// The row returns the error and moves no host of that location.
+\FOG\Managers\NetworkScopeManager::$throwOnAdd = new \RuntimeException('Duplicate entry for key nsName');
+\FOG\Managers\NetworkScopeManager::$duplicateField = 'name';
+$addedBefore = count(\FOG\Managers\NetworkScopeManager::$added);
+$auditBefore = count(\FOG\Audit\Audit::$rows);
+$removedBefore = count($removed);
+$answer = ScopeMigration::create([$row(1, 'Annex raced', '10.1.1.0')], 7, $data);
+\FOG\Managers\NetworkScopeManager::$duplicateField = '';
+$check(
+    'a duplicate on add returns the error',
+    422 === $answer['code']
+    && 0 === $answer['body']['results'][0]['id']
+    && 'A scope with this name already exists.' === $answer['body']['results'][0]['error']
+);
+$check(
+    'a duplicate on add stores, audits and moves nothing',
+    $addedBefore === count(\FOG\Managers\NetworkScopeManager::$added)
+    && $auditBefore === count(\FOG\Audit\Audit::$rows)
+    && $removedBefore === count($removed)
 );
 
 if ($fails) {

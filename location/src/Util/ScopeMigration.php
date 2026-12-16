@@ -467,7 +467,6 @@ class ScopeMigration
                 // Kernels/Inits from location: the scope's equivalent is
                 // "Serve boot files from site nodes" (#2892 phase 2).
                 'tftp' => (int)($l->tftp ?? 0) > 0
-
             ];
         }
         $assoc = [];
@@ -482,11 +481,16 @@ class ScopeMigration
         }
         $hosts = [];
         foreach ($assoc as $hostID => $locationIDs) {
+            // A host Route::getList() did not return is scoped away from
+            // this user. It is not "no address": leave it out entirely.
+            if (!isset($ips[$hostID])) {
+                continue;
+            }
             foreach ($locationIDs as $lid) {
                 $hosts[] = [
                     'locationID' => $lid,
                     'hostID' => (int)$hostID,
-                    'ip' => $ips[$hostID] ?? ''
+                    'ip' => $ips[$hostID]
                 ];
             }
         }
@@ -499,7 +503,10 @@ class ScopeMigration
         ];
     }
     /**
-     * A sentence for a validateSite() error code.
+     * A sentence for a validateSite() error code. Mirrors core's private
+     * NetworkManagement::_netScopeError() (and the default of its
+     * _netSettingsError()) for the codes validateSite() returns, word for
+     * word, so the helper and the DHCP Scopes page say the same thing.
      *
      * @param string $code the code
      *
@@ -510,6 +517,8 @@ class ScopeMigration
         switch ($code) {
             case 'missing':
                 return _('This value is required.');
+            case 'invalid':
+                return _('This value is not valid.');
             case 'too_long':
                 return _('This value is too long.');
             case 'duplicate':
@@ -519,13 +528,95 @@ class ScopeMigration
             case 'overlaps':
                 return _('This network overlaps another scope.');
             case 'too_many':
-                return _('The server holds the most scopes it allows.');
+                return _('The most scopes are already defined.');
             case 'prefix64':
                 return _('An IPv6 scope must be a /64.');
             case 'notglobal':
-                return _('An IPv6 scope needs a global or unique local address.');
+                return _('An IPv6 scope needs a global address (2000::/3) or a unique local address (fc00::/7). The unspecified, link-local, and multicast networks are not allowed.');
         }
         return _('This value is not valid.');
+    }
+    /**
+     * The text of a proposed row's status: Ready, or why it is refused.
+     *
+     * @param array $row a propose() row: error, conflict
+     *
+     * @return string
+     */
+    public static function statusText(array $row)
+    {
+        if ('' === (string)$row['error']) {
+            return _('Ready');
+        }
+        if ('overlaps' === $row['error'] && '' !== (string)$row['conflict']) {
+            // A shared network: the other scope keeps it, and this
+            // location's hosts are not moved.
+            return sprintf(
+                _('This network overlaps the scope %s. The hosts of this location stay in it.'),
+                $row['conflict']
+            );
+        }
+        return self::errorText((string)$row['error']);
+    }
+    /**
+     * Whether this machine is an enabled master storage node. Mirrors core's
+     * private NetworkManagement::_netIsMasterNode(): this machine's interface
+     * addresses against the resolved ip of each enabled master node.
+     *
+     * @return bool
+     */
+    public static function isMasterNode()
+    {
+        $own = [];
+        foreach ((new \FOG\Net\NetworkServices())->interfaces() as $if) {
+            foreach (array_merge($if['ipv4'], $if['ipv6']) as $cidr) {
+                $own[] = \FOG\Base\FOGBase::canonicalIP(
+                    explode('/', $cidr, 2)[0]
+                );
+            }
+        }
+        $ids = \FOG\Router\Route::getIds(
+            'storagenode',
+            ['isMaster' => 1, 'isEnabled' => 1]
+        );
+        foreach ($ids as $id) {
+            $ip = \FOG\Router\Route::getIds('storagenode', ['id' => $id], 'ip');
+            $ip = \FOG\Base\FOGBase::canonicalIP(
+                \FOG\Base\FOGBase::resolveHostname((string)array_shift($ip))
+            );
+            if (in_array($ip, $own, true)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
+     * Why no scope can be saved on this server: the hard block of core's
+     * private NetworkManagement::_scopesDisabled(). The same two reasons, in
+     * the same order, with core's texts: no network settings, then not the
+     * master node. A server that does not manage DHCP is not blocked: it
+     * saves site-only scopes, which is all this helper writes.
+     *
+     * @param array|null $config   the installer's network settings
+     *                             (NetworkServices::config()); null reads
+     *                             them. Only a test passes it
+     * @param bool|null  $isMaster whether this is the master node; null
+     *                             reads it (isMasterNode()). Only a test
+     *                             passes it
+     *
+     * @return string the translated reason, '' when a scope can be saved
+     */
+    public static function writeBlock($config = null, $isMaster = null)
+    {
+        $config = $config ?? (new \FOG\Net\NetworkServices())->config();
+        if ([] === $config) {
+            return _('FOG has no network settings for this server. Re-run the installer.');
+        }
+        $isMaster = $isMaster ?? self::isMasterNode();
+        if (!$isMaster) {
+            return _('This is not the master node. Change the network settings on the master node.');
+        }
+        return '';
     }
     /**
      * Creates the chosen scopes.
@@ -544,6 +635,7 @@ class ScopeMigration
      *                           covered ones)
      * @param int        $userId the acting user's id
      * @param array|null $data   load()'s answer; only a test passes it
+     *                           (plus removeHosts and writeBlockArgs seams)
      *
      * @return array 'code' => the HTTP status, 'body' => the JSON payload
      */
@@ -567,6 +659,15 @@ class ScopeMigration
                     'error' => _('This version of FOG has no network scopes.'),
                     'title' => $title
                 ]
+            ];
+        }
+        // The same hard block core's scope save has (no network settings,
+        // or not the master node); a test passes writeBlockArgs.
+        $block = self::writeBlock(...(array)($data['writeBlockArgs'] ?? []));
+        if ('' !== $block) {
+            return [
+                'code' => 422,
+                'body' => ['error' => $block, 'title' => $title]
             ];
         }
         $data = $data ?? self::load();

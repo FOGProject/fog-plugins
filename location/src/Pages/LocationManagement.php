@@ -69,7 +69,7 @@ class LocationManagement extends \FOG\Base\FOGPage
             \FOG\Auth\Authorization::can('settings.edit'),
             '../management/index.php?node=location&sub=migrate',
             defined('FOG_VERSION') ? FOG_VERSION : '0',
-            class_exists('\FOG\Net\NetworkScopes')
+            \FOG\Plugins\Location\Util\ScopeMigration::enabled()
         );
     }
     /**
@@ -541,7 +541,13 @@ class LocationManagement extends \FOG\Base\FOGPage
             echo '</div>';
             return;
         }
-        $canCreate = \FOG\Auth\Authorization::can('settings.edit');
+        $canEdit = \FOG\Auth\Authorization::can('settings.edit');
+        // Core's own hard block (no network settings, not the master node):
+        // the write refuses it, so the page hides the controls and says why.
+        $block = $canEdit
+            ? \FOG\Plugins\Location\Util\ScopeMigration::writeBlock()
+            : '';
+        $canCreate = $canEdit && '' === $block;
         $data = \FOG\Plugins\Location\Util\ScopeMigration::load();
         $result = \FOG\Plugins\Location\Util\ScopeMigration::propose(
             $data['locations'],
@@ -569,9 +575,13 @@ class LocationManagement extends \FOG\Base\FOGPage
             _('A host in a location ignores every scope. With Move hosts checked, FOG takes the location\'s hosts whose address is in the new scope out of the location, so the scope decides for them. A host outside the network keeps the location. Clear Move hosts to keep every host in the location.')
         );
         echo '</p>';
-        if (!$canCreate) {
+        if (!$canEdit) {
             echo '<div class="alert alert-info">';
             echo $e(_('You need permission to change settings to create scopes.'));
+            echo '</div>';
+        } elseif ('' !== $block) {
+            echo '<div class="alert alert-info">';
+            echo $e($block);
             echo '</div>';
         }
         echo '<table class="table table-sm" id="location-migrate-table"'
@@ -597,18 +607,7 @@ class LocationManagement extends \FOG\Base\FOGPage
             foreach ($row['nodeIDs'] as $id) {
                 $nodes[] = $data['nodeNames'][$id] ?? (string)$id;
             }
-            if ('' === $row['error']) {
-                $status = _('Ready');
-            } elseif ('overlaps' === $row['error'] && '' !== $row['conflict']) {
-                $status = sprintf(
-                    _('This network overlaps the scope %s.'),
-                    $row['conflict']
-                );
-            } else {
-                $status = \FOG\Plugins\Location\Util\ScopeMigration::errorText(
-                    $row['error']
-                );
-            }
+            $status = \FOG\Plugins\Location\Util\ScopeMigration::statusText($row);
             echo '<tr data-location-id="' . (int)$row['locationID'] . '"'
                 . ' data-family="' . $e($row['family']) . '"'
                 . ' data-base="' . $e($row['network']) . '"'

@@ -3,15 +3,24 @@
  * The core scope classes the Location migration helper calls, as fakes.
  *
  * Needs fog-stubs.php first. Declared in core's own namespaces so the helper
- * resolves them as it would on a server. Each fake keeps only the behavior
- * the tests assert on:
+ * resolves them as it would on a server.
  *
- *  - NetworkScopes::validateSite() applies the three rules the helper leans
- *    on (a name is required and unique, a v4 network must not overlap another
- *    scope, a v6 network must not equal another scope) and returns core's
- *    result shape and error codes.
+ * Hand-copied from core NetworkScopes::validateSite() and the helpers it
+ * calls (src/Net/NetworkScopes.php at fogproject commit 23bcec84fb), and from
+ * NetworkScopeManager::_bind() (src/Managers/NetworkScopeManager.php), because
+ * core is not in this repository. Update these fakes when core changes.
+ *
+ *  - NetworkScopes::validateSite() applies core's rules and error codes: the
+ *    field shape (missing, invalid, too_long), the case-insensitive unique
+ *    name (mb_strtolower), the name length by characters ("invalid", not
+ *    "too_long"), the prefix, the network (notnetwork for host bits, notglobal
+ *    and prefix64 for IPv6), overlaps, too_many. It returns core's full
+ *    'values' row.
+ *  - NetworkScopeManager::add() fails loudly when a key core's _bind() reads
+ *    is missing, and can be told to throw, so the helper's race branch (a
+ *    duplicate on add) is driven.
  *  - Authorization::refuses() answers from $allow and records the ask.
- *  - NetworkScopeManager::add() and Audit::record() record their calls.
+ *  - Audit::record() records its calls.
  *
  * PHP version 7.4+
  *
@@ -29,6 +38,17 @@ namespace FOG\Net {
     class NetworkScopes
     {
         const NAME_MAX = 64;
+        const DESCRIPTION_MAX = 255;
+        const MAX_LENGTH = 1024;
+        const MAX_SCOPES = 256;
+        const VLAN_MAX = 4094;
+        const PREFIX_MIN = 8;
+        const PREFIX_MAX = 30;
+        const PREFIX6 = 64;
+        const TEXT = '/^[^\p{C}\x{10000}-\x{10FFFF}]*$/u';
+        const SITE_FIELDS = [
+            'name', 'description', 'vlan', 'network', 'prefix', 'family'
+        ];
         /**
          * Validates one site-only scope.
          *
@@ -40,61 +60,201 @@ namespace FOG\Net {
         public static function validateSite(array $input, array $others)
         {
             $errors = [];
-            $name = (string)($input['name'] ?? '');
-            $family = ('' === (string)($input['family'] ?? '')) ? 'v4' : $input['family'];
-            if ('' === $name) {
-                $errors['name'] = 'missing';
-            } elseif (strlen($name) > self::NAME_MAX) {
-                $errors['name'] = 'too_long';
-            }
-            foreach ($others as $o) {
-                if (isset($o['name']) && $o['name'] === $name && '' !== $name) {
-                    $errors['name'] = 'duplicate';
+            // _readInput(): name, network and prefix are required.
+            $in = [];
+            foreach (self::SITE_FIELDS as $key) {
+                $required = in_array($key, ['name', 'network', 'prefix'], true);
+                if (!array_key_exists($key, $input)) {
+                    if ($required) {
+                        $errors[$key] = 'missing';
+                    }
+                    $in[$key] = '';
+                    continue;
+                }
+                $val = $input[$key];
+                if (null === $val && !$required) {
+                    $val = '';
+                }
+                if (is_int($val) && in_array($key, ['vlan', 'prefix'], true)) {
+                    $val = (string)$val;
+                }
+                if (!is_string($val)) {
+                    $errors[$key] = 'invalid';
+                } elseif (strlen($val) > self::MAX_LENGTH) {
+                    $errors[$key] = 'too_long';
+                } else {
+                    $in[$key] = $val;
                 }
             }
-            $network = (string)($input['network'] ?? '');
-            $prefix = (int)($input['prefix'] ?? 0);
-            if ('v4' === $family) {
-                $a = ip2long($network);
-                if (false === $a || $prefix < 8 || $prefix > 30) {
-                    $errors['network'] = 'invalid';
+            if (count($others) >= self::MAX_SCOPES) {
+                $errors['scopes'] = 'too_many';
+            }
+            $family = isset($errors['family']) ? '' : (string)($in['family'] ?? '');
+            if ('' === $family && !isset($errors['family'])) {
+                $family = 'v4';
+            }
+            if (!in_array($family, ['v4', 'v6'], true) && !isset($errors['family'])) {
+                $errors['family'] = 'invalid';
+            }
+            // _commonFields()
+            $name = isset($in['name']) && !isset($errors['name'])
+                ? trim($in['name'])
+                : '';
+            if (!isset($errors['name'])) {
+                if ('' === $name || !self::_textOk($name, self::NAME_MAX)) {
+                    $errors['name'] = 'invalid';
                 } else {
-                    $aEnd = $a + (1 << (32 - $prefix)) - 1;
-                    foreach ($others as $o) {
-                        if (($o['family'] ?? 'v4') !== 'v4') {
+                    $lower = mb_strtolower($name, 'UTF-8');
+                    foreach ($others as $other) {
+                        if (mb_strtolower((string)($other['name'] ?? ''), 'UTF-8') === $lower) {
+                            $errors['name'] = 'duplicate';
+                            break;
+                        }
+                    }
+                }
+            }
+            $description = isset($in['description']) && !isset($errors['description'])
+                ? trim($in['description'])
+                : '';
+            if (!isset($errors['description'])
+                && !self::_textOk($description, self::DESCRIPTION_MAX)
+            ) {
+                $errors['description'] = 'invalid';
+            }
+            $vlan = null;
+            if (!isset($errors['vlan']) && '' !== $in['vlan']) {
+                $vlan = self::_number($in['vlan'], 1, self::VLAN_MAX);
+                if (null === $vlan) {
+                    $errors['vlan'] = 'invalid';
+                }
+            }
+            $network = null;
+            $prefix = null;
+            if ('v6' === $family) {
+                $prefix = self::PREFIX6;
+                if (!isset($errors['prefix']) && (string)self::PREFIX6 !== $in['prefix']) {
+                    $errors['prefix'] = 'prefix64';
+                }
+                $net = null;
+                if (!isset($errors['network'])) {
+                    $network = false === filter_var($in['network'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV6)
+                        ? null
+                        : inet_ntop(inet_pton($in['network']));
+                    if (null === $network) {
+                        $errors['network'] = 'invalid';
+                    } else {
+                        $net = inet_pton($network);
+                        $first = ord($net[0]);
+                        if (!(0x20 === ($first & 0xe0) || 0xfc === ($first & 0xfe))) {
+                            $errors['network'] = 'notglobal';
+                            $net = null;
+                        } elseif ("\0\0\0\0\0\0\0\0" !== substr($net, 8)) {
+                            $errors['network'] = 'notnetwork';
+                            $net = null;
+                        }
+                    }
+                }
+                if (null !== $net) {
+                    foreach ($others as $other) {
+                        $o = filter_var((string)($other['network'] ?? ''), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6);
+                        if (false !== $o && substr(inet_pton($o), 0, 8) === substr($net, 0, 8)) {
+                            $errors['network'] = 'overlaps';
+                            break;
+                        }
+                    }
+                }
+            } elseif ('v4' === $family) {
+                if (!isset($errors['prefix'])) {
+                    $prefix = self::_number($in['prefix'], self::PREFIX_MIN, self::PREFIX_MAX);
+                    if (null === $prefix) {
+                        $errors['prefix'] = 'invalid';
+                    }
+                }
+                $net = null;
+                $mask = 0;
+                if (!isset($errors['network'])) {
+                    $network = false === filter_var($in['network'], FILTER_VALIDATE_IP, FILTER_FLAG_IPV4)
+                        ? null
+                        : $in['network'];
+                    if (null === $network) {
+                        $errors['network'] = 'invalid';
+                    }
+                }
+                if (null !== $network && null !== $prefix) {
+                    $mask = (0xFFFFFFFF << (32 - $prefix)) & 0xFFFFFFFF;
+                    $net = ip2long($network);
+                    if (($net & $mask) !== $net) {
+                        $errors['network'] = 'notnetwork';
+                        $net = null;
+                    }
+                }
+                if (null !== $net) {
+                    foreach ($others as $other) {
+                        $addr = filter_var((string)($other['network'] ?? ''), FILTER_VALIDATE_IP, FILTER_FLAG_IPV4);
+                        $bits = (int)($other['prefix'] ?? 0);
+                        if (false === $addr || $bits < 1 || $bits > 32) {
                             continue;
                         }
-                        $b = ip2long((string)$o['network']);
-                        $bEnd = $b + (1 << (32 - (int)$o['prefix'])) - 1;
-                        if ($a <= $bEnd && $b <= $aEnd) {
+                        $m = (0xFFFFFFFF << (32 - $bits)) & 0xFFFFFFFF;
+                        $both = $mask & $m;
+                        if (($net & $both) === ((ip2long($addr) & $m) & $both)) {
                             $errors['network'] = 'overlaps';
+                            break;
                         }
                     }
                 }
-            } else {
-                foreach ($others as $o) {
-                    if (($o['family'] ?? 'v4') === 'v6'
-                        && inet_pton((string)$o['network']) === inet_pton($network)
-                    ) {
-                        $errors['network'] = 'overlaps';
-                    }
-                }
             }
-            if ($errors) {
+            if ([] !== $errors) {
                 return ['values' => [], 'errors' => $errors];
             }
             return [
                 'values' => [
                     'name' => $name,
-                    'description' => '',
-                    'vlan' => null,
+                    'description' => $description,
+                    'vlan' => $vlan,
                     'kind' => 'relay',
-                    'network' => $network,
-                    'prefix' => $prefix,
-                    'family' => $family
+                    'interface' => '',
+                    'network' => (string)$network,
+                    'prefix' => (int)$prefix,
+                    'rangeStart' => '',
+                    'rangeEnd' => '',
+                    'router' => '',
+                    'dns' => '',
+                    'leaseTime' => null,
+                    'family' => $family,
                 ],
                 'errors' => []
             ];
+        }
+        /**
+         * Core's _textOk().
+         *
+         * @param string $text the text
+         * @param int    $max  the most characters
+         *
+         * @return bool
+         */
+        private static function _textOk($text, $max)
+        {
+            return 1 === preg_match(self::TEXT, $text)
+                && mb_strlen($text, 'UTF-8') <= $max;
+        }
+        /**
+         * Core's _number().
+         *
+         * @param string $text the text
+         * @param int    $min  the least
+         * @param int    $max  the most
+         *
+         * @return int|null
+         */
+        private static function _number($text, $min, $max)
+        {
+            if (1 !== preg_match('/^[1-9][0-9]{0,9}$/D', $text)) {
+                return null;
+            }
+            $n = (int)$text;
+            return $n >= $min && $n <= $max ? $n : null;
         }
     }
     /**
@@ -206,6 +366,27 @@ namespace FOG\Managers {
          */
         public static $scopes = [];
         /**
+         * A throwable add() throws once, then clears: two saves at once.
+         *
+         * @var \Throwable|null
+         */
+        public static $throwOnAdd = null;
+        /**
+         * What duplicateField() answers: name, network, or ''.
+         *
+         * @var string
+         */
+        public static $duplicateField = '';
+        /**
+         * The keys core's _bind() reads from a row.
+         *
+         * @var array
+         */
+        const BIND_KEYS = [
+            'name', 'description', 'vlan', 'kind', 'interface', 'network',
+            'prefix', 'rangeStart', 'rangeEnd', 'router', 'dns', 'leaseTime'
+        ];
+        /**
          * @param array $values the row
          * @param int   $userId the user
          *
@@ -213,6 +394,19 @@ namespace FOG\Managers {
          */
         public function add(array $values, $userId)
         {
+            foreach (self::BIND_KEYS as $key) {
+                if (!array_key_exists($key, $values)) {
+                    throw new \LogicException(
+                        'NetworkScopeManager::add() was not given "' . $key
+                        . '", which core _bind() reads'
+                    );
+                }
+            }
+            if (null !== self::$throwOnAdd) {
+                $ex = self::$throwOnAdd;
+                self::$throwOnAdd = null;
+                throw $ex;
+            }
             self::$added[] = [$values, $userId];
             return 100 + count(self::$added);
         }
@@ -230,7 +424,7 @@ namespace FOG\Managers {
          */
         public static function duplicateField(\Throwable $e)
         {
-            return '';
+            return self::$duplicateField;
         }
     }
 }
