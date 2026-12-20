@@ -150,6 +150,41 @@ class LDAPManagement extends \FOG\Base\FOGPage
         return ['verify' => $verify, 'caCert' => $caCert];
     }
     /**
+     * Validates the Kerberos sign-in fields out of a POST.
+     *
+     * Shared by addPost() and ldapGeneralPost(), like _tlsFromPost(), so the
+     * two cannot disagree about what a legal value is.
+     *
+     * With Kerberos on, the realm list must name at least one realm (an
+     * empty list accepts nothing, so "on" would be a switch that does
+     * nothing) and the server must have a bind account, because Kerberos
+     * has no user password to bind with (LDAP::kerberosLookup()).
+     *
+     * @param string $bindDN the bind account being saved with this server
+     *
+     * @throws Exception
+     * @return array on and realms, ready to set()
+     */
+    private static function _kerberosFromPost($bindDN)
+    {
+        // A ticked checkbox may post an empty value, so presence is the test.
+        $on = (int)(null !== filter_input(INPUT_POST, 'kerberos'));
+        $realms = LDAP::normalizeRealms(
+            (string)filter_input(INPUT_POST, 'kerberosRealms')
+        );
+        if ($on && '' === $realms) {
+            throw new \Exception(
+                _('Kerberos sign-in needs at least one realm')
+            );
+        }
+        if ($on && '' === trim((string)$bindDN)) {
+            throw new \Exception(
+                _('Kerberos sign-in needs a bind account')
+            );
+        }
+        return ['on' => $on, 'realms' => $realms];
+    }
+    /**
      * Placeholder for the per-server depth override, naming the global it
      * inherits so an admin can see what leaving it blank actually means.
      *
@@ -312,6 +347,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
             true
         );
         $tlsCaCert = filter_input(INPUT_POST, 'tlsCaCert');
+        $kerberosOn = (
+            null !== filter_input(INPUT_POST, 'kerberos') ? 'checked' : ''
+        );
+        $kerberosRealms = filter_input(INPUT_POST, 'kerberosRealms');
         $useGroupMatch = isset($_POST['useGroupMatch']);
         $useMatch = (
             $useGroupMatch ?
@@ -509,6 +548,45 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 'checked'
             ),
+            self::makeLabel(
+                $labelClass,
+                'kerberos',
+                _('Kerberos sign-in')
+            ) => self::makeInput(
+                '',
+                'kerberos',
+                '',
+                'checkbox',
+                'kerberos',
+                '',
+                false,
+                false,
+                -1,
+                -1,
+                $kerberosOn
+            )
+            . '<small class="form-text text-muted">'
+            . _(
+                'Accept Kerberos (SPNEGO) sign-in for users of this '
+                . 'directory. Needs a bind account and an Apache Kerberos '
+                . 'setup.'
+            )
+            . '</small>',
+            self::makeLabel(
+                $labelClass,
+                'kerberosRealms',
+                _('Kerberos realms')
+            ) => self::makeInput(
+                'form-control ldapkerberosrealms-input',
+                'kerberosRealms',
+                'CORP.EXAMPLE.COM',
+                'text',
+                'kerberosRealms',
+                $kerberosRealms
+            )
+            . '<small class="form-text text-muted">'
+            . _('Comma-separated, for example CORP.EXAMPLE.COM')
+            . '</small>',
             self::makeLabel(
                 $labelClass,
                 'template',
@@ -720,6 +798,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 // these to reach an LDAPS directory on this server's terms.
                 $tls = self::_tlsFromPost();
                 $nested = self::_nestedFromPost($tls);
+                $kerberos = self::_kerberosFromPost($bindDN);
                 $exists = (new \FOG\Plugins\LDAP\Managers\LDAPManager())
                     ->exists($ldap);
                 if ($exists) {
@@ -748,6 +827,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
                     ->set('nestedDepth', $nested['depth'])
                     ->set('tlsVerify', $tls['verify'])
                     ->set('tlsCaCert', $tls['caCert'])
+                    ->set('kerberos', $kerberos['on'])
+                    ->set('kerberosRealms', $kerberos['realms'])
                     ->set('displayNameAttr', $displayNameAttr);
                 if (!$LDAP->save()) {
                     $serverFault = true;
@@ -880,6 +961,15 @@ class LDAPManagement extends \FOG\Base\FOGPage
         $tlsCaCert = (
             filter_input(INPUT_POST, 'tlsCaCert')
             ?? $this->obj->get('tlsCaCert')
+        );
+        $kerberosOn = (
+            null !== filter_input(INPUT_POST, 'kerberos')
+            ?: $this->obj->get('kerberos')
+        ) ? 'checked' : '';
+        // ?? for the same reason as tlsCaCert above: the field is clearable.
+        $kerberosRealms = (
+            filter_input(INPUT_POST, 'kerberosRealms')
+            ?? $this->obj->get('kerberosRealms')
         );
         $useGroupMatch = (
             isset($_POST['useGroupMatch']) ?: $this->obj->get('useGroupMatch')
@@ -1079,6 +1169,45 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 $isAPI
             ),
+            self::makeLabel(
+                $labelClass,
+                'kerberos',
+                _('Kerberos sign-in')
+            ) => self::makeInput(
+                '',
+                'kerberos',
+                '',
+                'checkbox',
+                'kerberos',
+                '',
+                false,
+                false,
+                -1,
+                -1,
+                $kerberosOn
+            )
+            . '<small class="form-text text-muted">'
+            . _(
+                'Accept Kerberos (SPNEGO) sign-in for users of this '
+                . 'directory. Needs a bind account and an Apache Kerberos '
+                . 'setup.'
+            )
+            . '</small>',
+            self::makeLabel(
+                $labelClass,
+                'kerberosRealms',
+                _('Kerberos realms')
+            ) => self::makeInput(
+                'form-control ldapkerberosrealms-input',
+                'kerberosRealms',
+                'CORP.EXAMPLE.COM',
+                'text',
+                'kerberosRealms',
+                $kerberosRealms
+            )
+            . '<small class="form-text text-muted">'
+            . _('Comma-separated, for example CORP.EXAMPLE.COM')
+            . '</small>',
             self::makeLabel(
                 $labelClass,
                 'template',
@@ -1317,6 +1446,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
         // reach an LDAPS directory on this server's terms.
         $tls = self::_tlsFromPost();
         $nested = self::_nestedFromPost($tls);
+        $kerberos = self::_kerberosFromPost($bindDN);
         $exists = (new \FOG\Plugins\LDAP\Managers\LDAPManager())
             ->exists($ldap);
         if ($ldap != $this->obj->get('name')
@@ -1346,6 +1476,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
             ->set('nestedDepth', $nested['depth'])
             ->set('tlsVerify', $tls['verify'])
             ->set('tlsCaCert', $tls['caCert'])
+            ->set('kerberos', $kerberos['on'])
+            ->set('kerberosRealms', $kerberos['realms'])
             ->set('displayNameAttr', $displayNameAttr);
         // The edit form no longer renders the stored password back into the
         // field, so an empty submission means "leave it as it is" rather

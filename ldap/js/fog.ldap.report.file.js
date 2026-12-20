@@ -28,7 +28,9 @@
         {data: 'nestedGroups', visible: false},
         {data: 'nestedDepth', visible: false},
         {data: 'tlsVerify', visible: false},
-        {data: 'tlsCaCert', visible: false}
+        {data: 'tlsCaCert', visible: false},
+        {data: 'kerberos', visible: false},
+        {data: 'kerberosRealms', visible: false}
       ], {fullExport: true});
       break;
   }
