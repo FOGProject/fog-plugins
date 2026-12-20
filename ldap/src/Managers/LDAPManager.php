@@ -81,7 +81,11 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 // LDAPS certificate verification, per server. See schema()
                 // steps 25-26 and issue #893.
                 'lsTlsVerify',
-                'lsTlsCaCert'
+                'lsTlsCaCert',
+                // Kerberos (SPNEGO) sign-in, per server (#3155). See
+                // schema() steps 30-32.
+                'lsKerberos',
+                'lsKerberosRealms'
             ],
             [
                 'INTEGER',
@@ -118,9 +122,13 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 // 'hard' the default would break installs that rely on a
                 // relaxed TLS_REQCERT to reach an internal CA.
                 "ENUM('inherit', 'hard', 'never')",
+                'VARCHAR(255)',
+                'TINYINT(1)',
                 'VARCHAR(255)'
             ],
             [
+                false,
+                false,
                 false,
                 false,
                 false,
@@ -186,6 +194,9 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 // start asserting verification on installs that relaxed it
                 // there to reach an internal CA.
                 'inherit',
+                '',
+                // Off: Kerberos sign-in is something an admin turns on.
+                '0',
                 ''
             ],
             [
@@ -271,6 +282,18 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 . 'override this; each level costs one query per sign-in. '
                 . 'Default: 10',
                 '10',
+                $category
+            ],
+            [
+                // Off by default: with it on, an anonymous visit to the
+                // login page goes straight to Kerberos sign-in. A browser
+                // with no ticket comes back to management/login.php, which
+                // is never redirected, so the form stays reachable.
+                'FOG_PLUGIN_LDAP_KERBEROS_REDIRECT',
+                'Send the login page straight to Kerberos sign-in. A '
+                . 'browser without a ticket returns to the sign-in form. '
+                . 'Default: 0 (off)',
+                '0',
                 $category
             ]
         ];
@@ -971,6 +994,24 @@ class LDAPManager extends \FOG\Base\FOGManagerController
             // server failed with "Unknown column 'lsGroupNamAttr'".
             function () {
                 return $this->_addMissing15Columns();
+            },
+            // 30-32 - Kerberos (SPNEGO) sign-in (#3155). Appended for the
+            // same reason as every step above: an install already past the
+            // createSql() step never replays it. applyUpdates() tolerates
+            // 1060, so a fresh install that createSql() already gave the
+            // columns runs these harmlessly.
+            // 30
+            "ALTER TABLE `LDAPServers` ADD COLUMN `lsKerberos` "
+            . "TINYINT(1) NOT NULL DEFAULT 0",
+            // 31
+            "ALTER TABLE `LDAPServers` ADD COLUMN `lsKerberosRealms` "
+            . "VARCHAR(255) NOT NULL DEFAULT ''",
+            // 32
+            // seedSettings() again, so an existing install picks up
+            // FOG_PLUGIN_LDAP_KERBEROS_REDIRECT. It only inserts what is
+            // missing.
+            function () {
+                return $this->seedSettings();
             },
         ];
     }

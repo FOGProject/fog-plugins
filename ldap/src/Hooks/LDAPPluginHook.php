@@ -140,6 +140,71 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $user = trim($arguments['username']);
         $pass = trim($arguments['password']);
         /**
+         * The password path: every server is asked to bind as the user.
+         * Display name is fetched with the same credential, and only for
+         * the first server that accepted it (see provisionFromDirectory()).
+         */
+        $foreign = false;
+        $tmpUser = self::provisionFromDirectory(
+            $user,
+            function ($LDAP, $needDisplay) use ($user, $pass) {
+                $matched = $LDAP->authLDAP($user, $pass);
+                return [
+                    'matched' => $matched,
+                    'display' => (
+                        false !== $matched && $needDisplay
+                        ? $LDAP->getDisplayName($user, $pass)
+                        : ''
+                    )
+                ];
+            },
+            $foreign
+        );
+        if (null === $tmpUser) {
+            // A row this plugin does not own is left for core's own local
+            // compare; anything else means no server accepted the user.
+            if (!$foreign) {
+                $arguments['user'] = new \FOG\Items\User(-1);
+            }
+            return;
+        }
+        $arguments['user'] = $tmpUser;
+        // Tell core we have already proven this identity, so it skips the
+        // local password compare instead of us having to make one succeed.
+        $arguments['authenticated'] = true;
+    }
+    /**
+     * Finds or creates the FOG user a directory vouches for, and syncs what
+     * the directory grants them.
+     *
+     * Shared by the password path (checkAddUser()) and Kerberos sign-in
+     * (LDAPKerberos::signIn()): they differ only in how a server is asked,
+     * which is the $askServer closure. Everything after that -- the
+     * ownership check, the union across servers, provisioning, the grant
+     * sync and its record -- is one code path, so the two cannot drift.
+     *
+     * $askServer receives the server and whether this is the first server
+     * that has accepted the user so far (display name and API access come
+     * from that one, so a later server need not be asked for them). It
+     * returns ['matched' => false|array, 'display' => string], or null to
+     * skip the server. 'matched' follows LDAP::authLDAP()'s contract.
+     *
+     * @param string   $username  the user to provision
+     * @param callable $askServer asks one server about the user
+     * @param bool     $foreign   set true when an existing row that this
+     *                            plugin does not own was the reason for null
+     *
+     * @return \FOG\Items\User|null the saved user, or null when no
+     *                              directory vouches for them
+     */
+    public static function provisionFromDirectory(
+        $username,
+        callable $askServer,
+        &$foreign = false
+    ) {
+        $foreign = false;
+        $user = $username;
+        /**
          * An existing row that this plugin does not own is left alone --
          * a local account named the same as a directory account must not
          * be hijacked into an LDAP login, and neither must a row belonging
@@ -154,13 +219,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
          * A row that does not exist yet falls through, which is what
          * creates the account on a directory user's first login.
          */
-        $tmpUser = $arguments['user']
+        $tmpUser = (new \FOG\Items\User())
             ->set('name', $user)
             ->load('name');
         if ($tmpUser->isValid()
             && self::AUTH_SOURCE !== trim((string)$tmpUser->get('authsource'))
         ) {
-            return;
+            $foreign = true;
+            return null;
         }
         /**
          * Create our new user (initially at least)
@@ -189,7 +255,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $ldapAPI = 0;
         foreach ($items as $ldap) {
             $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
-            $matched = $LDAP->authLDAP($user, $pass);
+            $answer = $askServer($LDAP, !$authenticated);
+            if (!is_array($answer)) {
+                continue;
+            }
+            $matched = $answer['matched'];
             if (false === $matched) {
                 continue;
             }
@@ -201,7 +271,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
              * still hand out API access.
              */
             if (!$authenticated) {
-                $displayName = $LDAP->getDisplayName($user, $pass);
+                $displayName = $answer['display'];
                 $ldapAPI = $LDAP->get('allowapi');
             }
             $authenticated = true;
@@ -222,8 +292,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             $groupIds = array_merge($groupIds, $targets['usergroups']);
         }
         if (!$authenticated) {
-            $arguments['user'] = new \FOG\Items\User(-1);
-            return;
+            return null;
         }
         // Rows this plugin created before it stopped storing directory
         // passwords still hold a bcrypt hash of the user's real password.
@@ -251,14 +320,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // password can ever match.
             $tmpUser->set('password', self::getToken(64));
         }
-        $this->_syncTargets($tmpUser, $roleIds, $groupIds);
+        self::_syncTargets($tmpUser, $roleIds, $groupIds);
         $tmpUser->save();
         // After the save: a first-time user has no id until then.
         self::_recordGrants($tmpUser, $roleIds, $groupIds);
-        $arguments['user'] = $tmpUser;
-        // Tell core we have already proven this identity, so it skips the
-        // local password compare instead of us having to make one succeed.
-        $arguments['authenticated'] = true;
+        return $tmpUser;
     }
     /**
      * The roles and user groups a set of matched groups grants.
@@ -511,7 +577,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * @return void
      */
-    private function _syncTargets($userObj, array $roleIds, array $groupIds)
+    private static function _syncTargets($userObj, array $roleIds, array $groupIds)
     {
         $prior = self::_priorGrants((int)$userObj->get('id'));
         $managedRoles = array_merge(

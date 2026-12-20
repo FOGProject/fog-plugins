@@ -121,8 +121,26 @@ class LDAP extends \FOG\Base\FOGController
         'tlsVerify' => 'lsTlsVerify',
         // A CA file (or directory) to trust for this server. Empty means use
         // whatever the system already trusts.
-        'tlsCaCert' => 'lsTlsCaCert'
+        'tlsCaCert' => 'lsTlsCaCert',
+        // Kerberos (SPNEGO) sign-in (#3155), per server: this directory
+        // answers for the Kerberos realms listed in kerberosRealms
+        // (comma-separated, stored upper case). A realm no server lists
+        // signs nobody in.
+        'kerberos' => 'lsKerberos',
+        'kerberosRealms' => 'lsKerberosRealms'
     ];
+    /**
+     * The display name the last kerberosLookup() read, if it read one.
+     *
+     * kerberosLookup() writes it from the same search that finds the user,
+     * so a Kerberos sign-in costs one search per server, not two.
+     * kerberosDisplayName() reads it, and so must be called AFTER
+     * kerberosLookup() on the same object; called first, it returns the
+     * plain user name.
+     *
+     * @var string|null
+     */
+    private $_kerberosDisplay = null;
     /**
      * The required fields
      *
@@ -1180,43 +1198,12 @@ class LDAP extends \FOG\Base\FOGController
             return false;
         }
         /**
-         * Open connection to the server
+         * Open connection to the server, TLS options and protocol options
+         * included. Shared with kerberosLookup().
          */
-        /**
-         * Immediately before the connect, never after: the OpenLDAP client
-         * reads the TLS options when the handle is created (#893).
-         */
-        self::_applyTlsOptions(
-            $this->get('tlsVerify'),
-            $this->get('tlsCaCert')
-        );
-        self::$_ldapconn = ldap_connect($server);
-        /**
-         * If we can't connect return immediately
-         */
-        if (!self::$_ldapconn) {
-            error_log(
-                sprintf(
-                    '%s %s() %s %s',
-                    _('Plugin'),
-                    __METHOD__,
-                    _('We cannot connect to LDAP server'),
-                    $server
-                )
-            );
+        if (!$this->_openConnection($server)) {
             return false;
         }
-        /**
-         * Sets the ldap options we need
-         */
-        $this->set_option(
-            LDAP_OPT_PROTOCOL_VERSION,
-            3
-        );
-        $this->set_option(
-            LDAP_OPT_REFERRALS,
-            0
-        );
         /**
          * Sets our default accessLevel to 0.
          * 0 = fail
@@ -1233,9 +1220,14 @@ class LDAP extends \FOG\Base\FOGController
          */
         $bindDN = $this->get('bindDN');
         /**
-         * The bind password.
+         * The bind password, decoded once here. Both bind blocks below used
+         * to decode it again, so with group matching on the second decode
+         * ran on an already plain value and could mangle a password that
+         * happens to look like base64.
          */
-        $bindPass = $this->get('bindPwd');
+        $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored(
+            $this->get('bindPwd')
+        );
         /**
          * The user name attribute in use (e.g. uid=)
          */
@@ -1278,8 +1270,6 @@ class LDAP extends \FOG\Base\FOGController
          * to run the main parsing checks.
          */
         if ($useGroupMatch > 0 && !empty($bindDN)) {
-            // Core's strict decoder, as in getDisplayName() (fog-plugins#61).
-            $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored($bindPass);
             /**
              * If no bind password return immediately
              */
@@ -1315,37 +1305,17 @@ class LDAP extends \FOG\Base\FOGController
                 return false;
             }
             /**
-             * Set our filter to return our object
+             * Get our results: the user's DN, read with the bind account
              */
-            $filter = sprintf(
-                '(&(|(objectcategory=person)(objectclass=person))(%s=%s))',
-                $usrNamAttr,
-                $user
+            $result = $this->_findUser(
+                $user,
+                ['dn'],
+                _('Search results returned false')
             );
-            /**
-             * Setup bind DN attribute
-             */
-            $attr = ['dn'];
-            /**
-             * Get our results
-             */
-            $result = $this->_result($searchDN, $filter, $attr);
             /**
              * Return immediately if the result is false
              */
             if ($result === false) {
-                error_log(
-                    sprintf(
-                        '%s %s() %s. %s: %s; %s: %s',
-                        _('Plugin'),
-                        __METHOD__,
-                        _('Search results returned false'),
-                        _('Search DN'),
-                        $searchDN,
-                        _('Filter'),
-                        $filter
-                    )
-                );
                 return false;
             }
             /**
@@ -1433,8 +1403,6 @@ class LDAP extends \FOG\Base\FOGController
          * to run the main parsing checks.
          */
         if (!empty($bindDN)) {
-            // Core's strict decoder, as in getDisplayName() (fog-plugins#61).
-            $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored($bindPass);
             /**
              * If no bind password return immediately
              */
@@ -1475,26 +1443,12 @@ class LDAP extends \FOG\Base\FOGController
          * answer back from the directory; see $userDNFromSearch.
          */
         if (!$userDNFromSearch) {
-            $attr = ['dn'];
-            $filter = sprintf(
-                '(&(|(objectcategory=person)(objectclass=person))(%s=%s))',
-                $usrNamAttr,
-                $user
+            $result = $this->_findUser(
+                $user,
+                ['dn'],
+                _('Search DN did not return any results')
             );
-            $result = $this->_result($searchDN, $filter, $attr);
             if (false === $result) {
-                error_log(
-                    sprintf(
-                        '%s %s() %s. %s: %s; %s: %s',
-                        _('Plugin'),
-                        __METHOD__,
-                        _('Search DN did not return any results'),
-                        _('Search DN'),
-                        $searchDN,
-                        _('Filter'),
-                        $filter
-                    )
-                );
                 @$this->unbind();
                 return false;
             }
@@ -1508,16 +1462,134 @@ class LDAP extends \FOG\Base\FOGController
             $userDN = $entries[0]['dn'];
         }
         /**
-         * The bind above already proved the identity. What is left is
-         * "which of this server's mapped groups is this user in?", which
-         * only means anything when group matching is switched on.
-         *
-         * With group matching off we cannot enumerate groups at all, so
-         * the empty array below is not "matched nothing" -- it is "there
-         * was nothing to match against". The caller separates the two by
-         * reading useGroupMatch, and gives that case the single configured
-         * fallback role (FOG_PLUGIN_LDAP_NOMATCH_ROLE).
+         * The bind above already proved the identity. What is left is the
+         * group question, which both sign-in paths answer the same way.
          */
+        return $this->_groupsFor(
+            $useGroupMatch,
+            $grpNamAttr,
+            $grpMemAttr,
+            $userDN,
+            $user
+        );
+    }
+    /**
+     * Opens the connection to this server and sets the protocol options.
+     *
+     * The part of authLDAP() that kerberosLookup() needs unchanged: TLS
+     * options first, then the handle, then LDAPv3 and no referrals.
+     *
+     * @param string $server the ldap(s)://host:port URL from _ldapUp()
+     *
+     * @return bool false when no handle could be created
+     */
+    private function _openConnection($server)
+    {
+        /**
+         * Immediately before the connect, never after: the OpenLDAP client
+         * reads the TLS options when the handle is created (#893).
+         */
+        self::_applyTlsOptions(
+            $this->get('tlsVerify'),
+            $this->get('tlsCaCert')
+        );
+        self::$_ldapconn = ldap_connect($server);
+        /**
+         * If we can't connect return immediately
+         */
+        if (!self::$_ldapconn) {
+            error_log(
+                sprintf(
+                    '%s %s() %s %s',
+                    _('Plugin'),
+                    __METHOD__,
+                    _('We cannot connect to LDAP server'),
+                    $server
+                )
+            );
+            return false;
+        }
+        /**
+         * Sets the ldap options we need
+         */
+        $this->set_option(
+            LDAP_OPT_PROTOCOL_VERSION,
+            3
+        );
+        $this->set_option(
+            LDAP_OPT_REFERRALS,
+            0
+        );
+        return true;
+    }
+    /**
+     * Searches this server's user base for one person by name.
+     *
+     * Uses whichever bind the connection currently holds. Logs and returns
+     * false when nothing matched, with the message the caller names.
+     *
+     * @param string $user        the (already validated) user name
+     * @param array  $attr        the attributes to read
+     * @param string $failMessage what to log when nothing matched
+     *
+     * @return resource|false
+     */
+    private function _findUser($user, array $attr, $failMessage)
+    {
+        $searchDN = $this->get('searchDN');
+        $usrNamAttr = strtolower($this->get('userNamAttr'));
+        /**
+         * Set our filter to return our object
+         */
+        $filter = sprintf(
+            '(&(|(objectcategory=person)(objectclass=person))(%s=%s))',
+            $usrNamAttr,
+            $user
+        );
+        $result = $this->_result($searchDN, $filter, $attr);
+        if ($result === false) {
+            error_log(
+                sprintf(
+                    '%s %s() %s. %s: %s; %s: %s',
+                    _('Plugin'),
+                    __METHOD__,
+                    $failMessage,
+                    _('Search DN'),
+                    $searchDN,
+                    _('Filter'),
+                    $filter
+                )
+            );
+        }
+        return $result;
+    }
+    /**
+     * Answers "which of this server's mapped groups is this user in?".
+     *
+     * With group matching off we cannot enumerate groups at all, so the
+     * empty array is not "matched nothing" -- it is "there was nothing to
+     * match against". The caller separates the two by reading
+     * useGroupMatch, and gives that case the single configured fallback
+     * role (FOG_PLUGIN_LDAP_NOMATCH_ROLE).
+     *
+     * Closes the connection on every path.
+     *
+     * @param mixed  $useGroupMatch whether group matching is on
+     * @param string $grpNamAttr    the group name attribute
+     * @param string $grpMemAttr    the group member attribute
+     * @param string $userDN        the user's DN
+     * @param string $user          the user name
+     *
+     * @return array|bool the matched group names, [] for matching off, or
+     *                    false when this server grants nothing
+     */
+    private function _groupsFor(
+        $useGroupMatch,
+        $grpNamAttr,
+        $grpMemAttr,
+        $userDN,
+        $user
+    ) {
         if (!$useGroupMatch) {
             @$this->unbind();
             return [];
@@ -1556,6 +1628,195 @@ class LDAP extends \FOG\Base\FOGController
          * @return array
          */
         return $matched;
+    }
+    /**
+     * Whether this server answers for a Kerberos realm.
+     *
+     * Kerberos sign-in has to be switched on for the server, and the realm
+     * has to be one of the comma-separated entries in kerberosRealms. Compared
+     * case-insensitively and trimmed, so a hand-written or API-written list
+     * behaves like the normalized one the management page stores. An empty
+     * list accepts nothing.
+     *
+     * @param string $realm the realm from the Kerberos principal
+     *
+     * @return bool
+     */
+    public function acceptsRealm($realm)
+    {
+        if ('1' !== (string)$this->get('kerberos')) {
+            return false;
+        }
+        $realm = strtoupper(trim((string)$realm));
+        if ('' === $realm) {
+            return false;
+        }
+        foreach (explode(',', (string)$this->get('kerberosRealms')) as $entry) {
+            $entry = strtoupper(trim($entry));
+            if ('' !== $entry && $entry === $realm) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
+     * Normalizes a comma-separated realm list for storage.
+     *
+     * Split on comma, trimmed, upper-cased, empties dropped, duplicates
+     * removed, joined with a comma. Kerberos realm names are case-sensitive
+     * in principle and upper case by long convention; storing upper case
+     * keeps the list readable and acceptsRealm() compares the same way.
+     *
+     * @param string $raw what the admin typed
+     *
+     * @throws \Exception when an entry is not a plausible realm name
+     * @return string
+     */
+    public static function normalizeRealms($raw)
+    {
+        $realms = [];
+        foreach (explode(',', (string)$raw) as $realm) {
+            $realm = strtoupper(trim($realm));
+            if ('' === $realm) {
+                continue;
+            }
+            if (!preg_match('/^[A-Z0-9][A-Z0-9.-]*$/', $realm)) {
+                throw new \Exception(
+                    sprintf(
+                        _('"%s" is not a valid Kerberos realm name'),
+                        $realm
+                    )
+                );
+            }
+            $realms[$realm] = $realm;
+        }
+        $list = implode(',', array_values($realms));
+        // The column is VARCHAR(255); a truncated list silently drops realms.
+        if (strlen($list) > 255) {
+            throw new \Exception(
+                _('The Kerberos realm list must be 255 characters or fewer')
+            );
+        }
+        return $list;
+    }
+    /**
+     * Looks a user up without that user's password.
+     *
+     * Kerberos has already proved who the person is, so there is no
+     * credential to bind with. This binds with the server's bind account
+     * only, finds the one entry for the name, and answers the same question
+     * authLDAP() does, with the same return contract.
+     *
+     * An unreachable server, a failed bind, no entry, or more than one entry
+     * all end in false: the account is never taken from an ambiguous result.
+     *
+     * @param string $user the user name from the Kerberos principal
+     *
+     * @return array|bool the matched mapped group names, [] when group
+     *                    matching is off, or false when this server grants
+     *                    nothing
+     */
+    public function kerberosLookup($user)
+    {
+        @$this->unbind();
+        $this->_kerberosDisplay = null;
+        $user = trim((string)$user);
+        if ('' === $user || !preg_match(\FOG\Items\User::PATTERN, $user)) {
+            return false;
+        }
+        $bindDN = $this->get('bindDN');
+        $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored(
+            $this->get('bindPwd')
+        );
+        if (empty($bindDN) || empty($bindPass)) {
+            error_log(
+                sprintf(
+                    '%s %s() %s: %s',
+                    _('Plugin'),
+                    __METHOD__,
+                    _('Kerberos sign-in needs a bind account'),
+                    $this->get('name')
+                )
+            );
+            return false;
+        }
+        if (!$server = $this->_ldapUp()) {
+            return false;
+        }
+        if (!$this->_openConnection($server)) {
+            return false;
+        }
+        if (!@$this->bind($bindDN, $bindPass)) {
+            error_log(
+                sprintf(
+                    '%s %s() %s %s',
+                    _('Plugin'),
+                    __METHOD__,
+                    _('Cannot bind to the LDAP server'),
+                    $server
+                )
+            );
+            @$this->unbind();
+            return false;
+        }
+        $displayAttr = strtolower(trim((string)$this->get('displayNameAttr')));
+        $attr = ['dn'];
+        if ($this->get('displayNameOn') && '' !== $displayAttr) {
+            $attr[] = $displayAttr;
+        }
+        $result = $this->_findUser(
+            $user,
+            $attr,
+            _('Search results returned false')
+        );
+        if (false === $result) {
+            @$this->unbind();
+            return false;
+        }
+        $entries = $this->get_entries($result);
+        if (1 !== (int)($entries['count'] ?? 0)) {
+            error_log(
+                sprintf(
+                    '%s %s() %s: %s',
+                    _('Plugin'),
+                    __METHOD__,
+                    _('The user search did not match exactly one entry'),
+                    $user
+                )
+            );
+            @$this->unbind();
+            return false;
+        }
+        $this->_kerberosDisplay = (
+            isset($entries[0][$displayAttr][0])
+            ? (string)$entries[0][$displayAttr][0]
+            : null
+        );
+        return $this->_groupsFor(
+            $this->get('useGroupMatch'),
+            strtolower($this->get('grpNamAttr')),
+            strtolower($this->get('grpMemberAttr')),
+            $entries[0]['dn'],
+            $user
+        );
+    }
+    /**
+     * The display name for a user kerberosLookup() just found.
+     *
+     * Read by the same search, so there is one search per server. Without
+     * display names on, or when the entry has none, the user name stands in,
+     * as getDisplayName() does.
+     *
+     * @param string $user the user name
+     *
+     * @return string
+     */
+    public function kerberosDisplayName($user)
+    {
+        if (!$this->get('displayNameOn') || null === $this->_kerberosDisplay) {
+            return trim((string)$user);
+        }
+        return $this->_kerberosDisplay;
     }
     /**
      * The directory group names mapped to something on this server.
