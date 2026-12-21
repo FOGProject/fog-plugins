@@ -139,6 +139,22 @@ namespace {
         $new = (new $class())->set($field, $held);
         $check("$short: a stored value that does not open is skipped", 'saved' === $saves($new));
         $db->rows = $rows;
+
+        // A server that already holds a duplicate pair (REST creates after
+        // the old index was dropped) can still edit either row.
+        $idc = isset($rows[0]['id']) ? 'id' : 'i';
+        $pair = [[$idc => 1, 'v' => 'sealed:' . $held], [$idc => 2, 'v' => 'sealed:' . $held]];
+        $db->rows = $pair;
+        $rename = (new $class())->set('id', 1)->set($field, $held)->set('name', 'renamed');
+        $check("$short: an existing duplicate pair can still be renamed", 'saved' === $saves($rename));
+        $rename = (new $class())->set('id', 2)->set($field, $held)->set('name', 'renamed');
+        $check("$short: the second row of a duplicate pair can be renamed", 'saved' === $saves($rename));
+
+        // Changing a key to the value another row holds is refused.
+        $db->rows = [[$idc => 1, 'v' => 'sealed:' . $fresh], [$idc => 2, 'v' => 'sealed:' . $held]];
+        $change = (new $class())->set('id', 1)->set($field, $held);
+        $check("$short: changing a value to another row's value is refused", 'duplicate' === $saves($change));
+        $db->rows = $rows;
     }
 
     // An older core has no DuplicateKey: the Items throw a plain exception.

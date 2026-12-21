@@ -78,6 +78,23 @@ class Slack extends \FOG\Base\FOGController
         $rows = self::$DB->query(
             'SELECT `sID` AS `i`, `sToken` AS `v` FROM `slack`'
         )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+        // An unchanged value on the row being saved is no new duplicate: a
+        // server that already holds a duplicate pair must still be able to
+        // edit either row. Checked first, whatever the row order.
+        foreach ((array)$rows as $row) {
+            if (0 === (int)$excludeID
+                || (int)$row['i'] !== (int)$excludeID
+            ) {
+                continue;
+            }
+            $own = (string)$row['v'];
+            if (class_exists('\FOG\Util\StoredSecret')) {
+                $own = (string)\FOG\Util\StoredSecret::open($own);
+            }
+            if ('' !== $own && hash_equals($own, (string)$token)) {
+                return false;
+            }
+        }
         foreach ((array)$rows as $row) {
             if ((int)$row['i'] === (int)$excludeID) {
                 continue;

@@ -178,6 +178,24 @@ class WindowsKey extends \FOG\Base\FOGController
         $rows = self::$DB->query(
             'SELECT `wkID` AS `id`, `wkKey` AS `v` FROM `windowsKeys`'
         )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+        // An unchanged value on the row being saved is no new duplicate: a
+        // server that already holds a duplicate pair must still be able to
+        // edit either row. Checked first, whatever the row order.
+        foreach ((array)$rows as $row) {
+            if (0 === (int)$excludeID
+                || (int)$row['id'] !== (int)$excludeID
+            ) {
+                continue;
+            }
+            $own = (string)$row['v'];
+            if (class_exists('\FOG\Util\StoredSecret')) {
+                $own = (string)\FOG\Util\StoredSecret::open($own);
+            }
+            $own = (string)self::productKeyFormat(self::decodeStoredKey($own));
+            if ('' !== $own && hash_equals($own, (string)self::productKeyFormat((string)$key))) {
+                return false;
+            }
+        }
         foreach ((array)$rows as $row) {
             if ((int)$row['id'] === (int)$excludeID) {
                 continue;
