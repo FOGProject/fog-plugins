@@ -89,6 +89,15 @@ class ChangeHostKey extends \FOG\Base\Hook
         // sensitive field, and on the web SAPI that refusal exits 400 and
         // ends deploy completion (fog-plugins#58).
         $windowskey = $this->loadKey(array_shift($windowskeys));
+        // A sealed key that this server cannot open (stored.key is missing
+        // or is another server's, fogproject#3156) reads as ''. Writing that
+        // would erase the host's product key. An older core has no sealed
+        // fields and no such method.
+        if (method_exists($windowskey, 'isSealedUnreadable')
+            && $windowskey->isSealedUnreadable('key')
+        ) {
+            return;
+        }
         $productKey = trim(
             \FOG\Plugins\WindowsKey\Items\WindowsKey::decodeStoredKey(
                 $windowskey->get('key')

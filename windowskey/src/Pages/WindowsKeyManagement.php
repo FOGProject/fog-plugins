@@ -168,8 +168,7 @@ class WindowsKeyManagement extends \FOG\Base\FOGPage
                 // so a blank one should never reach here, and a blank is not a
                 // meaningful duplicate of another blank anyway.
                 if ($key !== ''
-                    && (new \FOG\Plugins\WindowsKey\Managers\WindowsKeyManager())
-                        ->exists($key, 0, 'key')
+                    && \FOG\Plugins\WindowsKey\Items\WindowsKey::productKeyInUse($key, 0)
                 ) {
                     throw new \Exception(
                         _('A Windows Key already exists with this product key!')
@@ -332,11 +331,14 @@ class WindowsKeyManagement extends \FOG\Base\FOGPage
         }
         // Same guard as addPost, and needed just as much here: retyping
         // another record's product key would have overwritten that record.
-        // exists() excludes this row by id, so re-saving an unchanged key is
-        // not mistaken for a duplicate.
+        // productKeyInUse() excludes this row by id, so re-saving an
+        // unchanged key is not mistaken for a duplicate. The Item's save()
+        // refuses a duplicate on every path; this gives the page its message.
         if ($key !== ''
-            && (new \FOG\Plugins\WindowsKey\Managers\WindowsKeyManager())
-                ->exists($key, $this->obj->get('id'), 'key')
+            && \FOG\Plugins\WindowsKey\Items\WindowsKey::productKeyInUse(
+                $key,
+                $this->obj->get('id')
+            )
         ) {
             throw new \Exception(
                 _('A Windows Key already exists with this product key!')

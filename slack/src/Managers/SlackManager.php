@@ -49,7 +49,9 @@ class SlackManager extends \FOG\Base\FOGManagerController
             ],
             [
                 'INTEGER',
-                'VARCHAR(255)',
+                // Holds a sealed (fogsec1:) value. Core's sweep widens an
+                // older install's column; this plugin has no step for it.
+                'TEXT',
                 'VARCHAR(255)'
             ],
             [
@@ -62,11 +64,10 @@ class SlackManager extends \FOG\Base\FOGManagerController
                 false,
                 false
             ],
+            // sID only: sToken is sealed, so a UNIQUE index on it guards
+            // nothing. Core's sweep drops the index of an older install.
             [
-                'sID',
-                [
-                    'sToken'
-                ]
+                'sID'
             ],
             'InnoDB',
             'utf8',

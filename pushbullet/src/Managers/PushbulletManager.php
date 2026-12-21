@@ -49,7 +49,9 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
         ];
         $types = [
             'INTEGER',
-            'VARCHAR(255)',
+            // Holds a sealed (fogsec1:) value. Core's sweep widens an older
+            // install's column; this plugin has no step for it.
+            'TEXT',
             'VARCHAR(255)',
             'VARCHAR(255)'
         ];
@@ -65,9 +67,12 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
             false,
             false
         ];
+        // pID only. pToken is sealed, and a sealed value differs on every
+        // save, so a UNIQUE index on it guards nothing. The item refuses a
+        // duplicate token instead. Core's sweep drops the index of an older
+        // install.
         $keys = [
-            'pID',
-            'pToken'
+            'pID'
         ];
         return $this->createTableSql(
             $this->tablename,

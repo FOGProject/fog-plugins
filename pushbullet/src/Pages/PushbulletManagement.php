@@ -121,9 +121,9 @@ class PushbulletManagement extends \FOG\Base\FOGPage
                 $token = trim(
                     filter_input(INPUT_POST, 'apiToken')
                 );
-                $exists = (new \FOG\Plugins\Pushbullet\Managers\PushbulletManager())
-                    ->exists($token, '', 'token');
-                if ($exists) {
+                // Asked here too, before the call out to Pushbullet. The
+                // Item's save() refuses a duplicate on every path.
+                if (\FOG\Plugins\Pushbullet\Items\Pushbullet::tokenInUse($token)) {
                     throw new \Exception(_('Account already linked'));
                 }
                 $userInfo = (new \FOG\Plugins\Pushbullet\Util\PushbulletHandler($token))->getUserInformation();

@@ -51,7 +51,9 @@ class NtfyManager extends \FOG\Base\FOGManagerController
             'INTEGER',
             'VARCHAR(255)',
             'VARCHAR(255)',
-            'VARCHAR(255)'
+            // Holds a sealed (fogsec1:) value. Core's sweep widens an older
+            // install's column; this plugin has no step for it.
+            'TEXT'
         ];
         $notnulls = [
             false,

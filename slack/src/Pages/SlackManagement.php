@@ -172,8 +172,9 @@ class SlackManagement extends \FOG\Base\FOGPage
                         throw new \Exception(_('Channel not found'));
                     }
                 }
-                $exists = (new \FOG\Plugins\Slack\Managers\SlackManager())
-                    ->exists($token, '', 'token');
+                // Asked here too, before the save. The Item's save() refuses
+                // a duplicate on every path.
+                $exists = \FOG\Plugins\Slack\Items\Slack::tokenInUse($token);
                 $exists2 = (new \FOG\Plugins\Slack\Managers\SlackManager())
                     ->exists($usersend);
                 if ($exists || $exists2) {

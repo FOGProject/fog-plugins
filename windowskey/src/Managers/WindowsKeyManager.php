@@ -56,7 +56,9 @@ class WindowsKeyManager extends \FOG\Base\FOGManagerController
                 'LONGTEXT',
                 'VARCHAR(40)',
                 'TIMESTAMP',
-                'VARCHAR(200)'
+                // Holds a sealed (fogsec1:) value. Core's sweep widens an
+                // older install's column; this plugin has no step for it.
+                'TEXT'
             ],
             [
                 false,
@@ -81,9 +83,12 @@ class WindowsKeyManager extends \FOG\Base\FOGManagerController
             // repointed that other record while reporting "Windows Key added!".
             // An index can only collide; it cannot explain. Duplicate keys are
             // still refused, but by the page (see windowskeymanagement's
-            // addPost/windowsKeyGeneralPost), which can name the offending
-            // field. Kept as a false rather
-            // than removed so wkName stays `index1`: Schema::createTable()
+            // addPost/windowsKeyGeneralPost) and by the Item's save(), both
+            // through WindowsKey::productKeyInUse(), which opens each stored
+            // key before it compares, because core stores the key sealed and
+            // a SQL comparison never matches. Kept as a
+            // false rather than removed so wkName stays `index1`:
+            // Schema::createTable()
             // names indexes by position, and shifting it would give fresh
             // installs a different index name from migrated ones.
             [
