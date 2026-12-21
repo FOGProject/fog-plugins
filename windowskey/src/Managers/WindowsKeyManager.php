@@ -82,8 +82,9 @@ class WindowsKeyManager extends \FOG\Base\FOGManagerController
             // repointed that other record while reporting "Windows Key added!".
             // An index can only collide; it cannot explain. Duplicate keys are
             // still refused, but by the page (see windowskeymanagement's
-            // addPost/windowsKeyGeneralPost), which can name the offending
-            // field. Kept as a false rather
+            // addPost/windowsKeyGeneralPost, via _productKeyInUse()), which
+            // opens each stored key before it compares, because core stores
+            // the key sealed and a SQL comparison never matches. Kept as a false rather
             // than removed so wkName stays `index1`: Schema::createTable()
             // names indexes by position, and shifting it would give fresh
             // installs a different index name from migrated ones.
@@ -197,12 +198,21 @@ class WindowsKeyManager extends \FOG\Base\FOGManagerController
             ) {
                 continue;
             }
+            $notNull = 'NO' === strtoupper((string)$row['n']);
+            // The empty default core's createTableSql() gives a NOT NULL
+            // TEXT column: '' on MariaDB, ('') on MySQL 8.0.13 and later,
+            // none on older MySQL. An older core lacks the helper: no default.
+            $default = $notNull
+                && method_exists('\FOG\Items\Schema', 'emptyDefaultFor')
+                ? \FOG\Items\Schema::emptyDefaultFor('TEXT')
+                : null;
             self::$DB->query(
                 sprintf(
-                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s',
+                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s%s',
                     $table,
                     $column,
-                    'NO' === strtoupper((string)$row['n']) ? 'NOT NULL' : 'NULL'
+                    $notNull ? 'NOT NULL' : 'NULL',
+                    null !== $default ? ' DEFAULT ' . $default : ''
                 )
             );
             if (self::$DB->error) {

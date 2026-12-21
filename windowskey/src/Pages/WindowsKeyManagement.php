@@ -118,6 +118,38 @@ class WindowsKeyManagement extends \FOG\Base\FOGPage
         );
     }
     /**
+     * Whether another record already holds this product key.
+     *
+     * Core stores the key sealed, and a sealed value differs on every save,
+     * so a SQL comparison (exists()) never matches. Each stored value is
+     * opened and compared here. An older core stores it plain, and open()
+     * is absent there, so the stored value is compared as it is.
+     *
+     * @param string $key       The plain product key.
+     * @param int    $excludeID The record being edited, or 0.
+     *
+     * @return bool
+     */
+    private static function _productKeyInUse($key, $excludeID)
+    {
+        $rows = self::$DB->query(
+            'SELECT `wkID` AS `id`, `wkKey` AS `v` FROM `windowsKeys`'
+        )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+        foreach ((array)$rows as $row) {
+            if ((int)$row['id'] === (int)$excludeID) {
+                continue;
+            }
+            $stored = (string)$row['v'];
+            if (class_exists('\FOG\Util\StoredSecret')) {
+                $stored = (string)\FOG\Util\StoredSecret::open($stored);
+            }
+            if ('' !== $stored && hash_equals($stored, (string)$key)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
      * Show form for creating a new windows key entry.
      *
      * @return void
@@ -167,10 +199,7 @@ class WindowsKeyManagement extends \FOG\Base\FOGPage
                 // guard is belt-and-braces: 'key' is in databaseFieldsRequired
                 // so a blank one should never reach here, and a blank is not a
                 // meaningful duplicate of another blank anyway.
-                if ($key !== ''
-                    && (new \FOG\Plugins\WindowsKey\Managers\WindowsKeyManager())
-                        ->exists($key, 0, 'key')
-                ) {
+                if ($key !== '' && self::_productKeyInUse($key, 0)) {
                     throw new \Exception(
                         _('A Windows Key already exists with this product key!')
                     );
@@ -332,11 +361,10 @@ class WindowsKeyManagement extends \FOG\Base\FOGPage
         }
         // Same guard as addPost, and needed just as much here: retyping
         // another record's product key would have overwritten that record.
-        // exists() excludes this row by id, so re-saving an unchanged key is
-        // not mistaken for a duplicate.
+        // _productKeyInUse() excludes this row by id, so re-saving an
+        // unchanged key is not mistaken for a duplicate.
         if ($key !== ''
-            && (new \FOG\Plugins\WindowsKey\Managers\WindowsKeyManager())
-                ->exists($key, $this->obj->get('id'), 'key')
+            && self::_productKeyInUse($key, $this->obj->get('id'))
         ) {
             throw new \Exception(
                 _('A Windows Key already exists with this product key!')

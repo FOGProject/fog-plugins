@@ -48,7 +48,7 @@ foreach ($expected as $file => [$table, $columns, $dropUnique]) {
     $checks++;
     if (!preg_match(
         '/_widenToText\(\s*\'' . preg_quote($table, '/') . '\',\s*\[([^\]]*)\]'
-        . '(,\s*true)?\s*\)/',
+        . '\s*\)/',
         $src,
         $m
     )) {
@@ -64,13 +64,6 @@ foreach ($expected as $file => [$table, $columns, $dropUnique]) {
     if ($got !== $want) {
         $failures[] = "$file widens [" . implode(', ', $got) . '], wants ['
             . implode(', ', $want) . ']';
-    }
-
-    $checks++;
-    if ($dropUnique !== !empty($m[2])) {
-        $failures[] = $dropUnique
-            ? "$file does not drop the UNIQUE index on the token"
-            : "$file drops a UNIQUE index, which only the token plugins may";
     }
 
     // The helper body: the guard and the type test.
@@ -94,6 +87,14 @@ foreach ($expected as $file => [$table, $columns, $dropUnique]) {
     $checks++;
     if (false === strpos($helper, "['varchar', 'char', 'tinytext']")) {
         $failures[] = "$file: _widenToText() must widen only a narrower type";
+    }
+    // A NOT NULL TEXT column gets the empty default core gives one.
+    $checks++;
+    if (false === strpos($helper, "\\FOG\\Items\\Schema::emptyDefaultFor('TEXT')")
+        || false === strpos($helper, "' DEFAULT ' . \$default")
+    ) {
+        $failures[] = "$file: _widenToText() must give a NOT NULL TEXT column"
+            . ' the default core\'s createTableSql() gives';
     }
     $checks++;
     $hasDrop = false !== strpos($helper, 'DROP INDEX');
@@ -201,8 +202,8 @@ $createFile = [
     'directorygroups/src/Managers/DirectoryGroupsManager.php'
         => 'directorygroups/src/Managers/DirectoryDomainManager.php',
 ];
-foreach ($expected as $file => [$table, $columns, $dropUnique]) {
-    $file = $createFile[$file] ?? $file;
+foreach ($expected as $stepFile => [$table, $columns, $dropUnique]) {
+    $file = $createFile[$stepFile] ?? $stepFile;
     $src = @file_get_contents($root . '/' . $file);
     $arrays = false === $src ? null : createSqlArrays($src);
     $checks++;
@@ -222,7 +223,15 @@ foreach ($expected as $file => [$table, $columns, $dropUnique]) {
         $checks++;
         $at = array_search($column, $fields, true);
         if (false === $at) {
-            $failures[] = "$file: createSql() has no column $column";
+            // Not in createSql(): a step adds it, and the widen step must
+            // come after that step so the column exists when it runs.
+            $steps = (string)file_get_contents($root . '/' . $stepFile);
+            $added = strpos($steps, "ADD COLUMN `$column`");
+            $widen = strpos($steps, '_widenToText(');
+            if (false === $added || false === $widen || $added > $widen) {
+                $failures[] = "$file: createSql() has no column $column, and"
+                    . ' no step adds it before the widen step';
+            }
             continue;
         }
         if (!preg_match('/^[\'"](tiny|medium|long)?text[\'"]$/i', $types[$at] ?? '')) {

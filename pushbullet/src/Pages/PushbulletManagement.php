@@ -105,6 +105,34 @@ class PushbulletManagement extends \FOG\Base\FOGPage
         );
     }
     /**
+     * Whether an account already holds this token.
+     *
+     * Core stores the token sealed, and a sealed value differs on every
+     * save, so a SQL comparison (exists()) never matches. Each stored value
+     * is opened and compared here. An older core stores it plain, and open()
+     * is absent there, so the stored value is compared as it is.
+     *
+     * @param string $token The plain token.
+     *
+     * @return bool
+     */
+    private static function _tokenInUse($token)
+    {
+        $rows = self::$DB->query(
+            'SELECT `pToken` AS `v` FROM `pushbullet`'
+        )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+        foreach ((array)$rows as $row) {
+            $stored = (string)$row['v'];
+            if (class_exists('\FOG\Util\StoredSecret')) {
+                $stored = (string)\FOG\Util\StoredSecret::open($stored);
+            }
+            if ('' !== $stored && hash_equals($stored, (string)$token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
      * Actually insert the new object
      *
      * @return void
@@ -121,9 +149,7 @@ class PushbulletManagement extends \FOG\Base\FOGPage
                 $token = trim(
                     filter_input(INPUT_POST, 'apiToken')
                 );
-                $exists = (new \FOG\Plugins\Pushbullet\Managers\PushbulletManager())
-                    ->exists($token, '', 'token');
-                if ($exists) {
+                if (self::_tokenInUse($token)) {
                     throw new \Exception(_('Account already linked'));
                 }
                 $userInfo = (new \FOG\Plugins\Pushbullet\Util\PushbulletHandler($token))->getUserInformation();

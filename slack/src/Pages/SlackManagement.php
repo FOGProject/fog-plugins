@@ -121,6 +121,34 @@ class SlackManagement extends \FOG\Base\FOGPage
         );
     }
     /**
+     * Whether an account already holds this token.
+     *
+     * Core stores the token sealed, and a sealed value differs on every
+     * save, so a SQL comparison (exists()) never matches. Each stored value
+     * is opened and compared here. An older core stores it plain, and open()
+     * is absent there, so the stored value is compared as it is.
+     *
+     * @param string $token The plain token.
+     *
+     * @return bool
+     */
+    private static function _tokenInUse($token)
+    {
+        $rows = self::$DB->query(
+            'SELECT `sToken` AS `v` FROM `slack`'
+        )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+        foreach ((array)$rows as $row) {
+            $stored = (string)$row['v'];
+            if (class_exists('\FOG\Util\StoredSecret')) {
+                $stored = (string)\FOG\Util\StoredSecret::open($stored);
+            }
+            if ('' !== $stored && hash_equals($stored, (string)$token)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
      * Actually create the entry.
      *
      * @return void
@@ -172,8 +200,7 @@ class SlackManagement extends \FOG\Base\FOGPage
                         throw new \Exception(_('Channel not found'));
                     }
                 }
-                $exists = (new \FOG\Plugins\Slack\Managers\SlackManager())
-                    ->exists($token, '', 'token');
+                $exists = self::_tokenInUse($token);
                 $exists2 = (new \FOG\Plugins\Slack\Managers\SlackManager())
                     ->exists($usersend);
                 if ($exists || $exists2) {

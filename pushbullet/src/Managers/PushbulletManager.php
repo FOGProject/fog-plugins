@@ -102,49 +102,46 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
             // index on TEXT needs a prefix length. Core's sweep after
             // installdb() seals the existing token. Idempotent.
             function () {
-                return $this->_widenToText('pushbullet', ['pToken'], true);
+                return $this->_widenToText('pushbullet', ['pToken']);
             },
         ];
     }
     /**
      * Widens each named column to TEXT when it is narrower. Keeps its
      * nullability. A column that is missing or already wide is left alone.
-     * With $dropUnique, first drops every UNIQUE index (not the primary key)
-     * that covers the column.
+     * First drops every UNIQUE index (not the primary key) that covers the
+     * column.
      *
-     * @param string $table      The table name.
-     * @param array  $columns    The column names.
-     * @param bool   $dropUnique Drop the UNIQUE indexes on the columns.
+     * @param string $table   The table name.
+     * @param array  $columns The column names.
      *
      * @return bool|string true, or the database error
      */
-    private function _widenToText($table, array $columns, $dropUnique = false)
+    private function _widenToText($table, array $columns)
     {
         foreach ($columns as $column) {
-            if ($dropUnique) {
-                $indexes = self::$DB->query(
-                    'SELECT DISTINCT `INDEX_NAME` AS `i` '
-                    . 'FROM `information_schema`.`STATISTICS` '
-                    . 'WHERE `TABLE_SCHEMA` = DATABASE() '
-                    . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column '
-                    . "AND `NON_UNIQUE` = 0 AND `INDEX_NAME` <> 'PRIMARY'",
-                    [],
-                    [':table' => $table, ':column' => $column]
-                )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+            $indexes = self::$DB->query(
+                'SELECT DISTINCT `INDEX_NAME` AS `i` '
+                . 'FROM `information_schema`.`STATISTICS` '
+                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+                . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column '
+                . "AND `NON_UNIQUE` = 0 AND `INDEX_NAME` <> 'PRIMARY'",
+                [],
+                [':table' => $table, ':column' => $column]
+            )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+            foreach ((array)$indexes as $index) {
+                self::$DB->query(
+                    sprintf(
+                        'ALTER TABLE `%s` DROP INDEX `%s`',
+                        $table,
+                        str_replace('`', '``', (string)$index['i'])
+                    )
+                );
                 if (self::$DB->error) {
                     return self::$DB->error;
-                }
-                foreach ((array)$indexes as $index) {
-                    self::$DB->query(
-                        sprintf(
-                            'ALTER TABLE `%s` DROP INDEX `%s`',
-                            $table,
-                            str_replace('`', '``', (string)$index['i'])
-                        )
-                    );
-                    if (self::$DB->error) {
-                        return self::$DB->error;
-                    }
                 }
             }
             $rows = self::$DB->query(
@@ -164,12 +161,21 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
             ) {
                 continue;
             }
+            $notNull = 'NO' === strtoupper((string)$row['n']);
+            // The empty default core's createTableSql() gives a NOT NULL
+            // TEXT column: '' on MariaDB, ('') on MySQL 8.0.13 and later,
+            // none on older MySQL. An older core lacks the helper: no default.
+            $default = $notNull
+                && method_exists('\FOG\Items\Schema', 'emptyDefaultFor')
+                ? \FOG\Items\Schema::emptyDefaultFor('TEXT')
+                : null;
             self::$DB->query(
                 sprintf(
-                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s',
+                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s%s',
                     $table,
                     $column,
-                    'NO' === strtoupper((string)$row['n']) ? 'NOT NULL' : 'NULL'
+                    $notNull ? 'NOT NULL' : 'NULL',
+                    null !== $default ? ' DEFAULT ' . $default : ''
                 )
             );
             if (self::$DB->error) {
