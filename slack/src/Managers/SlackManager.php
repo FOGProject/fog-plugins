@@ -49,7 +49,8 @@ class SlackManager extends \FOG\Base\FOGManagerController
             ],
             [
                 'INTEGER',
-                // Holds a sealed (fogsec1:) value; see schema() step 1.
+                // Holds a sealed (fogsec1:) value. Core's sweep widens an
+                // older install's column; this plugin has no step for it.
                 'TEXT',
                 'VARCHAR(255)'
             ],
@@ -64,7 +65,7 @@ class SlackManager extends \FOG\Base\FOGManagerController
                 false
             ],
             // sID only: sToken is sealed, so a UNIQUE index on it guards
-            // nothing (see schema() step 1).
+            // nothing. Core's sweep drops the index of an older install.
             [
                 'sID'
             ],
@@ -85,93 +86,7 @@ class SlackManager extends \FOG\Base\FOGManagerController
         return [
             // 0
             $this->createSql(),
-            // 1 - core seals sToken, so the column must hold a fogsec1:
-            // value, and a UNIQUE index cannot stay: a sealed value differs
-            // on every save, so it would not stop a duplicate token, and an
-            // index on TEXT needs a prefix length. Core's sweep after
-            // installdb() seals the existing token. Idempotent.
-            function () {
-                return $this->_widenToText('slack', ['sToken']);
-            },
         ];
-    }
-    /**
-     * Widens each named column to TEXT when it is narrower. Keeps its
-     * nullability. A column that is missing or already wide is left alone.
-     * First drops every UNIQUE index (not the primary key) that covers the
-     * column.
-     *
-     * @param string $table   The table name.
-     * @param array  $columns The column names.
-     *
-     * @return bool|string true, or the database error
-     */
-    private function _widenToText($table, array $columns)
-    {
-        foreach ($columns as $column) {
-            $indexes = self::$DB->query(
-                'SELECT DISTINCT `INDEX_NAME` AS `i` '
-                . 'FROM `information_schema`.`STATISTICS` '
-                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
-                . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column '
-                . "AND `NON_UNIQUE` = 0 AND `INDEX_NAME` <> 'PRIMARY'",
-                [],
-                [':table' => $table, ':column' => $column]
-            )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
-            if (self::$DB->error) {
-                return self::$DB->error;
-            }
-            foreach ((array)$indexes as $index) {
-                self::$DB->query(
-                    sprintf(
-                        'ALTER TABLE `%s` DROP INDEX `%s`',
-                        $table,
-                        str_replace('`', '``', (string)$index['i'])
-                    )
-                );
-                if (self::$DB->error) {
-                    return self::$DB->error;
-                }
-            }
-            $rows = self::$DB->query(
-                'SELECT `DATA_TYPE` AS `t`, `IS_NULLABLE` AS `n` '
-                . 'FROM `information_schema`.`COLUMNS` '
-                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
-                . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column',
-                [],
-                [':table' => $table, ':column' => $column]
-            )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
-            if (self::$DB->error) {
-                return self::$DB->error;
-            }
-            $row = ((array)$rows)[0] ?? null;
-            if (!$row
-                || !in_array(strtolower((string)$row['t']), ['varchar', 'char', 'tinytext'], true)
-            ) {
-                continue;
-            }
-            $notNull = 'NO' === strtoupper((string)$row['n']);
-            // The empty default core's createTableSql() gives a NOT NULL
-            // TEXT column: '' on MariaDB, ('') on MySQL 8.0.13 and later,
-            // none on older MySQL. An older core lacks the helper: no default.
-            $default = $notNull
-                && method_exists('\FOG\Items\Schema', 'emptyDefaultFor')
-                ? \FOG\Items\Schema::emptyDefaultFor('TEXT')
-                : null;
-            self::$DB->query(
-                sprintf(
-                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s%s',
-                    $table,
-                    $column,
-                    $notNull ? 'NOT NULL' : 'NULL',
-                    null !== $default ? ' DEFAULT ' . $default : ''
-                )
-            );
-            if (self::$DB->error) {
-                return self::$DB->error;
-            }
-        }
-        return true;
     }
     /**
      * Installs the database non-destructively (create-if-absent + apply any

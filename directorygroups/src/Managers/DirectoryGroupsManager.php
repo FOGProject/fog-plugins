@@ -171,68 +171,7 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
             // password is stored as typed, like the bind password.
             "ALTER TABLE `directoryDomains` ADD COLUMN `ddJoinUser` VARCHAR(255) NOT NULL DEFAULT ''",
             "ALTER TABLE `directoryDomains` ADD COLUMN `ddJoinPwd` VARCHAR(255) NOT NULL DEFAULT ''",
-            // 10 - core seals both passwords (a fogsec1: value is longer than
-            // the typed one), so the columns must hold it. Core's sweep after
-            // installdb() seals the existing values. Idempotent.
-            function () {
-                return $this->_widenToText(
-                    'directoryDomains',
-                    ['ddBindPwd', 'ddJoinPwd']
-                );
-            },
         ];
-    }
-    /**
-     * Widens each named column to TEXT when it is narrower. Keeps its
-     * nullability. A column that is missing or already wide is left alone.
-     *
-     * @param string $table   The table name.
-     * @param array  $columns The column names.
-     *
-     * @return bool|string true, or the database error
-     */
-    private function _widenToText($table, array $columns)
-    {
-        foreach ($columns as $column) {
-            $rows = self::$DB->query(
-                'SELECT `DATA_TYPE` AS `t`, `IS_NULLABLE` AS `n` '
-                . 'FROM `information_schema`.`COLUMNS` '
-                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
-                . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column',
-                [],
-                [':table' => $table, ':column' => $column]
-            )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
-            if (self::$DB->error) {
-                return self::$DB->error;
-            }
-            $row = ((array)$rows)[0] ?? null;
-            if (!$row
-                || !in_array(strtolower((string)$row['t']), ['varchar', 'char', 'tinytext'], true)
-            ) {
-                continue;
-            }
-            $notNull = 'NO' === strtoupper((string)$row['n']);
-            // The empty default core's createTableSql() gives a NOT NULL
-            // TEXT column: '' on MariaDB, ('') on MySQL 8.0.13 and later,
-            // none on older MySQL. An older core lacks the helper: no default.
-            $default = $notNull
-                && method_exists('\FOG\Items\Schema', 'emptyDefaultFor')
-                ? \FOG\Items\Schema::emptyDefaultFor('TEXT')
-                : null;
-            self::$DB->query(
-                sprintf(
-                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s%s',
-                    $table,
-                    $column,
-                    $notNull ? 'NOT NULL' : 'NULL',
-                    null !== $default ? ' DEFAULT ' . $default : ''
-                )
-            );
-            if (self::$DB->error) {
-                return self::$DB->error;
-            }
-        }
-        return true;
     }
     /**
      * Backs every directory group with a core group, and moves its hosts.

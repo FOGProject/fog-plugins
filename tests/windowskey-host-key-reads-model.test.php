@@ -62,13 +62,24 @@ class WksHost
     }
 }
 
+/** A model whose sealed key does not open, as core's FOGController reports it. */
+class WksUnreadableKey extends WindowsKey
+{
+    public function isSealedUnreadable($key)
+    {
+        return true;
+    }
+}
+
 /** The hook, with the model handed in rather than read from a database. */
 class WksHostKeyHook extends ChangeHostKey
 {
     public $stored = '';
+    public $unreadable = false;
     protected function loadKey($id)
     {
-        return (new WindowsKey($id))->set('key', $this->stored);
+        $model = $this->unreadable ? new WksUnreadableKey($id) : new WindowsKey($id);
+        return $model->set('key', $this->stored);
     }
 }
 
@@ -93,6 +104,18 @@ foreach ($cases as $label => [$stored, $want]) {
     if ($host->saved !== 1) {
         $failures[] = "$label: the host was saved {$host->saved} times";
     }
+}
+
+// A sealed key this server cannot open reads as '': the hook must not write
+// that over the host's product key.
+\FOG\Router\Route::$ids = ['windowskeyassociation' => [5]];
+$hook = new WksHostKeyHook();
+$hook->stored = 'fogsec1:' . str_repeat('a', 32) . '|' . str_repeat('b', 32);
+$hook->unreadable = true;
+$host = new WksHost();
+$hook->changeHostProductKey(['Task' => new WksTask(), 'Host' => $host]);
+if ($host->saved !== 0 || array_key_exists('productKey', $host->values)) {
+    $failures[] = 'an unopenable sealed key erased the host productKey';
 }
 
 // Two keys on the image: the hook leaves the host alone.

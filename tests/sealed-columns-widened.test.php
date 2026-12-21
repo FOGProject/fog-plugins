@@ -1,21 +1,21 @@
 <?php
 /**
- * Every sealed column has a schema step that widens it, and the two
- * unique token indexes are dropped.
+ * A fresh install creates every sealed column as TEXT, and no plugin has a
+ * widen step.
  *
  * A sealed value (`fogsec1:` plus the encrypted text) is longer than the
- * password typed. A VARCHAR(255) or VARCHAR(200) column cannot hold a long
- * one, so each plugin Manager carries one guarded step that widens its sealed
- * columns to TEXT. Pushbullet and Slack also drop the UNIQUE index on the
- * token: a sealed value differs on every save, so the index guards nothing,
- * and TEXT cannot carry it without a prefix length.
+ * password typed. createSql() declares each sealed column as TEXT, and the
+ * token column of Pushbullet and Slack is in no UNIQUE key (a sealed value
+ * differs on every save). An install that is older than this change is
+ * widened by core's sweep (StoredSecret::widen(), run by every schema deploy
+ * and every plugin installdb()), which also drops those indexes. A plugin
+ * step would be skipped on an older core and recorded as done, so no plugin
+ * carries one.
  *
  * Static source check: no FOG checkout and no database. It pins, per Manager:
  *
- *   - schema() calls _widenToText() with the table and the sealed columns;
- *   - _widenToText() reads information_schema first (the guard) and only
- *     modifies a varchar, char or tinytext column;
- *   - Pushbullet and Slack pass the drop-unique flag, and no other Manager does.
+ *   - no widen step or widen call;
+ *   - createSql() types each sealed column as TEXT, and keys no token.
  *
  * Usage: php tests/sealed-columns-widened.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -44,72 +44,10 @@ foreach ($expected as $file => [$table, $columns, $dropUnique]) {
         $failures[] = "$file cannot be read";
         continue;
     }
-
+    // No plugin changes its own schema for sealing: core's sweep does it.
     $checks++;
-    if (!preg_match(
-        '/_widenToText\(\s*\'' . preg_quote($table, '/') . '\',\s*\[([^\]]*)\]'
-        . '\s*\)/',
-        $src,
-        $m
-    )) {
-        $failures[] = "$file: schema() has no _widenToText('$table', [...]) step";
-        continue;
-    }
-    preg_match_all('/\'([A-Za-z0-9_]+)\'/', $m[1], $names);
-    $got = $names[1];
-    sort($got);
-    $want = $columns;
-    sort($want);
-    $checks++;
-    if ($got !== $want) {
-        $failures[] = "$file widens [" . implode(', ', $got) . '], wants ['
-            . implode(', ', $want) . ']';
-    }
-
-    // The helper body: the guard and the type test.
-    $checks++;
-    if (!preg_match(
-        '/function _widenToText\(.*?\n    \}\n/s',
-        $src,
-        $body
-    )) {
-        $failures[] = "$file has no _widenToText() helper";
-        continue;
-    }
-    $helper = $body[0];
-    $guard = strpos($helper, '`information_schema`.`COLUMNS`');
-    $alter = strpos($helper, 'MODIFY `%s` TEXT');
-    $checks++;
-    if (false === $guard || false === $alter || $guard > $alter) {
-        $failures[] = "$file: _widenToText() must read information_schema "
-            . 'before it runs ALTER ... MODIFY ... TEXT';
-    }
-    $checks++;
-    if (false === strpos($helper, "['varchar', 'char', 'tinytext']")) {
-        $failures[] = "$file: _widenToText() must widen only a narrower type";
-    }
-    // A NOT NULL TEXT column gets the empty default core gives one.
-    $checks++;
-    if (false === strpos($helper, "\\FOG\\Items\\Schema::emptyDefaultFor('TEXT')")
-        || false === strpos($helper, "' DEFAULT ' . \$default")
-    ) {
-        $failures[] = "$file: _widenToText() must give a NOT NULL TEXT column"
-            . ' the default core\'s createTableSql() gives';
-    }
-    $checks++;
-    $hasDrop = false !== strpos($helper, 'DROP INDEX');
-    if ($dropUnique !== $hasDrop) {
-        $failures[] = "$file: DROP INDEX in _widenToText() is "
-            . ($hasDrop ? 'present' : 'absent') . ', wants the opposite';
-    }
-    if ($dropUnique) {
-        $checks++;
-        if (false === strpos($helper, '`NON_UNIQUE` = 0')
-            || false === strpos($helper, "<> 'PRIMARY'")
-        ) {
-            $failures[] = "$file: the index drop must target UNIQUE indexes"
-                . ' other than the primary key';
-        }
+    if (false !== stripos($src, 'widenToText')) {
+        $failures[] = "$file calls or defines a widen step (core's sweep widens)";
     }
 }
 
@@ -223,14 +161,11 @@ foreach ($expected as $stepFile => [$table, $columns, $dropUnique]) {
         $checks++;
         $at = array_search($column, $fields, true);
         if (false === $at) {
-            // Not in createSql(): a step adds it, and the widen step must
-            // come after that step so the column exists when it runs.
+            // Not in createSql(): a step adds it, and core's sweep widens it.
             $steps = (string)file_get_contents($root . '/' . $stepFile);
-            $added = strpos($steps, "ADD COLUMN `$column`");
-            $widen = strpos($steps, '_widenToText(');
-            if (false === $added || false === $widen || $added > $widen) {
+            if (false === strpos($steps, "ADD COLUMN `$column`")) {
                 $failures[] = "$file: createSql() has no column $column, and"
-                    . ' no step adds it before the widen step';
+                    . ' no step adds it';
             }
             continue;
         }
