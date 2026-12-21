@@ -362,8 +362,9 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
             ':bind' => trim((string)self::getSetting('FOG_DIRECTORY_BIND_DN')),
             // As stored: the item reads it back through decodeStored(), which
             // accepts every shape the setting does. getSetting() returns
-            // the opened value, so the row is plain here; core's sweep after
-            // installdb() seals the seeded value.
+            // the opened value, so the row is plain here. Core's sweep seals
+            // it after the install records installed=1: the plugin is not
+            // "installed" to the sweep before that.
             ':pwd' => (string)self::getSetting('FOG_DIRECTORY_BIND_PASSWORD'),
             ':ca' => trim((string)self::getSetting('FOG_DIRECTORY_CA_CERT')),
             ':base' => $baseDN,

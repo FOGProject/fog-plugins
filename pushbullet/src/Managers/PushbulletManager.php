@@ -67,8 +67,10 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
             false,
             false
         ];
-        // pID only: pToken is sealed, so a UNIQUE index on it guards nothing
-        // Core's sweep drops the index of an older install.
+        // pID only. pToken is sealed, and a sealed value differs on every
+        // save, so a UNIQUE index on it guards nothing. The item refuses a
+        // duplicate token instead. Core's sweep drops the index of an older
+        // install.
         $keys = [
             'pID'
         ];

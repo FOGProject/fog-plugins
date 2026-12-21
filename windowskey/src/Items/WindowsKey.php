@@ -161,6 +161,47 @@ class WindowsKey extends \FOG\Base\FOGController
             && 0 === (strlen($parts[1]) / 2) % $block;
     }
     /**
+     * Whether another record already holds this product key.
+     *
+     * Core stores the key sealed, and a sealed value differs on every save,
+     * so a SQL comparison (exists()) never matches. Each stored value is
+     * opened and compared here. An older core stores it plain, and open()
+     * is absent there, so the stored value is compared as it is.
+     *
+     * @param string $key       The plain product key.
+     * @param int    $excludeID The record being saved, or 0.
+     *
+     * @return bool
+     */
+    public static function productKeyInUse($key, $excludeID = 0)
+    {
+        $rows = self::$DB->query(
+            'SELECT `wkID` AS `id`, `wkKey` AS `v` FROM `windowsKeys`'
+        )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+        foreach ((array)$rows as $row) {
+            if ((int)$row['id'] === (int)$excludeID) {
+                continue;
+            }
+            $stored = (string)$row['v'];
+            if (class_exists('\FOG\Util\StoredSecret')) {
+                $stored = (string)\FOG\Util\StoredSecret::open($stored);
+            }
+            // A legacy row holds the key encrypted, base64 encoded or
+            // unformatted, and the sweep seals that form as it is. Decode
+            // and format both sides, so a legacy duplicate is refused too.
+            // A value this server cannot open reads '' and is skipped: this
+            // check decides no trust, it only refuses a duplicate.
+            $stored = (string)self::productKeyFormat(
+                self::decodeStoredKey($stored)
+            );
+            $plain = (string)self::productKeyFormat((string)$key);
+            if ('' !== $stored && hash_equals($stored, $plain)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
      * Destroy this particular object.
      *
      * @param string $key the key to destroy for match
@@ -182,6 +223,26 @@ class WindowsKey extends \FOG\Base\FOGController
      */
     public function save()
     {
+        // The page and the REST create both end here, so both refuse a
+        // product key that another record holds. A UNIQUE index would
+        // silently overwrite that record (save() is INSERT ... ON DUPLICATE
+        // KEY UPDATE), and a sealed value cannot be compared by an index.
+        $key = trim((string)$this->get('key'));
+        if ('' !== $key
+            && static::productKeyInUse($key, (int)$this->get('id'))
+        ) {
+            if (class_exists('\FOG\Exception\DuplicateKey')) {
+                throw new \FOG\Exception\DuplicateKey(
+                    $this->databaseTable,
+                    'key',
+                    ['wkKey'],
+                    ['key']
+                );
+            }
+            throw new \Exception(
+                _('A Windows Key already exists with this product key!')
+            );
+        }
         parent::save();
         return $this
             ->assocSetter('WindowsKey', 'image');

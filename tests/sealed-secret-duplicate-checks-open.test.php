@@ -23,17 +23,31 @@ $root = dirname(__DIR__);
 $failures = [];
 $checks = 0;
 
-// Page file => the sealed field's friendly name.
+// File => the sealed field's friendly name. The check lives in the Item (its
+// save() runs for the page and the REST create); the page only calls it.
 $pages = [
+    'windowskey/src/Items/WindowsKey.php' => 'key',
+    'pushbullet/src/Items/Pushbullet.php' => 'token',
+    'slack/src/Items/Slack.php' => 'token',
     'windowskey/src/Pages/WindowsKeyManagement.php' => 'key',
     'pushbullet/src/Pages/PushbulletManagement.php' => 'token',
     'slack/src/Pages/SlackManagement.php' => 'token',
 ];
+$itemFiles = ['windowskey/src/Items/WindowsKey.php', 'pushbullet/src/Items/Pushbullet.php',
+    'slack/src/Items/Slack.php'];
 
 foreach ($pages as $file => $field) {
     $src = @file_get_contents($root . '/' . $file);
     if (false === $src) {
         $failures[] = "$file cannot be read";
+        continue;
+    }
+    if (!in_array($file, $itemFiles, true)) {
+        // A page: no exists() on the sealed field; the compare is the Item's.
+        $checks++;
+        if (preg_match('/->exists\([^;]*[\'"]' . $field . '[\'"]\s*\)/s', $src)) {
+            $failures[] = "$file still calls exists() on the sealed '$field' field";
+        }
         continue;
     }
     $checks++;

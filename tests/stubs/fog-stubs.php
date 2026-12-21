@@ -49,6 +49,12 @@ namespace FOG\Base {
          */
         public static $settings = [];
         /**
+         * The database handle. Null unless a test sets a fake.
+         *
+         * @var object|null
+         */
+        public static $DB;
+        /**
          * The values set on this object.
          *
          * @var array
@@ -109,6 +115,27 @@ namespace FOG\Base {
         public function save()
         {
             return true;
+        }
+        /**
+         * Core groups a key in fives. The stub only has to give two spellings
+         * of one key the same text.
+         *
+         * @param string $val the key
+         *
+         * @return string
+         */
+        public static function productKeyFormat($val)
+        {
+            return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$val));
+        }
+        /**
+         * Core's association setter. The stub has nothing to set.
+         *
+         * @return self
+         */
+        public function assocSetter()
+        {
+            return $this;
         }
     }
 }
