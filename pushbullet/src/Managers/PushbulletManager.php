@@ -49,7 +49,8 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
         ];
         $types = [
             'INTEGER',
-            'VARCHAR(255)',
+            // Holds a sealed (fogsec1:) value; see schema() step 1.
+            'TEXT',
             'VARCHAR(255)',
             'VARCHAR(255)'
         ];
@@ -65,9 +66,10 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
             false,
             false
         ];
+        // pID only: pToken is sealed, so a UNIQUE index on it guards nothing
+        // (see schema() step 1).
         $keys = [
-            'pID',
-            'pToken'
+            'pID'
         ];
         return $this->createTableSql(
             $this->tablename,
@@ -94,7 +96,87 @@ class PushbulletManager extends \FOG\Base\FOGManagerController
         return [
             // 0
             $this->createSql(),
+            // 1 - core seals pToken, so the column must hold a fogsec1:
+            // value, and a UNIQUE index cannot stay: a sealed value differs
+            // on every save, so it would not stop a duplicate token, and an
+            // index on TEXT needs a prefix length. Core's sweep after
+            // installdb() seals the existing token. Idempotent.
+            function () {
+                return $this->_widenToText('pushbullet', ['pToken'], true);
+            },
         ];
+    }
+    /**
+     * Widens each named column to TEXT when it is narrower. Keeps its
+     * nullability. A column that is missing or already wide is left alone.
+     * With $dropUnique, first drops every UNIQUE index (not the primary key)
+     * that covers the column.
+     *
+     * @param string $table      The table name.
+     * @param array  $columns    The column names.
+     * @param bool   $dropUnique Drop the UNIQUE indexes on the columns.
+     *
+     * @return bool|string true, or the database error
+     */
+    private function _widenToText($table, array $columns, $dropUnique = false)
+    {
+        foreach ($columns as $column) {
+            if ($dropUnique) {
+                $indexes = self::$DB->query(
+                    'SELECT DISTINCT `INDEX_NAME` AS `i` '
+                    . 'FROM `information_schema`.`STATISTICS` '
+                    . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+                    . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column '
+                    . "AND `NON_UNIQUE` = 0 AND `INDEX_NAME` <> 'PRIMARY'",
+                    [],
+                    [':table' => $table, ':column' => $column]
+                )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+                if (self::$DB->error) {
+                    return self::$DB->error;
+                }
+                foreach ((array)$indexes as $index) {
+                    self::$DB->query(
+                        sprintf(
+                            'ALTER TABLE `%s` DROP INDEX `%s`',
+                            $table,
+                            str_replace('`', '``', (string)$index['i'])
+                        )
+                    );
+                    if (self::$DB->error) {
+                        return self::$DB->error;
+                    }
+                }
+            }
+            $rows = self::$DB->query(
+                'SELECT `DATA_TYPE` AS `t`, `IS_NULLABLE` AS `n` '
+                . 'FROM `information_schema`.`COLUMNS` '
+                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+                . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column',
+                [],
+                [':table' => $table, ':column' => $column]
+            )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+            $row = ((array)$rows)[0] ?? null;
+            if (!$row
+                || !in_array(strtolower((string)$row['t']), ['varchar', 'char', 'tinytext'], true)
+            ) {
+                continue;
+            }
+            self::$DB->query(
+                sprintf(
+                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s',
+                    $table,
+                    $column,
+                    'NO' === strtoupper((string)$row['n']) ? 'NOT NULL' : 'NULL'
+                )
+            );
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+        }
+        return true;
     }
     /**
      * Installs the database non-destructively (create-if-absent + apply any

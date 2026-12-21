@@ -43,6 +43,15 @@ class Slack extends \FOG\Base\FOGController
         'name' => 'sUsername'
     ];
     /**
+     * The fields core stores sealed.
+     *
+     * Core seals these on save and opens them on read; the plugin never
+     * does. An older core ignores the property, so the value stays plain.
+     *
+     * @var array
+     */
+    protected $sealedFields = ['token'];
+    /**
      * The required fields.
      *
      * @var array

@@ -1013,7 +1013,57 @@ class LDAPManager extends \FOG\Base\FOGManagerController
             function () {
                 return $this->seedSettings();
             },
+            // 33
+            // Core seals lsBindPwd (a fogsec1: value is longer than the
+            // typed password), so the column must hold it. Core's sweep
+            // after installdb() seals the existing value. Idempotent.
+            function () {
+                return $this->_widenToText('LDAPServers', ['lsBindPwd']);
+            },
         ];
+    }
+    /**
+     * Widens each named column to TEXT when it is narrower. Keeps its
+     * nullability. A column that is missing or already wide is left alone.
+     *
+     * @param string $table   The table name.
+     * @param array  $columns The column names.
+     *
+     * @return bool|string true, or the database error
+     */
+    private function _widenToText($table, array $columns)
+    {
+        foreach ($columns as $column) {
+            $rows = self::$DB->query(
+                'SELECT `DATA_TYPE` AS `t`, `IS_NULLABLE` AS `n` '
+                . 'FROM `information_schema`.`COLUMNS` '
+                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+                . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column',
+                [],
+                [':table' => $table, ':column' => $column]
+            )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+            $row = ((array)$rows)[0] ?? null;
+            if (!$row
+                || !in_array(strtolower((string)$row['t']), ['varchar', 'char', 'tinytext'], true)
+            ) {
+                continue;
+            }
+            self::$DB->query(
+                sprintf(
+                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s',
+                    $table,
+                    $column,
+                    'NO' === strtoupper((string)$row['n']) ? 'NOT NULL' : 'NULL'
+                )
+            );
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+        }
+        return true;
     }
     /**
      * Adds the LDAPServers columns that a table created by 1.5 lacks, and

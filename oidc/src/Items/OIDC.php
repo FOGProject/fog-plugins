@@ -104,6 +104,15 @@ class OIDC extends \FOG\Base\FOGController
         'icon' => 'opIcon'
     ];
     /**
+     * The fields core stores sealed.
+     *
+     * Core seals these on save and opens them on read; the plugin never
+     * does. An older core ignores the property, so the value stays plain.
+     *
+     * @var array
+     */
+    protected $sealedFields = ['clientSecret'];
+    /**
      * The required fields.
      *
      * @var array

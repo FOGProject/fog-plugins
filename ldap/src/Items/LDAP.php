@@ -142,6 +142,15 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_kerberosDisplay = null;
     /**
+     * The fields core stores sealed.
+     *
+     * Core seals these on save and opens them on read; the plugin never
+     * does. An older core ignores the property, so the value stays plain.
+     *
+     * @var array
+     */
+    protected $sealedFields = ['bindPwd'];
+    /**
      * The required fields
      *
      * @var array

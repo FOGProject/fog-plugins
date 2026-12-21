@@ -46,6 +46,15 @@ class WindowsKey extends \FOG\Base\FOGController
         'key' => 'wkKey'
     ];
     /**
+     * The fields core stores sealed.
+     *
+     * Core seals these on save and opens them on read; the plugin never
+     * does. An older core ignores the property, so the value stays plain.
+     *
+     * @var array
+     */
+    protected $sealedFields = ['key'];
+    /**
      * The required fields
      *
      * @var array

@@ -55,7 +55,10 @@ class DirectoryDomainManager extends \FOG\Base\FOGManagerController
                 'ddBindPwd',
                 'ddCACert',
                 'ddBaseDN',
-                'ddOUBase'
+                'ddOUBase',
+                // Also added by DirectoryGroupsManager::schema() steps 9-10,
+                // which a fresh install tolerates (1060).
+                'ddJoinPwd'
             ],
             [
                 'INTEGER',
@@ -68,9 +71,11 @@ class DirectoryDomainManager extends \FOG\Base\FOGManagerController
                 'LONGTEXT',
                 'VARCHAR(255)',
                 'VARCHAR(255)',
-                'VARCHAR(255)'
+                'VARCHAR(255)',
+                'TEXT'
             ],
             [
+                false,
                 false,
                 false,
                 false,
@@ -89,6 +94,7 @@ class DirectoryDomainManager extends \FOG\Base\FOGManagerController
                 false,
                 false,
                 'CURRENT_TIMESTAMP',
+                false,
                 false,
                 false,
                 false,

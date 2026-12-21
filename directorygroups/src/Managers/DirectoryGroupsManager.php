@@ -171,7 +171,59 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
             // password is stored as typed, like the bind password.
             "ALTER TABLE `directoryDomains` ADD COLUMN `ddJoinUser` VARCHAR(255) NOT NULL DEFAULT ''",
             "ALTER TABLE `directoryDomains` ADD COLUMN `ddJoinPwd` VARCHAR(255) NOT NULL DEFAULT ''",
+            // 10 - core seals both passwords (a fogsec1: value is longer than
+            // the typed one), so the columns must hold it. Core's sweep after
+            // installdb() seals the existing values. Idempotent.
+            function () {
+                return $this->_widenToText(
+                    'directoryDomains',
+                    ['ddBindPwd', 'ddJoinPwd']
+                );
+            },
         ];
+    }
+    /**
+     * Widens each named column to TEXT when it is narrower. Keeps its
+     * nullability. A column that is missing or already wide is left alone.
+     *
+     * @param string $table   The table name.
+     * @param array  $columns The column names.
+     *
+     * @return bool|string true, or the database error
+     */
+    private function _widenToText($table, array $columns)
+    {
+        foreach ($columns as $column) {
+            $rows = self::$DB->query(
+                'SELECT `DATA_TYPE` AS `t`, `IS_NULLABLE` AS `n` '
+                . 'FROM `information_schema`.`COLUMNS` '
+                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+                . 'AND `TABLE_NAME` = :table AND `COLUMN_NAME` = :column',
+                [],
+                [':table' => $table, ':column' => $column]
+            )->fetch(\PDO::FETCH_ASSOC, 'fetch_all')->get();
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+            $row = ((array)$rows)[0] ?? null;
+            if (!$row
+                || !in_array(strtolower((string)$row['t']), ['varchar', 'char', 'tinytext'], true)
+            ) {
+                continue;
+            }
+            self::$DB->query(
+                sprintf(
+                    'ALTER TABLE `%s` MODIFY `%s` TEXT %s',
+                    $table,
+                    $column,
+                    'NO' === strtoupper((string)$row['n']) ? 'NOT NULL' : 'NULL'
+                )
+            );
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+        }
+        return true;
     }
     /**
      * Backs every directory group with a core group, and moves its hosts.
@@ -361,7 +413,9 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
             ':uri' => $uri,
             ':bind' => trim((string)self::getSetting('FOG_DIRECTORY_BIND_DN')),
             // As stored: the item reads it back through decodeStored(), which
-            // accepts every shape the setting does.
+            // accepts every shape the setting does. getSetting() returns
+            // the opened value, so the row is plain here; core's sweep after
+            // installdb() seals the seeded value.
             ':pwd' => (string)self::getSetting('FOG_DIRECTORY_BIND_PASSWORD'),
             ':ca' => trim((string)self::getSetting('FOG_DIRECTORY_CA_CERT')),
             ':base' => $baseDN,
