@@ -143,7 +143,14 @@ class WindowsKeyManagement extends \FOG\Base\FOGPage
             if (class_exists('\FOG\Util\StoredSecret')) {
                 $stored = (string)\FOG\Util\StoredSecret::open($stored);
             }
-            if ('' !== $stored && hash_equals($stored, (string)$key)) {
+            // A legacy row holds the key encrypted, base64 encoded or
+            // unformatted, and the sweep seals that form as it is. Decode
+            // and format both sides, so a legacy duplicate is refused too.
+            $stored = (string)self::productKeyFormat(
+                \FOG\Plugins\WindowsKey\Items\WindowsKey::decodeStoredKey($stored)
+            );
+            $plain = (string)self::productKeyFormat((string)$key);
+            if ('' !== $stored && hash_equals($stored, $plain)) {
                 return true;
             }
         }
