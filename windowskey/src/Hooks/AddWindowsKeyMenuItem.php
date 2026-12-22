@@ -97,6 +97,8 @@ class AddWindowsKeyMenuItem extends \FOG\Base\Hook
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All Windows Keys');
+        $arguments['menu']['add'] = _('Create New Windows Key');
         $arguments['menu']['export'] = _('Export Windows Keys');
         $arguments['menu']['import'] = _('Import Windows Keys');
     }

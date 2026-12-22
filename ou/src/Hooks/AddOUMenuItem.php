@@ -99,6 +99,8 @@ class AddOUMenuItem extends \FOG\Base\Hook
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All OUs');
+        $arguments['menu']['add'] = _('Create New OU');
         $arguments['menu']['export'] = _('Export OUs');
         $arguments['menu']['import'] = _('Import OUs');
     }

@@ -99,6 +99,8 @@ class AddLocationMenuItem extends \FOG\Base\Hook
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All Locations');
+        $arguments['menu']['add'] = _('Create New Location');
         $arguments['menu']['export'] = _('Export Locations');
         $arguments['menu']['import'] = _('Import Locations');
     }
