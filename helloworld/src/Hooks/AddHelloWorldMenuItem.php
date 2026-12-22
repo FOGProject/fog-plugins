@@ -68,7 +68,23 @@ class AddHelloWorldMenuItem extends \FOG\Base\Hook
             ['SEARCH_PAGES', 'addSearch'],
             ['PAGES_WITH_OBJECTS', 'addPageWithObject'],
             ['PERMISSION_REGISTRY_DATA', 'permData'],
+            ['SUB_MENULINK_DATA', 'menuUpdate'],
         ]);
+    }
+    /**
+     * Names the list and create entries of this node's menu.
+     *
+     * @param mixed $arguments The items to modify.
+     *
+     * @return void
+     */
+    public function menuUpdate($arguments)
+    {
+        if ($arguments['node'] != $this->node) {
+            return;
+        }
+        $arguments['menu']['list'] = _('List All Hello World Entries');
+        $arguments['menu']['add'] = _('Create New Hello World');
     }
     /**
      * Adds the top-level menu entry.

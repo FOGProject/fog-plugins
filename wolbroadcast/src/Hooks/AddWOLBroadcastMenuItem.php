@@ -97,6 +97,8 @@ class AddWOLBroadcastMenuItem extends \FOG\Base\Hook
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All Broadcasts');
+        $arguments['menu']['add'] = _('Create New Broadcast');
         $arguments['menu']['export'] = _('Export Broadcasts');
         $arguments['menu']['import'] = _('Import Broadcasts');
     }

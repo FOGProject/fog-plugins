@@ -113,12 +113,16 @@ class AddLDAPMenuItem extends \FOG\Base\Hook
         // msgid: a translated verb glued to a translated noun cannot be
         // translated in a language that inflects or reorders.
         if ($arguments['node'] == self::GROUP_NODE) {
+            $arguments['menu']['list'] = _('List All LDAP Groups');
+            $arguments['menu']['add'] = _('Create New LDAP Group');
             $arguments['menu']['export'] = _('Export LDAP Groups');
             return;
         }
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All LDAP Servers');
+        $arguments['menu']['add'] = _('Create New LDAP Server');
         $arguments['menu']['globalsettings'] = _('Global Options');
         $arguments['menu']['export'] = _('Export LDAP');
         $arguments['menu']['import'] = _('Import LDAP');

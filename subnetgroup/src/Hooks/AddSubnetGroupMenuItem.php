@@ -99,6 +99,8 @@ class AddSubnetGroupMenuItem extends \FOG\Base\Hook
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All Subnet Groups');
+        $arguments['menu']['add'] = _('Create New Subnet Group');
         $arguments['menu']['export'] = _('Export Subnet Groups');
         $arguments['menu']['import'] = _('Import Subnet Groups');
     }

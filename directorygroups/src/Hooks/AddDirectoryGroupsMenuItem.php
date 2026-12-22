@@ -105,12 +105,16 @@ class AddDirectoryGroupsMenuItem extends \FOG\Base\Hook
     public function menuUpdate($arguments)
     {
         if ($arguments['node'] == self::DOMAIN_NODE) {
+            $arguments['menu']['list'] = _('List All Domains');
+            $arguments['menu']['add'] = _('Create New Domain');
             $arguments['menu']['export'] = _('Export Domains');
             return;
         }
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All OUs');
+        $arguments['menu']['add'] = _('Create New OU');
         $arguments['menu']['export'] = _('Export OUs');
         $arguments['menu']['import'] = _('Import OUs');
     }
