@@ -425,7 +425,8 @@ namespace {
 
         /*
          * Two entries have the username. Nobody signs in with it, whoever has
-         * the password, and whatever another server says.
+         * the password. Only a link of the entry that another server accepts
+         * says who the person is.
          */
         foreach (['kim first' => ['kim', 'mal'], 'mal first' => ['mal', 'kim']] as $order => $uids) {
             $dns = array_map(static function ($uid) {
@@ -464,9 +465,6 @@ namespace {
                 }
                 // The other server has one entry, and accepts the person.
                 foreach (['0' => [], '1' => ['noRealm' => '1']] as $matching => $realm) {
-                    // With a link the other servers get no question without
-                    // the realm.
-                    $signsIn = $kerberos && $realm;
                     foreach ([[1, 2], [2, 1]] as list($good, $bad)) {
                         $accounts($names);
                         $linked(...array_map(static function ($link) use ($good) {
@@ -480,8 +478,8 @@ namespace {
                         ksort($servers);
                         $is(
                             "two entries at server $bad, $order, $which, matching $matching",
-                            $rows && $signsIn
-                            ? 3 === $in('kim') && $before[1] === $links()
+                            $rows
+                            ? 3 === $in('kim') && $before[1] === $links() && [] === Audit::$rows
                             : 0 === $in('kim') && $refused($several('there'), $before)
                         );
                     }
@@ -507,6 +505,54 @@ namespace {
         $before = $state();
         $servers = [1 => $with(['kim' => $one]) + ['errno' => 4]];
         $is('one entry and a size limit', 0 === $in('kim') && $refused($several('dc'), $before));
+
+        // Only the link of the server and the ID that accept the person helps.
+        foreach ([[1, 2], [2, 1]] as list($good, $bad)) {
+            foreach (
+                [
+                    'a link at another server only' => [['kim' => 'ldap'], [9, $one, 3], $one, ['uid=kim,dc=x', 'uid=mal,dc=x'], $several('there')],
+                    'a link at the server with two entries' => [['kim' => 'ldap'], [$bad, $one, 3], $one, ['uid=kim,dc=x', 'uid=mal,dc=x'], $several('there')],
+                    'a link to another ID' => [['kim' => 'ldap'], [$good, $two, 3], $one, ['uid=kim,dc=x', 'uid=mal,dc=x'], $several('there')],
+                    'a link of a deleted account' => [[], [$good, $one, 3], $one, ['uid=kim,dc=x', 'uid=mal,dc=x'], $several('there')],
+                    'no ID' => [['kim' => 'ldap'], [$good, $one, 3], '', ['uid=kim,dc=x', 'uid=mal,dc=x'], $several('there')],
+                    'a local account has the link' => [['lee' => ''], [$good, $one, 3], $one, ['uid=kim,dc=x', 'uid=mal,dc=x'], 'the directory entry is linked to FOG account 3, which LDAP does not own'],
+                    'one entry there' => [['kim' => 'ldap'], [$good, $one, 3], $one, ['uid=kim,dc=x'], '']
+                ] as $label => list($names, $link, $external, $dns, $reason)
+            ) {
+                $accounts($names);
+                $linked($link);
+                $before = $state();
+                $servers = [
+                    $good => $with(['kim' => $external], ['name' => 'here']),
+                    $bad => $with(['kim' => $one, 'mal' => $two], ['name' => 'there'])
+                ];
+                ksort($servers);
+                $servers[$bad]['names']['kim'] = $dns;
+                $is("two entries at server $bad: $label", '' === $reason ? 3 === $in('kim') : 0 === $in('kim') && $refused($reason, $before));
+            }
+            // The link goes after FOG read it. Then the name decides again.
+            $accounts(['kim' => 'ldap']);
+            $linked([$good, $one, 3]);
+            $servers[$bad]['names']['kim'] = ['uid=kim,dc=x', 'uid=mal,dc=x'];
+            $stay = TableUser::$rows;
+            $GLOBALS['before'] = ['SELECT `liID`' => static function () {
+                $GLOBALS['before'] = ['SELECT `liID`' => static function () {
+                    TableDb::$links = [];
+                }];
+            }];
+            $is("two entries at server $bad: the link goes meanwhile", 0 === $in('kim') && $refused($several('there'), [$stay, []]));
+            // Also when it goes before a deadlock makes FOG try again.
+            $accounts(['kim' => 'ldap']);
+            $linked([$good, $one, 3]);
+            $stay = TableUser::$rows;
+            $servers[3] = $with(['kim' => $one], ['name' => 'third']);
+            $GLOBALS['deadlocks'] = 1;
+            $GLOBALS['before'] = ['ROLLBACK' => static function () {
+                TableDb::$links = [];
+            }];
+            $is("two entries at server $bad: the link goes at a deadlock", 0 === $in('kim') && $refused($several('there'), [$stay, []]));
+            $GLOBALS['before'] = [];
+        }
 
         /*
          * The search of the person fails, or stops before its end. The server

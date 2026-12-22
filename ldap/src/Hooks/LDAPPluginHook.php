@@ -275,18 +275,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         $answers = [];
         $others = [];
+        $several = [];
         foreach (\FOG\Router\Route::getList('ldap') as $ldap) {
             $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
             $answer = $askServer($LDAP);
-            // More than one entry has the name here. It is not known which
-            // one is the person, whatever the other servers say.
             if ('' !== $LDAP->nameRefusal()) {
-                self::_refuse(
-                    $user,
-                    [['server' => $LDAP, 'external' => '']],
-                    new \Exception($LDAP->nameRefusal())
-                );
-                return null;
+                $several[] = ['server' => $LDAP, 'external' => ''];
             }
             if (is_array($answer) && false !== $answer['matched']) {
                 $answers[] = $answer + [
@@ -297,10 +291,24 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 $others[] = $LDAP;
             }
         }
-        if (!$answers) {
-            return null;
-        }
         try {
+            /**
+             * More than one entry has the name at a server, so the name does
+             * not say who the person is. Only the link of the entry that
+             * another server accepted does.
+             */
+            if ($several
+                && !self::_linkOwners(
+                    LDAPIdentity::related(0, array_filter(array_column($answers, 'external'), 'strlen')),
+                    $answers
+                )
+            ) {
+                self::_refuse($user, $several, new \Exception($several[0]['server']->nameRefusal()));
+                return null;
+            }
+            if (!$answers) {
+                return null;
+            }
             list($tmpUser, $answers) = self::_accountFor($user, $answers, $hasLinks ? $others : null);
         } catch (\Exception $e) {
             $foreign = self::NOT_THEIRS === $e->getCode();
@@ -482,7 +490,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 || (self::TAKEN === $code
                 && self::_linkOwners(LDAPIdentity::related(0, $ids), $answers)))
             ) {
-                return self::_accountFor($name, $answers, null, $tries - 1);
+                // With a link the other servers were not asked yet.
+                return self::_accountFor($name, $answers, $byLink ? $others : null, $tries - 1);
             }
             throw $e;
         }
@@ -934,8 +943,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * Records why a person whom a directory knows gets no account.
      *
      * @param string     $name    the username
-     * @param array      $answers the servers that accepted the person, or the
-     *                            one that has several entries for the name
+     * @param array      $answers the servers that accepted the person, or
+     *                            those that have several entries for the name
      * @param \Exception $why     the reason
      *
      * @return void
