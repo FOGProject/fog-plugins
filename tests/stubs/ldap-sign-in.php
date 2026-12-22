@@ -206,6 +206,7 @@ namespace FOG\Plugins\LDAP\Items {
                     $name = preg_replace('/^.*\(\w+=(.*)\)\)$/', '$1', $args[1]);
                     $GLOBALS['searched'][] = [$this->get('id'), $name, $GLOBALS['boundAs']];
                     $dns = $server['names'][$name] ?? [];
+                    $GLOBALS['ldapError'] = $server['codes'][$name] ?? 0;
                     // Only the attributes that the search names come back.
                     $GLOBALS['attributes'] = array_flip(array_map('strtolower', $args[2]));
                     return false === $dns ? false : new \ArrayObject($dns);

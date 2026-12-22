@@ -153,7 +153,7 @@ namespace {
                 $before = $stored($old3);
                 $servers = [1 => $has($name, $old3, (array)$dns, $row)];
                 if (false === $dns) {
-                    $servers[1]['errno'] = 3;
+                    $servers[1]['codes'][$old3] = 11;
                     $servers[1]['names'][$old3] = ['uid=p1,dc=x'];
                 }
                 $check("$label2: refused, $reason", null === $in($name) && $before === TableUser::$rows && $logged($reason));

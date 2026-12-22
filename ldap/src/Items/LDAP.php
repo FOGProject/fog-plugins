@@ -1679,8 +1679,8 @@ class LDAP extends \FOG\Base\FOGController
      * Searches this server's user base for one person by name.
      *
      * Uses whichever bind the connection currently holds. Logs and returns
-     * false when there is not exactly one entry. When nothing matched, the
-     * caller names the message.
+     * false when there is not exactly one entry, or when the search did not
+     * finish. When nothing matched, the caller names the message.
      *
      * @param string $user        the (already validated) user name
      * @param array  $attr        the attributes to read
@@ -1711,13 +1711,26 @@ class LDAP extends \FOG\Base\FOGController
             );
             return false;
         }
-        // At a size limit the server has more entries than it gave.
-        $more = self::SIZE_LIMIT === $this->errno();
+        // A search that stopped early also gives entries.
+        $code = $this->errno();
         $entries = $this->get_entries($result);
-        if ($more || 1 !== (int)($entries['count'] ?? 0)) {
+        if (self::SIZE_LIMIT === $code || (int)($entries['count'] ?? 0) > 1) {
             $this->_nameRefusal = $this->severalEntries($user);
             error_log(
                 sprintf('%s %s() %s', _('Plugin'), __METHOD__, $this->_nameRefusal)
+            );
+            return false;
+        }
+        if (0 !== $code || 1 !== (int)($entries['count'] ?? 0)) {
+            error_log(
+                sprintf(
+                    '%s %s() %s: the search did not finish for the name %s, LDAP error %d',
+                    _('Plugin'),
+                    __METHOD__,
+                    $this->get('name'),
+                    $user,
+                    $code
+                )
             );
             return false;
         }
@@ -1740,8 +1753,7 @@ class LDAP extends \FOG\Base\FOGController
         );
     }
     /**
-     * Why the last sign-in was refused for its name alone. No other server
-     * can answer for the person then.
+     * Why the last sign-in was refused for its name alone.
      *
      * @return string '' when the name was not the reason
      */
@@ -2453,7 +2465,7 @@ class LDAP extends \FOG\Base\FOGController
         if (!$grpSearchDN) {
             $parsedDN = $this->_ldapParseDn($userDN);
             $grpSearchDN = 'dc='
-                . implode(',dc=', $parsedDN['DC']);
+                . implode(',dc=', (array)($parsedDN['DC'] ?? []));
         }
         /**
          * Nesting inverts the query, so it cannot share the filter below.
@@ -2998,7 +3010,7 @@ class LDAP extends \FOG\Base\FOGController
         /**
          * Count our entries
          */
-        $retcount = $this->count_entries($result);
+        $retcount = $result ? $this->count_entries($result) : 0;
         /**
          * If multiple entries or no entries return immediately
          */

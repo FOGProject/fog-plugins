@@ -11,6 +11,7 @@
  *     and with two servers, with a password and with Kerberos;
  *   - a first sign-in when another server has the username;
  *   - a username that two entries of one server have;
+ *   - a search that fails, or stops before its end;
  *   - the last administrator keeps a link;
  *   - a refusal changes nothing, and gives one log line and one audit row;
  *   - two sign-ins at once;
@@ -506,6 +507,45 @@ namespace {
         $before = $state();
         $servers = [1 => $with(['kim' => $one]) + ['errno' => 4]];
         $is('one entry and a size limit', 0 === $in('kim') && $refused($several('dc'), $before));
+
+        /*
+         * The search of the person fails, or stops before its end. The server
+         * is then like one that is down.
+         */
+        foreach ([3, 9, 10, 11, 51, 'fails'] as $code) {
+            $stops = static function ($external, array $row = []) use ($with, $code) {
+                $of = $with(['kim' => $external], $row);
+                if ('fails' === $code) {
+                    $of['names']['kim'] = false;
+                } else {
+                    $of['codes'] = ['kim' => $code];
+                }
+                return $of;
+            };
+            foreach (['0', '1'] as $matching) {
+                $accounts(['kim' => 'ldap']);
+                $linked([1, $one, 3]);
+                $before = $state();
+                $servers = [1 => $stops($one, ['useGroupMatch' => $matching])];
+                $is("one entry, $code, matching $matching", 0 === $in('kim') && $before === $state() && [] === $GLOBALS['errorLog']);
+                foreach ([[1, 2], [2, 1]] as list($good, $bad)) {
+                    $servers = [
+                        $good => $with(['kim' => $one], ['name' => 'here']),
+                        $bad => $stops($two, ['name' => 'there', 'useGroupMatch' => $matching])
+                    ];
+                    ksort($servers);
+                    $accounts(['kim' => 'ldap']);
+                    $linked([$good, $one, 3]);
+                    $before = $state();
+                    $is("server $bad $code, matching $matching: a link at the other one", 3 === $in('kim') && $before[1] === $links());
+                    $accounts([]);
+                    $linked();
+                    $before = $state();
+                    $is("server $bad $code, matching $matching: a first sign-in", 0 === $in('kim')
+                        && $refused('could not check there: the search failed with LDAP error ' . (int)$code, $before));
+                }
+            }
+        }
 
         // A server without a bind account.
         foreach (['no name' => ['bindDN' => ''], 'no password' => ['bindPwd' => '']] as $label => $row) {
