@@ -149,7 +149,8 @@ foreach ($iterator as $file) {
     $table = $tm[1];
     // Only the createTableSql() argument list. A column name mentioned in a
     // query elsewhere in the manager is not this table declaring it.
-    $chunk = substr($src, (int)strpos($src, 'createTableSql('), 2000);
+    $chunk = substr($src, (int)strpos($src, 'createTableSql('));
+    $chunk = substr($chunk, 0, (int)strpos($chunk, ');'));
     preg_match_all('/.([A-Za-z_]+(?:ID|Id)).\s*[,\]]/', $chunk, $cm);
     $keys = [];
     foreach (array_unique($cm[1]) as $column) {

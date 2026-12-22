@@ -1724,6 +1724,16 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 }
                 unset($port);
             }
+            // Asked for every role before any setting is stored. A role that
+            // is already the setting is not a new grant.
+            $newRoles = [];
+            foreach ($roleFields as $field => $settingKey) {
+                $roleId = trim((string)filter_input(INPUT_POST, $field));
+                if ($roleId !== trim((string)self::getSetting($settingKey))) {
+                    $newRoles[] = $roleId;
+                }
+            }
+            \FOG\Plugins\LDAP\Items\LDAPGroup::assertMayGrant($newRoles);
             if (!self::setSetting('FOG_PLUGIN_LDAP_PORTS', implode(',', $ports))) {
                 $serverFault = true;
                 throw new \Exception(_('Unable to set ldap ports.'));
@@ -1786,6 +1796,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 \FOG\Router\HTTPResponseCodes::HTTP_INTERNAL_SERVER_ERROR :
                 \FOG\Router\HTTPResponseCodes::HTTP_BAD_REQUEST
             );
+            // A role the caller may not assign is a refusal, not bad input.
+            if (\FOG\Router\HTTPResponseCodes::HTTP_FORBIDDEN === (int)$e->getCode()) {
+                $code = \FOG\Router\HTTPResponseCodes::HTTP_FORBIDDEN;
+            }
             $msg = json_encode(
                 [
                     'error' => $e->getMessage(),

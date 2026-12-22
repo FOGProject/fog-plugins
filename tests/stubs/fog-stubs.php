@@ -61,6 +61,30 @@ namespace FOG\Base {
          */
         protected $data = [];
         /**
+         * Stored rows, by class then id. Empty unless a test sets one.
+         *
+         * @var array
+         */
+        public static $stored = [];
+        /**
+         * Loads a stored row, as core does for an id.
+         *
+         * @param mixed $id the id, or nothing for a new object
+         */
+        public function __construct($id = 0)
+        {
+            $this->data = self::$stored[static::class][(int)$id] ?? [];
+        }
+        /**
+         * A row that was loaded has an id.
+         *
+         * @return bool
+         */
+        public function isValid()
+        {
+            return (int)$this->get('id') > 0;
+        }
+        /**
          * Read a value.
          *
          * @param string $key the key
@@ -159,6 +183,26 @@ namespace FOG\Base {
          * @var array
          */
         public static $uninstalled = [];
+        /**
+         * Every insertBatch() call that reached core, as its values.
+         *
+         * @var array
+         */
+        public static $inserted = [];
+        /**
+         * Records the rows instead of storing them.
+         *
+         * @param array  $fields the fields
+         * @param array  $values the rows
+         * @param string $table  optional table override
+         *
+         * @return array
+         */
+        public function insertBatch($fields, $values, $table = null)
+        {
+            self::$inserted[] = $values;
+            return [1, count($values)];
+        }
         /**
          * Records the drop instead of running one.
          *

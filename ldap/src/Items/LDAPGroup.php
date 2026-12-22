@@ -114,6 +114,51 @@ class LDAPGroup extends \FOG\Base\FOGController
         return self::entityLink('ldap', $serverID, $name);
     }
     /**
+     * Refuses a mapping that grants more than the caller holds.
+     *
+     * Every member of the directory group gains the role at the next sign-in,
+     * so a mapping is a role assignment and follows the core rule for one.
+     * A core without the rule has nothing to ask.
+     *
+     * @param array $roles  the role ids the mapping grants
+     * @param array $groups the user group ids the mapping grants
+     *
+     * @throws \Exception code 403 when the caller may not assign them
+     *
+     * @return void
+     */
+    public static function assertMayGrant(array $roles, array $groups = [])
+    {
+        if (!method_exists('\FOG\Auth\Authorization', 'assertCanAssignRoles')) {
+            return;
+        }
+        \FOG\Auth\Authorization::assertCanAssignRoles($roles);
+        \FOG\Auth\Authorization::assertCanJoinUserGroups($groups);
+    }
+    /**
+     * Refuses a rename or a move that grants more than the caller holds.
+     *
+     * @throws \Exception code 403 when the caller may not assign the roles
+     *
+     * @return void
+     */
+    public function assertRename()
+    {
+        // A rename points every role of the group at other people, so it is
+        // a new grant of all of them. Asked before the row is written. A
+        // new group has no role yet: insertBatch() checks the ones it gets.
+        $stored = new self((int)$this->get('id'));
+        if ($stored->isValid()
+            && ((string)$stored->get('name') !== (string)$this->get('name')
+            || (int)$stored->get('serverID') !== (int)$this->get('serverID'))
+        ) {
+            self::assertMayGrant(
+                (array)$this->get('roles'),
+                (array)$this->get('usergroups')
+            );
+        }
+    }
+    /**
      * Stores the group, syncing both association sets.
      *
      * assocSetter() no-ops on an association that was never loaded or set,
@@ -123,6 +168,7 @@ class LDAPGroup extends \FOG\Base\FOGController
      */
     public function save()
     {
+        $this->assertRename();
         parent::save();
         return $this
             ->assocSetter('LDAPGroupRoleAssociation', 'role', true)
