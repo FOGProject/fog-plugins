@@ -390,31 +390,25 @@ class LDAP extends \FOG\Base\FOGController
         @ldap_set_option(null, LDAP_OPT_X_TLS_CACERTFILE, $caCert);
     }
     /**
-     * Refuses an edit that hands the mapped roles to other people.
+     * Refuses a new LDAP row, or a changed one, without full access.
      *
-     * The server decides who can sign in and which groups they are in. So a
-     * change to it is a new grant of all the roles that its groups map to, as
-     * a rename of a group is (LDAPGroup::assertAssignable()). Only the name
-     * and the description are free: a list of the harmless fields would miss
-     * the next field that is not.
+     * The server says who a person is and which groups they are in, and
+     * FOG believes it. So whoever controls one controls what its users hold.
+     * Only the name and the description are free: a list of the harmless
+     * fields would miss the next field that is not.
      *
      * The core bulk edit asks this before its transaction.
      *
-     * @throws \Exception code 403 when the caller may not assign the roles
+     * @throws \Exception code 403 when the caller does not hold full access
      *
      * @return void
      */
     public function assertAssignable()
     {
-        // A new row has no groups. An older core has no rule to ask.
-        if ((int)$this->get('id') < 1
-            || !method_exists('\FOG\Auth\Authorization', 'assertCanAssignRoles')
-        ) {
-            return;
-        }
-        // Not isValid(): a row with an empty required field still signs
-        // people in. A row that cannot be read compares as changed.
-        $stored = new self((int)$this->get('id'));
+        $id = (int)$this->get('id');
+        // Not isValid(): a row with an empty required field is still used at
+        // sign-in. A row that cannot be read compares as changed.
+        $stored = new self($id);
         // Two spellings of one value: save() stores a blank level as
         // 'inherit', and the page stores the realms in upper case.
         $stored->set('tlsVerify', trim((string)$stored->get('tlsVerify')) ?: 'inherit');
@@ -425,60 +419,18 @@ class LDAP extends \FOG\Base\FOGController
         if ($spelling($realms) === $spelling($stored->get('kerberosRealms'))) {
             $stored->set('kerberosRealms', $realms);
         }
-        $changed = false;
+        $changed = $id < 1;
         foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
             // Off is stored as '0', '' or null.
-            if (((string)$stored->get($key) ?: '') !== ((string)$this->get($key) ?: '')) {
-                $changed = true;
-                break;
-            }
+            $changed = $changed
+                || ((string)$stored->get($key) ?: '') !== ((string)$this->get($key) ?: '');
         }
-        if (!$changed) {
-            return;
+        if ($changed) {
+            \FOG\Auth\Authorization::assertPermission(
+                '*',
+                _('Only a user with full access can add an LDAP server or change more than its name and description.')
+            );
         }
-        $roles = self::_mappedTargets(
-            'SELECT `lgraRoleID` AS `target` FROM `ldapGroupRoleAssoc` '
-            . 'INNER JOIN `LDAPGroups` ON `lgID` = `lgraGroupID` WHERE `lgServerID` = :owner',
-            $this->get('id')
-        );
-        // With group matching off, everyone who signs in gets this role.
-        if (!$this->get('useGroupMatch')) {
-            $roles[] = self::getSetting('FOG_PLUGIN_LDAP_NOMATCH_ROLE');
-        }
-        LDAPGroup::assertMayGrant(
-            $roles,
-            self::_mappedTargets(
-                'SELECT `lgugUserGroupID` AS `target` FROM `ldapGroupUserGroupAssoc` '
-                . 'INNER JOIN `LDAPGroups` ON `lgID` = `lgugGroupID` WHERE `lgServerID` = :owner',
-                $this->get('id')
-            )
-        );
-    }
-    /**
-     * The roles or user groups that the groups of one server map to.
-     *
-     * Not Route::getIds(): the caller's own scope can narrow that read, and a
-     * hidden mapping would pass the check. A failed read throws for the same
-     * reason.
-     *
-     * @param string $sql   the query, with the id bound as :owner
-     * @param mixed  $owner the server id
-     *
-     * @throws \Exception when the mappings cannot be read
-     *
-     * @return array
-     */
-    private static function _mappedTargets($sql, $owner)
-    {
-        $rows = self::$DB
-            ->query($sql, [], ['owner' => (int)$owner])
-            ->fetch('', 'fetch_all')
-            ->get();
-        // PDODB reports a failed query as false.
-        if (!is_array($rows)) {
-            throw new \Exception(_('Could not read the group mappings'));
-        }
-        return array_column($rows, 'target');
     }
     /**
      * Stores the server, refusing a chain strategy the directory cannot do.

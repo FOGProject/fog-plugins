@@ -1,0 +1,112 @@
+<?php
+/**
+ * An LDAP server or OIDC provider can be added or changed only with full access.
+ *
+ * Drives the real LDAP and OIDC models against a stand-in for core's
+ * Authorization:
+ *
+ *   - a new row, and an edit of any field but the name and the description,
+ *     are refused without `*` and stored with it;
+ *   - a save that changes only the spelling of a value is not a change;
+ *   - a row that core calls invalid is checked too.
+ *
+ * Usage: php tests/directory-server-needs-full-access.test.php
+ * Exit status 0 = pass, 1 = fail.
+ */
+
+namespace {
+    $root = dirname(__DIR__);
+    require $root . '/tests/stubs/fog-stubs.php';
+    require $root . '/ldap/src/Items/LDAP.php';
+    require $root . '/oidc/src/Items/OIDC.php';
+
+    /** Stand-in for core: the caller holds everything, or not. */
+    class DirectoryServerAuthorization
+    {
+        public static $full = false;
+        public static function assertPermission($perm, $message = '')
+        {
+            if ('*' !== $perm || !self::$full) {
+                throw new \Exception($message, 403);
+            }
+        }
+    }
+    class_alias('DirectoryServerAuthorization', 'FOG\Auth\Authorization');
+
+    $fails = 0;
+    $n = 0;
+    $check = static function ($label, $ok) use (&$fails, &$n) {
+        $n++;
+        if (!$ok) {
+            $fails++;
+            echo "FAIL: $label\n";
+        }
+    };
+    $rows = [
+        'LDAP' => ['address' => 'dc1', 'port' => '389', 'searchDN' => 'dc=a', 'searchScope' => '2', 'useGroupMatch' => '1', 'tlsVerify' => 'hard'],
+        'OIDC' => ['issuer' => 'https://idp', 'clientId' => 'fog', 'scopes' => 'openid', 'userClaim' => 'email', 'groupClaim' => 'groups', 'enabled' => '1'],
+    ];
+    // Values that save() accepts, for the fields that it validates.
+    $valid = ['tlsVerify' => 'never', 'tlsCaCert' => '/ca.pem', 'issuer' => 'https://other', 'scopes' => 'openid email', 'nestedGroups' => 'off'];
+    foreach ($rows as $ns => $row) {
+        $item = "FOG\\Plugins\\$ns\\Items\\$ns";
+        \FOG\Base\FOGController::$stored[$item] = [1 => ['id' => 1, 'name' => 'a'] + $row];
+        // The refusal code, or 0 when the row was stored.
+        $save = static function ($id, array $set) use ($item) {
+            try {
+                $server = new $item($id);
+                foreach ($set as $key => $value) {
+                    $server->set($key, $value);
+                }
+                $server->save();
+            } catch (\Exception $e) {
+                return (int)$e->getCode() ?: $e->getMessage();
+            }
+            return 0;
+        };
+        $fields = (new \ReflectionClass($item))->getDefaultProperties()['databaseFields'];
+        unset($fields['id'], $fields['name'], $fields['description']);
+        foreach ([false => 403, true => 0] as $full => $code) {
+            DirectoryServerAuthorization::$full = (bool)$full;
+            $who = $full ? 'with full access' : 'without full access';
+            $check("$ns: a new row $who", $code === $save(0, ['name' => 'n'] + $row));
+            foreach (array_keys($fields) as $field) {
+                $got = $save(1, [$field => $valid[$field] ?? '7']);
+                $check("$ns: $field changed $who: $got", $code === $got);
+            }
+        }
+        DirectoryServerAuthorization::$full = false;
+        $check("$ns: the name and the description are free", 0 === $save(1, ['name' => 'z', 'description' => 'z']));
+        $check("$ns: off as 0 is what was stored as nothing", 0 === $save(1, ['allowapi' => '0']));
+        $check("$ns: saved unchanged", 0 === $save(1, []));
+    }
+
+    $save = static function (array $stored, array $set) {
+        $ldap = 'FOG\Plugins\LDAP\Items\LDAP';
+        \FOG\Base\FOGController::$stored[$ldap][1] = ['id' => 1, 'name' => 'a', 'address' => 'dc1'] + $stored;
+        try {
+            $server = new $ldap(1);
+            foreach ($set as $key => $value) {
+                $server->set($key, $value);
+            }
+            $server->save();
+        } catch (\Exception $e) {
+            return (int)$e->getCode();
+        }
+        return 0;
+    };
+    $old = ['tlsVerify' => '', 'kerberosRealms' => 'a.example, b.example'];
+    $page = ['tlsVerify' => 'inherit', 'kerberosRealms' => 'A.EXAMPLE,B.EXAMPLE'];
+    $check('LDAP: the spelling the page posts is not a change', 0 === $save($old, $page));
+    $check('LDAP: another realm is a change', 403 === $save($old, ['kerberosRealms' => 'C.EXAMPLE'] + $page));
+
+    // The add page needs a request to run. The name is unique, so an upsert
+    // there could change the server that has it.
+    $check(
+        'the LDAP add page inserts, and does not overwrite',
+        false !== strpos(file_get_contents($root . '/ldap/src/Pages/LDAPManagement.php'), 'self::savePlainInsert($LDAP')
+    );
+
+    echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
+    exit($fails ? 1 : 0);
+}
