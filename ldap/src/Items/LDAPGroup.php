@@ -227,12 +227,26 @@ class LDAPGroup extends \FOG\Base\FOGController
      * Nothing else cleans these up, and an orphaned association row would
      * be inherited by whichever group next reuses this auto-increment id.
      *
+     * A core with one delete path (fogproject#3158) deletes the group by
+     * id through Route::deletemass(), and LDAPDeleteMassItems removes the
+     * associations inside that delete, so Recently Deleted keeps a copy of
+     * them. An older core deletes the row directly, so this method keeps
+     * doing the cleanup there.
+     *
      * @param string $key the key to destroy on
      *
      * @return bool
      */
     public function destroy($key = 'id')
     {
+        // key() maps a column name, such as lgID, to 'id', as core does.
+        $deferKey = $key ?: 'id';
+        if ('id' === $this->key($deferKey)
+            && method_exists(\FOG\Base\FOGController::class, 'destroysThroughDeleteMass')
+            && \FOG\Base\FOGController::destroysThroughDeleteMass('ldapgroup')
+        ) {
+            return parent::destroy($key);
+        }
         $id = (int)$this->get('id');
         if ($id > 0) {
             \FOG\Router\Route::deletemass(

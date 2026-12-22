@@ -107,12 +107,26 @@ class Location extends \FOG\Base\FOGController
     /**
      * Destroy this particular object.
      *
+     * A core with one delete path (fogproject#3158) deletes the location by
+     * id through Route::deletemass(), and LocationDeleteMassItems removes
+     * the host links inside that delete, so Recently Deleted keeps a copy
+     * of them. An older core deletes the row directly, so this method keeps
+     * doing the cleanup there.
+     *
      * @param string $key the key to destroy for match
      *
      * @return bool
      */
     public function destroy($key = 'id')
     {
+        // key() maps a column name, such as lID, to 'id', as core does.
+        $deferKey = $key ?: 'id';
+        if ('id' === $this->key($deferKey)
+            && method_exists(\FOG\Base\FOGController::class, 'destroysThroughDeleteMass')
+            && \FOG\Base\FOGController::destroysThroughDeleteMass('location')
+        ) {
+            return parent::destroy($key);
+        }
         \FOG\Router\Route::deletemass(
             'locationassociation',
             ['locationID' => $this->get('id')]

@@ -83,8 +83,9 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
      * override because Route::delete(), the REST single-delete, funnels
      * straight into deletemass() and never constructs the object -- so an
      * override would not run on that path at all. The LDAP plugin found
-     * this the hard way (#885). OIDCGroup::destroy() stays: it is what the
-     * UI path uses, and this makes the two agree.
+     * this the hard way (#885). OIDCGroup::destroy() stays for an older
+     * core, where it is what the UI path uses. A core with one delete path
+     * (fogproject#3158) sends the UI path here too.
      *
      * @param mixed $arguments The items to change.
      *

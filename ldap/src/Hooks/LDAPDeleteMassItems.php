@@ -80,8 +80,9 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
      * over the API demonstrably left its ldapGroupRoleAssoc rows behind.
      * Every sibling plugin already carries its own case here for exactly
      * this reason (location, site, ou, windowskey); ldap was the only one
-     * relying on destroy() alone. The destroy() overrides stay: they are
-     * what the UI path uses, and this makes the two agree.
+     * relying on destroy() alone. The destroy() overrides stay for an older
+     * core, where they are what the UI path uses. A core with one delete
+     * path (fogproject#3158) sends the UI path here too.
      *
      * A surviving mapping is the one that matters: it is still live, so if
      * its target id is ever reused (database restore, import, migration)
