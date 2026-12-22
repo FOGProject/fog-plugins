@@ -1,5 +1,5 @@
 (function($) {
-    // No bindPwd column: the export strips it (AddDirectoryGroupsAPI).
+    // No bindPwd or joinPwd column: the export strips them (AddDirectoryGroupsAPI).
     $('#directorydomain-export-table').registerExportTable([
         {data: 'name'},
         {data: 'description', visible: false},
@@ -9,6 +9,7 @@
         {data: 'bindDN'},
         {data: 'caCert', visible: false},
         {data: 'baseDN'},
-        {data: 'ouBase', visible: false}
+        {data: 'ouBase', visible: false},
+        {data: 'joinUser', visible: false}
     ]);
 })(jQuery);

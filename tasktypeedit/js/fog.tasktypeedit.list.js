@@ -5,21 +5,14 @@
         ],
         columns: [
             {data: 'mainlink'},
-            {data: 'icon'}
+            {data: 'access'},
+            {data: 'kernelArgs'}
         ],
         rowId: 'id',
         columnDefs: [
             {
                 responsivePriority: -1,
                 targets: 0
-            },
-            {
-                render: function(data, type, row) {
-                    return '<i class="fas fa-'
-                        + data
-                        + '"></i>';
-                },
-                targets: 1
             }
         ]
     });
