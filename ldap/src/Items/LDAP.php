@@ -2008,6 +2008,9 @@ class LDAP extends \FOG\Base\FOGController
      * domain is enough. It does not do that for userPrincipalName on each
      * version and for each writer.
      *
+     * A global catalog also has the people of the other domains of the forest.
+     * So it is the same only as another global catalog with the same base.
+     *
      * @param LDAP $accepted the server that accepted the person
      *
      * @return bool
@@ -2018,12 +2021,25 @@ class LDAP extends \FOG\Base\FOGController
         if ($attribute !== strtolower((string)$accepted->get('userNamAttr'))) {
             return false;
         }
-        if ('ad' === $accepted->_idKind && 'samaccountname' === $attribute) {
+        $catalog = $this->_isGlobalCatalog();
+        if ($catalog !== $accepted->_isGlobalCatalog()) {
+            return false;
+        }
+        if (!$catalog && 'ad' === $accepted->_idKind && 'samaccountname' === $attribute) {
             return '' !== $this->domain() && $this->domain() === $accepted->domain();
         }
         return '' !== $this->_base()
             && $this->_base() === $accepted->_base()
             && $this->_searchMethod() === $accepted->_searchMethod();
+    }
+    /**
+     * Whether the port is one of a global catalog, without or with TLS.
+     *
+     * @return bool
+     */
+    private function _isGlobalCatalog()
+    {
+        return in_array((int)$this->get('port'), [3268, 3269], true);
     }
     /**
      * Connects and binds for a search about the person who just signed in:

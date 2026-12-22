@@ -61,7 +61,7 @@ namespace FOG\Base {
         }
         public static function getSetting($key)
         {
-            return 'FOG_PLUGIN_LDAP_PORTS' === $key ? '389' : '';
+            return 'FOG_PLUGIN_LDAP_PORTS' === $key ? '389,636,3268,3269' : '';
         }
     }
 }

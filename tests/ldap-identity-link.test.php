@@ -513,6 +513,27 @@ namespace {
                 $servers = $domain;
             }
         }
+        // A global catalog also has the people of other domains. The ports are
+        // of the server that accepts and of the one that is down.
+        foreach (
+            [
+                [389, 636, true, true], [389, 3268, false, false], [636, 3269, false, false],
+                [3268, 389, false, false], [3269, 636, false, false], [3268, 3269, true, false], [3268, 3268, true, false]
+            ] as list($here, $there, $sameBase, $otherBase)
+        ) {
+            foreach (['sAMAccountName', 'mail'] as $attribute) {
+                foreach (['dc=x' => $sameBase, 'ou=p,dc=x' => $otherBase && 'mail' !== $attribute] as $base => $works) {
+                    $accounts([]);
+                    $linked();
+                    $domain = $servers;
+                    $servers[1]['row'] = ['userNamAttr' => $attribute, 'port' => (string)$here] + $servers[1]['row'];
+                    $servers[1]['passwords'][strtolower($attribute) . '=kim,dc=x'] = 'secret';
+                    $servers[2]['row'] = ['userNamAttr' => $attribute, 'port' => (string)$there, 'searchDN' => $base] + $servers[2]['row'];
+                    $is("ports $here and $there, $attribute, $base", $works ? 0 < $in('kim') : $isDown());
+                    $servers = $domain;
+                }
+            }
+        }
         $accounts([]);
         $linked();
         unset($servers[1]['root']);
