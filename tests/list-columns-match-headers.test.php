@@ -11,6 +11,10 @@
  * of the script's `columns: [...]`. The headers are the entries of the first
  * `$this->headerData = [...]` in the page.
  *
+ * An export page builds its headers from the model's fields, less the ones
+ * that must not leave the server. So every `fog.<node>.export.js` names each
+ * field of its model, in order, except the id and the secrets.
+ *
  * Usage: php tests/list-columns-match-headers.test.php
  * Exit status 0 = pass, 1 = fail.
  */
@@ -110,6 +114,49 @@ if ($compared < 18) {
     $failures[] = "compared $compared list scripts, expected at least 18";
 }
 
+// Fields the plugin's own hook, or core's sensitive-field tier, drops.
+$secrets = [
+    'directorydomain' => ['bindPwd', 'joinPwd'],
+    'ldap' => ['bindPwd'],
+    'oidc' => ['clientSecret'],
+    'windowskey' => ['key'],
+];
+$exports = 0;
+foreach (glob($root . '/*/js/fog.*.export.js') as $script) {
+    $name = substr($script, strlen($root) + 1);
+    $plugin = strstr($name, '/', true);
+    $node = substr(basename($script), 4, -10);
+    preg_match_all('/\{\s*data:\s*\'(\w+)\'/', (string)file_get_contents($script), $m);
+    $columns = $m[1];
+    // Their models are core's.
+    if (in_array($node, ['taskstateedit', 'tasktypeedit'], true)) {
+        continue;
+    }
+    $fields = null;
+    foreach (glob("$root/$plugin/src/Items/*.php") as $model) {
+        $php = (string)file_get_contents($model);
+        if (strtolower(basename($model, '.php')) === $node
+            && preg_match('/\$databaseFields = \[(.*?)\];/s', $php, $m)
+        ) {
+            preg_match_all('/\'(\w+)\'\s*=>/', $m[1], $keys);
+            $fields = $keys[1];
+        }
+    }
+    if (null === $fields) {
+        $failures[] = "$name: no model of node '$node'";
+        continue;
+    }
+    $exports++;
+    $want = array_values(array_diff($fields, ['id'], $secrets[$node] ?? []));
+    if ($want !== $columns) {
+        $failures[] = "$name: columns " . implode(',', $columns)
+            . ', but the export has ' . implode(',', $want);
+    }
+}
+if ($exports < 12) {
+    $failures[] = "compared $exports export scripts, expected at least 12";
+}
+
 if ($failures) {
     echo "FAIL: list-columns-match-headers\n";
     foreach ($failures as $f) {
@@ -117,4 +164,4 @@ if ($failures) {
     }
     exit(1);
 }
-echo "PASS: list-columns-match-headers ($compared lists)\n";
+echo "PASS: list-columns-match-headers ($compared lists, $exports exports)\n";
