@@ -56,4 +56,36 @@ class LDAPGroupUserGroupAssociation extends \FOG\Base\FOGController
         'ldapgroupID',
         'usergroupID'
     ];
+    /**
+     * Refuses a mapping that grants more than the caller holds.
+     *
+     * The core bulk edit asks this before its transaction. A mapping saved
+     * again with the same two ends grants nothing new.
+     *
+     * @throws \Exception code 403 when the caller may not assign the role
+     *
+     * @return void
+     */
+    public function assertAssignable()
+    {
+        $stored = new self((int)$this->get('id'));
+        if ((int)$stored->get('usergroupID') !== (int)$this->get('usergroupID')
+            || (int)$stored->get('ldapgroupID') !== (int)$this->get('ldapgroupID')
+        ) {
+            LDAPGroup::assertMayGrant([], [$this->get('usergroupID')]);
+        }
+    }
+    /**
+     * Stores the mapping. The check is here, and in the manager's
+     * insertBatch(), because every writer passes one of the two.
+     *
+     * @throws \Exception code 403 when the caller may not assign the role
+     *
+     * @return bool|object
+     */
+    public function save()
+    {
+        $this->assertAssignable();
+        return parent::save();
+    }
 }
