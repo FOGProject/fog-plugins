@@ -12,10 +12,9 @@
  *
  * What this pins, and why each one is a way it silently regresses:
  *
- *   1. _refreshProfile() exists and is called from BOTH existing-account
- *      paths. Calling it from one is the shape of the original bug -- an
- *      account linked by subject refreshes, one linked by name does not, and
- *      which you are is invisible from the UI.
+ *   1. _refreshProfile() exists and _resolveUser() calls it for a linked
+ *      identity. That is the only path to an account that exists: a new
+ *      identity is never linked to one.
  *   2. It does NOT write uName or uAuthSource. Refreshing the username would
  *      rename an account out from under its history and tasks; stamping
  *      authsource would take local password login away from an account an
@@ -77,7 +76,7 @@ function src($file)
 $s = src($flow);
 $squashed = preg_replace('/\s+/', '', $s);
 
-echo "1. the refresh exists and both existing-account paths use it\n";
+echo "1. the refresh exists and the existing-account path uses it\n";
 
 if (false !== strpos($squashed, 'privatestaticfunction_refreshProfile(')) {
     ok('_refreshProfile() is defined');
@@ -85,14 +84,11 @@ if (false !== strpos($squashed, 'privatestaticfunction_refreshProfile(')) {
     bad('_refreshProfile() is gone -- the display name is written once and never again');
 }
 
-// Two calls, not one. The subject-linked path and the link-on-first-sign-in
-// path are different branches of _resolveUser() and both reach an existing
-// FOG row.
-$calls = preg_match_all('/self::_refreshProfile\(/', $s);
-if ($calls >= 2) {
-    ok("_refreshProfile() is called from $calls sites (both existing-account paths)");
+// The path of a linked identity in _resolveUser().
+if (1 === preg_match('/self::_refreshProfile\(/', $s)) {
+    ok('_refreshProfile() is called');
 } else {
-    bad("_refreshProfile() is called from $calls site(s); both existing-account paths must refresh");
+    bad('_refreshProfile() is never called; a linked identity must refresh');
 }
 
 /*

@@ -448,9 +448,6 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 $this->_labelClass,
                 'jitProvision',
                 _('Create Users On First Login')
-                . '<br/>('
-                . _('off means an account must already exist')
-                . ')'
             ) => self::makeInput(
                 '',
                 'jitProvision',
@@ -463,7 +460,10 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 -1,
                 -1,
                 $checked('jitProvision')
-            ),
+            )
+            . '<small class="form-text text-muted">'
+            . _('On: a new person gets a FOG account. It has no roles unless a provider group mapping gives some, and an administrator can add roles to it. Off: nobody new can sign in. An account that you create by hand is a local account, and this provider cannot sign in to it.')
+            . '</small>',
             self::makeLabel($this->_labelClass, 'allowapi', _('Allow API'))
             => self::makeInput(
                 '',

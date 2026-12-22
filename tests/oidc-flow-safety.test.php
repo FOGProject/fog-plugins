@@ -271,7 +271,7 @@ if (null === $resolve) {
     }
     // Searched in the un-flattened body: collapsing whitespace would also
     // collapse it inside the string literal.
-    if (false === strpos($resolve, 'No FOG account exists for')) {
+    if (false === strpos($resolve, 'nobody new can sign in')) {
         fail(
             'OIDCFlow::_resolveUser() no longer refuses an identity with no'
             . ' FOG account; holding an account at the identity provider is'
@@ -279,7 +279,7 @@ if (null === $resolve) {
         );
     }
     $gateAt = strpos($flat, "if(!\$provider->get('jitProvision'))");
-    $denyAt = strpos($flat, 'NoFOGaccountexistsfor');
+    $denyAt = strpos($flat, 'nobodynewcansignin');
     $makeAt = strpos($flat, '_provisionUser(');
     if (false === $gateAt) {
         fail(
@@ -410,15 +410,14 @@ if (null === $userIdFor) {
 $routeSrc = (string)file_get_contents(
     $root . '/oidc/src/Hooks/AddOIDCRoutes.php'
 );
-foreach (['/ext/oidc/start', '/ext/oidc/callback', '/ext/oidc/link'] as $path) {
-    $spelled = '/ext/oidc/link' === $path ? "'/' . OIDC::LINK_PATH" : "'$path'";
-    if (false === strpos($routeSrc, "'path' => $spelled")) {
+foreach (['/ext/oidc/start', '/ext/oidc/callback'] as $path) {
+    if (false === strpos($routeSrc, "'path' => '$path'")) {
         fail("the route $path is no longer registered");
     }
 }
-if (3 !== substr_count($routeSrc, "'auth' => 'public'")) {
+if (2 !== substr_count($routeSrc, "'auth' => 'public'")) {
     fail(
-        'all three flow routes must declare auth public; anything but that exact'
+        'both flow routes must declare auth public; anything but that exact'
         . ' string means "required", and a sign-in route that requires a'
         . ' session can never be reached'
     );
@@ -580,12 +579,9 @@ if (null === $apply) {
         );
     }
 }
-// callback() and link() both end in _signIn(), so the order is pinned once.
 $signIn = preg_replace('#\s+#', '', (string)methodBody($flowSrc, '_signIn'));
-foreach (['callback', '_provePassword'] as $caller) {
-    if (false === strpos((string)methodBody($flowSrc, $caller), 'self::_signIn(')) {
-        fail("OIDCFlow::$caller() no longer ends in _signIn()");
-    }
+if (false === strpos((string)$callback, 'self::_signIn(')) {
+    fail('OIDCFlow::callback() no longer ends in _signIn()');
 }
 $grantAt = strpos($signIn, '_applyGrants(');
 $sessionAt = strpos($signIn, 'establishSession(');

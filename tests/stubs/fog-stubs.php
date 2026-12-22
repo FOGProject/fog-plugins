@@ -126,35 +126,6 @@ namespace FOG\Base {
             return self::$settings[$key] ?? '';
         }
         /**
-         * Core's clock.
-         *
-         * @return \DateTime
-         */
-        public static function niceDate()
-        {
-            return new \DateTime();
-        }
-        /**
-         * Core's random text of a length.
-         *
-         * @param int $length the length
-         *
-         * @return string
-         */
-        public static function getToken($length)
-        {
-            return substr(bin2hex(random_bytes($length)), 0, $length);
-        }
-        /**
-         * Core's random API token.
-         *
-         * @return string
-         */
-        public static function createSecToken()
-        {
-            return bin2hex(random_bytes(64));
-        }
-        /**
          * FOGBase::aesdecrypt() returns its input when it holds no "|", which
          * is every plain key. That is the one behavior the stub keeps.
          *
@@ -356,6 +327,17 @@ namespace FOG\Items {
         {
             self::$lastCall = $args;
             return 'CREATE TABLE ...';
+        }
+        /**
+         * Core's statement.
+         *
+         * @param string $name the table
+         *
+         * @return string
+         */
+        public static function dropTable($name)
+        {
+            return sprintf('DROP TABLE IF EXISTS `%s`', $name);
         }
     }
 }

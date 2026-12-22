@@ -14,7 +14,6 @@
 namespace FOG\Plugins\OIDC\Hooks;
 
 use FOG\Plugins\OIDC\Items\OIDCIdentity;
-use FOG\Plugins\OIDC\Items\OIDCLinkRequest;
 use FOG\Plugins\OIDC\Items\OIDCUserGrant;
 
 /**
@@ -104,11 +103,6 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
                 $arguments['removeItems']['oidcidentity'] = [
                     'providerId' => $arguments['itemIDs']
                 ];
-                if (OIDCLinkRequest::hasTable()) {
-                    $arguments['removeItems']['oidclinkrequest'] = [
-                        'providerId' => $arguments['itemIDs']
-                    ];
-                }
                 // The provider's groups. deletemass() runs each removeItems
                 // entry back through itself, so this re-enters as classname
                 // 'oidcgroup' below and each group still takes its own
@@ -119,7 +113,6 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
                 break;
             case 'oidcidentity':
                 OIDCIdentity::assertAdminRemains('oiID', (array)$arguments['itemIDs']);
-                OIDCLinkRequest::forgetIdentities((array)$arguments['itemIDs']);
                 break;
             case 'oidcgroup':
                 $arguments['removeItems']['oidcgrouproleassociation'] = [
@@ -134,11 +127,6 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
                 $arguments['removeItems']['oidcidentity'] = [
                     'userId' => $arguments['itemIDs']
                 ];
-                if (OIDCLinkRequest::hasTable()) {
-                    $arguments['removeItems']['oidclinkrequest'] = [
-                        'userId' => $arguments['itemIDs']
-                    ];
-                }
                 $arguments['removeItems']['oidcusergrant'] = [
                     'userID' => $arguments['itemIDs']
                 ];

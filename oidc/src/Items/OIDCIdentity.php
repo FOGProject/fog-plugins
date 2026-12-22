@@ -26,14 +26,11 @@ use FOG\Plugins\OIDC\Util\OIDCDatabase;
  * identifier OpenID Connect guarantees is stable and never reused within an
  * issuer.
  *
- * Matching on `sub` alone is not an option either -- no account that exists
- * today carries one, so every install would start with nobody able to sign
- * in. So the claim is what finds the account the first time. The person then
- * proves the account with its FOG password, or a user with full access
- * approves the link (OIDCLinkRequest). `sub` is recorded then, and from the
- * second login onwards the recorded `sub` is what decides. A login whose
- * `sub` points at a different account than the claim does is refused rather
- * than guessed at.
+ * So `sub` is what decides. This plugin records it with the account that it
+ * creates at the first sign-in, and at no other time: a new identity is never
+ * linked to an account that exists. Older releases did that, and their links
+ * stay. A login whose `sub` points at a different account than the claim does
+ * is refused rather than guessed at.
  *
  * @category OIDCIdentity
  * @package  FOGProject
@@ -157,9 +154,7 @@ class OIDCIdentity extends \FOG\Base\FOGController
     /**
      * Records that a provider's subject is a FOG account.
      *
-     * The caller has proof: the password of the account, the approval of an
-     * administrator, or an account that this plugin just created. The request
-     * that asked for the link is answered, so it goes.
+     * Only for an account that this plugin just created.
      *
      * @param int    $providerId the provider the subject came from
      * @param string $subject    the sub claim
@@ -189,7 +184,6 @@ class OIDCIdentity extends \FOG\Base\FOGController
                 throw new \Exception(_('The link could not be stored'));
             }
         }
-        OIDCLinkRequest::forget($providerId, $subject);
     }
     /**
      * The identities that are linked to one FOG account.
@@ -218,7 +212,7 @@ class OIDCIdentity extends \FOG\Base\FOGController
      */
     public function unlink()
     {
-        OIDCLinkRequest::assertFullAccess();
+        self::assertFullAccess();
         self::assertAdminRemains('oiID', [$this->get('id')]);
         self::$DB->query(
             'DELETE FROM `oidcIdentity` WHERE `oiID` = :id',
@@ -228,13 +222,79 @@ class OIDCIdentity extends \FOG\Base\FOGController
         if (self::$DB->error) {
             throw new \Exception(_('The link could not be removed. Load the page again.'));
         }
-        OIDCLinkRequest::audit(
+        self::audit(
             'oidc.link.removed',
             new \FOG\Items\User((int)$this->get('userId')),
             new OIDC((int)$this->get('providerId')),
             (string)$this->get('name'),
             (string)$this->get('subject')
         );
+    }
+    /**
+     * Refuses a caller who does not hold full access.
+     *
+     * @throws \Exception code 403
+     * @return void
+     */
+    public static function assertFullAccess()
+    {
+        $refusal = _('Only a user with full access can change how an account is linked to an identity provider.');
+        if (method_exists(\FOG\Auth\Authorization::class, 'assertPermission')) {
+            // Also writes the refusal to the audit log.
+            \FOG\Auth\Authorization::assertPermission('*', $refusal);
+        } elseif (!\FOG\Auth\Authorization::can('*')) {
+            // FOG 1.6 has can() only.
+            throw new \Exception($refusal, 403);
+        }
+    }
+    /**
+     * Writes one audit row about an identity and an account.
+     *
+     * @param string $type     the audit type
+     * @param User   $user     the FOG account
+     * @param OIDC   $provider the provider
+     * @param string $name     the username claim
+     * @param string $subject  the sub claim
+     * @param string $reason   why a sign-in was refused, or ''
+     *
+     * @return string the text of the row
+     */
+    public static function audit($type, $user, $provider, $name, $subject, $reason = '')
+    {
+        // The columns cannot hold every claim, and a strict database would
+        // refuse the row. The escapes of JSON always fit.
+        $fits = self::isStorable($name);
+        $label = $fits ? (string)$user->get('name') : '';
+        $details = [
+            'provider' => (string)$provider->get('name'),
+            'name' => $name,
+            'subject' => $subject
+        ];
+        $row = [
+            'type' => $type,
+            'subjectType' => 'user',
+            'subjectID' => (int)$user->get('id'),
+            'subjectLabel' => $label,
+            'renderable' => 1
+        ];
+        if ('' !== $reason) {
+            $details['reason'] = $reason;
+            // The actor is the attempted name, as in core's failed sign-in.
+            $row += [
+                'outcome' => \FOG\Audit\Audit::DENIED,
+                'createdBy' => $label,
+                'authSource' => OIDC::AUTH_SOURCE
+            ];
+        }
+        // JSON quotes the values, because the provider chooses two of them
+        // and one could look like the next field.
+        $row['text'] = json_encode(
+            $details,
+            JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE
+            | ($fits ? JSON_UNESCAPED_UNICODE : 0)
+        );
+        \FOG\Audit\Audit::record($row);
+        return $row['text'];
     }
     /**
      * Refuses to take away the last link that lets an administrator sign in.

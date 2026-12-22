@@ -31,29 +31,6 @@ class OIDCDatabase extends \FOG\Base\FOGBase
      */
     private static $_held = false;
     /**
-     * Runs the work while no other request can change an administrator.
-     *
-     * FOG 1.6 has no such lock.
-     *
-     * @param callable $work the checks and the writes
-     *
-     * @return void
-     */
-    public static function underAdminLock(callable $work)
-    {
-        $locks = method_exists(\FOG\Auth\Authorization::class, 'lockAdminGuard');
-        if ($locks) {
-            \FOG\Auth\Authorization::lockAdminGuard();
-        }
-        try {
-            $work();
-        } finally {
-            if ($locks) {
-                \FOG\Auth\Authorization::unlockAdminGuard();
-            }
-        }
-    }
-    /**
      * Keeps the administrator lock until the request ends.
      *
      * For a check that comes before a write of core: the write runs after

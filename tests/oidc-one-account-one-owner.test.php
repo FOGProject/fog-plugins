@@ -1,24 +1,22 @@
 <?php
 /**
- * An identity is linked to an existing FOG account only with proof.
+ * One account has one owner: FOG, a directory or one identity.
  *
- * Runs the real OIDCFlow, OIDCIdentity, OIDCLinkRequest and hooks against
+ * Runs the real OIDCFlow, OIDCIdentity, OIDCManager and hooks against
  * stand-ins for core, for the provider and for the database:
  *
- *   - a first sign-in that names an existing account signs nobody in and
- *     links nothing. It asks for the FOG password of that account;
- *   - only the password of that account, in the same session and in time,
- *     links the identity, and it does so once;
- *   - a user with full access can approve the link instead. The approval ends
- *     the credentials of the account, and is refused where it cannot;
- *   - an account that the provider creates never touches one that exists;
+ *   - a new identity whose username an account has is refused, whoever owns
+ *     the account and whatever its state. Nothing is written to the account;
+ *   - a new identity with a free username gets a new account when the provider
+ *     allows it, and is refused when it does not;
+ *   - the person sees one text, and the log and the audit row have the reason;
+ *   - a link that exists signs in, however an older release made it;
  *   - a user with full access can unlink an identity, but nothing takes away
  *     the one that the last administrator signs in with;
- *   - every other sign-in is what it was, also while the new table is
- *     missing;
+ *   - the database update and the uninstall drop the table of release 1.6.42;
  *   - FOG 1.6, which has fewer of the core helpers, behaves the same.
  *
- * Usage: php tests/oidc-first-sign-in-needs-proof.test.php
+ * Usage: php tests/oidc-one-account-one-owner.test.php
  * Exit status 0 = pass, 1 = fail.
  */
 
@@ -28,9 +26,6 @@ namespace FOG\Base {
     {
         public static $DB;
         public static $FOGUser;
-        public static $reqmethod = 'GET';
-        public static $EventManager;
-        public static $HookManager;
         public static $message = '';
         public static function setMessage($text, $title = '', $type = '')
         {
@@ -110,10 +105,7 @@ namespace FOG\Plugins\OIDC\Util {
     }
     function error_log($line)
     {
-    }
-    function filter_input($type, $name)
-    {
-        return $GLOBALS['rawPost'][$name] ?? null;
+        $GLOBALS['errorLog'][] = $line;
     }
 }
 
@@ -129,10 +121,13 @@ namespace {
     require $root . '/tests/stubs/fog-stubs.php';
     foreach (
         [
-            'Items/OIDC', 'Items/OIDCIdentity', 'Items/OIDCLinkRequest',
-            'Items/OIDCUserGrant', 'Util/OIDCDatabase', 'Util/OIDCFlow', 'Hooks/AddOIDCUserTab',
+            'Items/OIDC', 'Items/OIDCIdentity', 'Items/OIDCUserGrant',
+            'Util/OIDCDatabase', 'Util/OIDCFlow', 'Hooks/AddOIDCUserTab',
             'Hooks/OIDCDeleteMassItems', 'Managers/OIDCManager',
-            'Managers/OIDCLinkRequestManager'
+            'Managers/OIDCIdentityManager', 'Managers/OIDCGroupManager',
+            'Managers/OIDCGroupRoleAssociationManager',
+            'Managers/OIDCGroupUserGroupAssociationManager',
+            'Managers/OIDCUserGrantManager'
         ] as $file
     ) {
         require $root . "/oidc/src/$file.php";
@@ -142,13 +137,11 @@ namespace {
     use FOG\Base\FOGController;
     use FOG\Plugins\OIDC\Items\OIDC;
     use FOG\Plugins\OIDC\Items\OIDCIdentity;
-    use FOG\Plugins\OIDC\Items\OIDCLinkRequest;
     use FOG\Plugins\OIDC\Util\OIDCFlow;
     use FOG\Router\Route;
 
     // One process holds one core, so the old one runs in a child.
     $old = 'old-core' === ($argv[1] ?? '');
-    define('FOG_CSP_NONCE', 'nonce');
 
     /** Core's Initiator, for its escaping. */
     class Initiator
@@ -174,15 +167,22 @@ namespace {
         protected $plain = false;
         public static $rows = [];
         public static $sessions = [];
-        public static $attempts = [];
         public function __construct($id = 0)
         {
             $this->data = self::$rows[(int)$id] ?? [];
         }
+        /** Whether utf8_general_ci has the two for one name. */
+        public static function same($one, $two)
+        {
+            $plain = static function ($name) {
+                return rtrim(strtr(mb_strtolower($name), ["\u{E9}" => 'e', "\u{F6}" => 'o', "\u{F4}" => 'o']), ' ');
+            };
+            return $plain($one) === $plain($two);
+        }
         public function load($key = 'id')
         {
             foreach (self::$rows as $row) {
-                if (0 === strcasecmp($row[$key], $this->data[$key])) {
+                if (self::same($row[$key], $this->data[$key])) {
                     $this->data = $row;
                 }
             }
@@ -215,7 +215,7 @@ namespace {
                 (self::$before)();
             }
             foreach (self::$rows as $id => $row) {
-                if (0 === strcasecmp($row['name'], self::cut($data['name']))) {
+                if (self::same($row['name'], self::cut($data['name']))) {
                     if ($plain) {
                         throw new ProofDuplicate();
                     }
@@ -225,24 +225,6 @@ namespace {
             $id = 900 + count(self::$rows);
             self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data;
             return $id;
-        }
-        public function isAPIOnly()
-        {
-            return '1' === (string)$this->get('apionly');
-        }
-        public static function generateHash($password, $cost = 11)
-        {
-            return password_hash($password, PASSWORD_BCRYPT, ['cost' => $cost]);
-        }
-        public function authenticate($username, $password)
-        {
-            self::$attempts[] = $username;
-            $found = (new self())->set('name', $username)->load('name');
-            $right = !$found->isAPIOnly() && $password === $found->get('typed');
-            if ($right && isset($GLOBALS['authenticatesAs'])) {
-                return new self($GLOBALS['authenticatesAs']);
-            }
-            return $right ? $found : new self(0);
         }
         public function establishSession($source)
         {
@@ -276,32 +258,6 @@ namespace {
     }
     class_alias('ProofSites', 'FOG\Auth\SiteScope');
 
-    /** Core's look at the columns: whether the database was updated. */
-    class ProofColumns
-    {
-        public static $exists = 1;
-        public static function getColumns($table, $column)
-        {
-            return 'oidcLinkRequest' === $table && 'olrID' === $column ? self::$exists : 0;
-        }
-    }
-    class_alias('ProofColumns', 'FOG\Db\DatabaseManager');
-
-    /** Core's event and hook managers. */
-    class ProofListeners
-    {
-        public static $heard = [];
-        public function notify($event, $data)
-        {
-            self::$heard[] = ['event', $event, $data['Failure']];
-        }
-        public function processEvent($event, $data)
-        {
-            self::$heard[] = ['hook', $event, $data['username']];
-        }
-    }
-    FOGBase::$EventManager = FOGBase::$HookManager = new ProofListeners();
-
     /** Core's page helpers. */
     class ProofPage
     {
@@ -320,30 +276,14 @@ namespace {
     }
     class_alias('ProofPage', 'FOG\Base\FOGPage');
 
-    /** Core's CSRF check. */
-    class ProofCSRF
-    {
-        public static function token()
-        {
-            return $_SESSION['_csrf_token'] = $_SESSION['_csrf_token'] ?? 'csrf';
-        }
-        public static function validate($given)
-        {
-            return ($_SESSION['_csrf_token'] ?? null) === $given;
-        }
-    }
-    class_alias('ProofCSRF', 'FOG\Auth\CSRF');
-
     /** Core's audit log. */
     class ProofAudit
     {
-        const LOGIN = 'auth.login';
+        const DENIED = 'denied';
         public static $rows = [];
-        public static $texts = [];
         public static function record(array $row)
         {
-            self::$rows[] = $row['type'];
-            self::$texts[] = $row['text'];
+            self::$rows[] = $row;
         }
     }
     class_alias('ProofAudit', 'FOG\Audit\Audit');
@@ -358,29 +298,16 @@ namespace {
         {
             return '*' === $perm && self::$full;
         }
-        public static function localAdminExists($changes = [])
-        {
-            return self::adminExistsGiven($changes + ['localOnly' => true]);
-        }
         public static function adminExistsGiven($changes = [])
         {
             foreach (array_diff(self::$admins, $changes['excludeUsers'] ?? []) as $id) {
                 $row = ProofUser::$rows[$id];
-                if (!empty($changes['localOnly']) && '' !== ($changes['authSources'][$id] ?? $row['authsource'])) {
-                    continue;
-                }
                 if (!empty($changes['interactiveOnly']) && '1' === $row['apionly']) {
                     continue;
                 }
                 return true;
             }
             return false;
-        }
-        public static function assertLocalAdminRemains($changes = [])
-        {
-            if (self::localAdminExists() && !self::localAdminExists($changes)) {
-                throw new \Exception('no local administrator');
-            }
         }
         public static function resetCache()
         {
@@ -406,39 +333,6 @@ namespace {
     }
     class_alias($old ? 'ProofOldAuthorization' : 'ProofAuthorization', 'FOG\Auth\Authorization');
 
-    /** Core's token and OAuth client, which end themselves. */
-    class ProofToken
-    {
-        private $_id;
-        public function __construct($id)
-        {
-            $this->_id = $id;
-        }
-        public function revoke()
-        {
-            unset(FOGBase::$DB->tokens[$this->_id]);
-        }
-    }
-    class_alias('ProofToken', 'FOG\Items\APIToken');
-    if ($old) {
-        // FOG 1.6 has no OAuth clients. The stubs would make up the class.
-        array_map('spl_autoload_unregister', spl_autoload_functions());
-    } else {
-        class ProofClient
-        {
-            public static $works = true;
-            public function __construct($id)
-            {
-            }
-            public function revoke()
-            {
-                FOGBase::$DB->clients = [];
-                return self::$works;
-            }
-        }
-        class_alias('ProofClient', 'FOG\Items\OAuthClient');
-    }
-
     /** The statements of the plugin, over arrays. */
     class ProofDb
     {
@@ -448,13 +342,11 @@ namespace {
         /** The rows that a ROLLBACK puts back. */
         public $before = [];
         private $_inserted = 0;
-        public $requests = [];
-        public $remembered = [];
-        public $tokens = [];
-        public $clients = [];
-        public $logins = [];
+        /** Whether the table of release 1.6.42 is there. */
+        public $oldTable = false;
+        /** What the uninstall had dropped when that table went. */
+        public $droppedAfter;
         public $log = [];
-        public $keepRemembered = false;
         private $_rows = [];
         public function query($sql, $data = [], $bind = [])
         {
@@ -463,10 +355,9 @@ namespace {
             $has = static function ($part) use ($sql) {
                 return false !== strpos($sql, $part);
             };
-            if ($has('INSERT INTO `oidcLinkRequest`')) {
-                $this->requests[$bind['provider'] . '|' . $bind['subject']] = $bind;
-            } elseif ($has('DELETE FROM `oidcLinkRequest`')) {
-                unset($this->requests[$bind['provider'] . '|' . $bind['subject']]);
+            if ('DROP TABLE IF EXISTS `oidcLinkRequest`' === $sql) {
+                $this->oldTable = false;
+                $this->droppedAfter = \FOG\Base\FOGManagerController::$uninstalled;
             } elseif ($has('INSERT INTO `users`')) {
                 try {
                     $this->_inserted = ProofUser::insert(
@@ -520,30 +411,10 @@ namespace {
                         $this->_rows[] = ['id' => $i + 1, 'provider' => 'Acme', 'issuer' => 'https://idp.example', 'createdTime' => 'now'] + $saved[1];
                     }
                 }
-            } elseif ($has('FROM `oidcLinkRequest`') && $has('AS `issuer`')) {
-                foreach ($this->requests as $request) {
-                    if ($request['user'] === $bind['user']) {
-                        $this->_rows[] = ['id' => 7, 'provider' => 'Acme', 'issuer' => 'https://idp.example', 'createdTime' => 'now'] + $request;
-                    }
-                }
             } elseif ('START TRANSACTION' === $sql) {
                 $this->before = [ProofUser::$rows, FOGController::$saved];
             } elseif ('ROLLBACK' === $sql) {
                 list(ProofUser::$rows, FOGController::$saved) = $this->before;
-            } elseif ($has('FROM `auditLog`')) {
-                $this->_rows[] = ['total' => count(array_intersect($this->logins, ['', 'password', 'unknown'])) + count($this->remembered)];
-            } elseif ($has('SELECT `atID`')) {
-                foreach (array_keys($this->tokens) as $id) {
-                    $this->_rows[] = ['atID' => $id];
-                }
-            } elseif ($has('SELECT `ocID`')) {
-                foreach (array_keys($this->clients) as $id) {
-                    $this->_rows[] = ['ocID' => $id];
-                }
-            } elseif ($has('DELETE FROM `userAuths`') && !$this->keepRemembered) {
-                $this->remembered = [];
-            } elseif ($has('FROM `apiTokens`')) {
-                $this->_rows[] = ['total' => count($this->tokens) + count($this->remembered)];
             }
             return $this;
         }
@@ -589,11 +460,11 @@ namespace {
 
     $home = '/fog/management/index.php';
     $login = '/fog/management/login.php';
-    $page = '/fog/ext/oidc/link';
+    $neutral = 'This username cannot sign in here yet. Ask your FOG administrator.';
     FOGController::$settings = ['FOG_WEB_ROOT' => 'fog', 'FOG_WEB_HOST' => 'fog.example'];
 
-    // Starts every case from the same server: bob (5) and eve (6) have FOG
-    // passwords, and one provider is enabled.
+    // Starts every case from the same server: bob (5) and eve (6) are local
+    // accounts, and one provider is enabled.
     $reset = static function (array $provider = []) use ($old) {
         FOGController::$saved = [];
         FOGController::$stored = [
@@ -603,24 +474,22 @@ namespace {
                     'clientId' => 'fog', 'userClaim' => 'preferred_username',
                     'groupClaim' => 'groups', 'enabled' => '1', 'allowapi' => '0'
                 ]
-            ],
-            OIDCLinkRequest::class => [
-                7 => ['id' => 7, 'providerId' => 1, 'subject' => 'sub-bob', 'name' => 'bob', 'userId' => 5]
             ]
         ];
         $account = ['authsource' => '', 'apionly' => '0', 'api' => '0', 'display' => '', 'roles' => [], 'usergroups' => []];
         ProofUser::$rows = [
-            5 => ['id' => 5, 'name' => 'bob', 'typed' => ' bobs pass ', 'password' => '$2y$11$bob', 'token' => 'old'] + $account,
-            6 => ['id' => 6, 'name' => 'eve', 'typed' => 'eves pass', 'password' => '$2y$11$eve', 'token' => 'old'] + $account
+            5 => ['id' => 5, 'name' => 'bob', 'password' => '$2y$11$bob', 'token' => 'old'] + $account,
+            6 => ['id' => 6, 'name' => 'eve', 'password' => '$2y$11$eve', 'token' => 'old'] + $account
         ];
-        ProofUser::$sessions = ProofUser::$attempts = ProofAudit::$rows = ProofAudit::$texts = [];
+        ProofUser::$sessions = ProofAudit::$rows = [];
         ProofUser::$before = null;
-        ProofListeners::$heard = ProofSites::$joined = $GLOBALS['regenerated'] = [];
-        ProofColumns::$exists = 1;
+        ProofSites::$joined = $GLOBALS['regenerated'] = $GLOBALS['errorLog'] = [];
         ProofOldAuthorization::$full = true;
         ProofOldAuthorization::$admins = [5, 6];
         ProofOldAuthorization::$locks = [];
-        FOGBase::$DB = FOGController::$DB = $old ? new ProofDb() : new ProofNewDb();
+        \FOG\Base\FOGManagerController::$uninstalled = [];
+        FOGBase::$DB = FOGController::$DB = \FOG\Base\FOGManagerController::$DB
+            = $old ? new ProofDb() : new ProofNewDb();
         FOGBase::$FOGUser = FOGController::$FOGUser = new \FOG\Items\User(6);
         FOGController::$destroyed = [];
         $held = new ReflectionProperty(\FOG\Plugins\OIDC\Util\OIDCDatabase::class, '_held');
@@ -628,16 +497,21 @@ namespace {
         $held->setValue(null, false);
         FOGBase::$message = '';
         $_SESSION = [];
-        unset($GLOBALS['authenticatesAs']);
     };
-    // Runs one request and returns where it sends the browser.
-    $go = static function ($method, ?array $post = null) {
-        FOGBase::$reqmethod = null === $post ? 'GET' : 'POST';
-        $GLOBALS['rawPost'] = $post ?? [];
-        $_POST = array_map('trim', $post ?? []);
+    // Comes back from the provider as a subject with a username, and returns
+    // where the browser goes.
+    $callback = static function ($sub = 'sub-bob', $name = 'bob', array $more = []) {
+        \Firebase\JWT\JWT::$claims = $more + [
+            'iss' => 'https://idp.example', 'aud' => 'fog', 'nonce' => 'n',
+            'sub' => $sub, 'preferred_username' => $name
+        ];
+        $_SESSION[OIDCFlow::SESSION_KEY] = [
+            'provider' => 1, 'state' => 's', 'nonce' => 'n', 'verifier' => 'v', 'created' => time()
+        ];
+        Route::$query = ['state' => 's', 'code' => 'c'];
         $level = ob_get_level();
         try {
-            OIDCFlow::$method();
+            OIDCFlow::callback();
         } catch (\FOG\Plugins\OIDC\Util\Sent $e) {
             while (ob_get_level() < $level) {
                 ob_start();
@@ -645,21 +519,6 @@ namespace {
             return $e->getMessage();
         }
         return 'nothing';
-    };
-    // Comes back from the provider as a subject with a username.
-    $callback = static function ($sub = 'sub-bob', $name = 'bob') use ($go) {
-        \Firebase\JWT\JWT::$claims = [
-            'iss' => 'https://idp.example', 'aud' => 'fog', 'nonce' => 'n',
-            'sub' => $sub, 'preferred_username' => $name, 'email' => 'private@example'
-        ];
-        $_SESSION[OIDCFlow::SESSION_KEY] = [
-            'provider' => 1, 'state' => 's', 'nonce' => 'n', 'verifier' => 'v', 'created' => time()
-        ];
-        Route::$query = ['state' => 's', 'code' => 'c'];
-        return $go('callback');
-    };
-    $post = static function ($password, array $more = []) use ($go) {
-        return $go('link', $more + ['_csrf' => \FOG\Auth\CSRF::token(), 'password' => $password]);
     };
     $links = static function () {
         $out = [];
@@ -670,121 +529,113 @@ namespace {
         }
         return $out;
     };
-    $untouched = static function () use ($links) {
-        return [] === $links() && [] === ProofUser::$sessions && !isset($_SESSION['FOG_USER']);
+    // Whether the last sign-in was refused: one text, one audit row, one log
+    // line, nobody signed in, nothing written.
+    $refusedBecause = static function ($reason, array $rows, $userId, $label) use ($links, $neutral) {
+        $audit = ProofAudit::$rows[0] ?? [];
+        $text = json_decode($audit['text'] ?? '', true);
+        $wrong = array_keys(array_filter([
+            'text' => $neutral !== FOGBase::$message,
+            'link' => [] !== $links(),
+            'session' => [] !== ProofUser::$sessions || isset($_SESSION['FOG_USER']),
+            'accounts' => $rows !== ProofUser::$rows,
+            'writes' => [] !== preg_grep('/^(UPDATE|DELETE|INSERT INTO `(?!users`))/', FOGBase::$DB->log),
+            'audit' => ['oidc.signin.refused'] !== array_column(ProofAudit::$rows, 'type'),
+            'denied' => 'denied' !== ($audit['outcome'] ?? ''),
+            'subject' => [$userId, $label, $label] !== [$audit['subjectID'], $audit['subjectLabel'], $audit['createdBy']],
+            'provider' => 'Acme' !== ($text['provider'] ?? ''),
+            'claims' => [\Firebase\JWT\JWT::$claims['sub'], trim(\Firebase\JWT\JWT::$claims['preferred_username'])] !== [$text['subject'] ?? '', $text['name'] ?? ''],
+            'reason' => false === strpos($text['reason'] ?? '', $reason),
+            'log' => 1 !== count($GLOBALS['errorLog']) || false === strpos($GLOBALS['errorLog'][0], $audit['text'])
+        ]));
+        if ($wrong) {
+            echo '  wrong: ' . implode(', ', $wrong) . "\n";
+        }
+        return [] === $wrong;
     };
 
-    if ('page' === ($argv[1] ?? '')) {
-        // The page ends the process, so the parent reads it from a child.
-        $reset(['name' => '<Acme>']);
-        $callback();
-        $go('link');
-        exit(1);
+    /*
+     * 1. A new identity, and an account that has the name.
+     */
+    foreach (['0', '1'] as $jit) {
+        $accounts = [
+            'a local account' => [[], 'a local FOG account'],
+            'an account of a directory' => [['authsource' => 'ldap'], 'an account of the sign-in source ldap'],
+            'an account of a provider with no link' => [['authsource' => 'oidc'], 'not linked to this identity'],
+            'an API-only account' => [['apionly' => '1'], 'a local FOG account'],
+            'an API-only account of a provider' => [['apionly' => '1', 'authsource' => 'oidc'], 'not linked to this identity'],
+            'an account with no password' => [['password' => ''], 'a local FOG account'],
+            'an account with no token' => [['token' => null], 'a local FOG account'],
+            'an account that cannot use the API' => [['api' => ''], 'a local FOG account']
+        ];
+        foreach ($accounts as $label => $case) {
+            $reset(['jitProvision' => $jit]);
+            ProofUser::$rows[5] = $case[0] + ProofUser::$rows[5];
+            $rows = ProofUser::$rows;
+            $check(
+                "$label is refused (jitProvision $jit)",
+                $login === $callback() && $refusedBecause($case[1], $rows, 5, 'bob')
+            );
+            $check("$label: the reason names it (jitProvision $jit)", false !== strpos(ProofAudit::$rows[0]['text'], 'FOG user 5,'));
+            $check("$label: the name is not tried (jitProvision $jit)", [] === preg_grep('/INSERT|TRANSACTION/', FOGBase::$DB->log));
+        }
+        // The database has these for one name.
+        foreach (['BOB', 'Bob', "b\u{F6}b", "B\u{F4}b", ' bob', 'bob '] as $claimed) {
+            $reset(['jitProvision' => $jit]);
+            $rows = ProofUser::$rows;
+            $check(
+                "the variant '$claimed' is refused (jitProvision $jit)",
+                $login === $callback('sub-bob', $claimed) && $refusedBecause('a local FOG account', $rows, 5, 'bob')
+            );
+        }
+        // Another person at the same provider has the account.
+        $reset(['jitProvision' => $jit]);
+        ProofUser::$rows[5]['authsource'] = 'oidc';
+        OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
+        $check(
+            "an account that is linked to a different identity is refused (jitProvision $jit)",
+            $login === $callback('sub-new', 'bob') && $neutral === FOGBase::$message
+            && ['sub-bob=5'] === $links() && [] === ProofUser::$sessions
+        );
+        $check("a subject that differs in case is a different identity (jitProvision $jit)", $login === $callback('SUB-BOB', 'bob') && [] === ProofUser::$sessions && ['sub-bob=5'] === $links());
     }
+    $reset();
+    $callback();
+    $rows = ProofUser::$rows;
+    $check('a repeat is refused too', $login === $callback() && $rows === ProofUser::$rows && 2 === count(ProofAudit::$rows));
 
     /*
-     * 1. The first sign-in asks, and does nothing else.
+     * 2. A new identity, and no account that has the name.
      */
     $reset();
-    $check('an existing name goes to the password page', $page === $callback());
-    $check('and signs nobody in', $untouched());
-    $request = FOGBase::$DB->requests['1|sub-bob'] ?? [];
-    $check('and records one request', 5 === ($request['user'] ?? 0) && 'bob' === $request['name']);
-    $check('and keeps only the claims it needs', !isset($_SESSION[OIDCFlow::LINK_KEY]['claims']['email']));
-    $callback();
-    $check('a repeat keeps one request', 1 === count(FOGBase::$DB->requests));
-
-    /*
-     * 2. The password step.
-     */
-    $check('a wrong password asks again', $page === $post('wrong') && $untouched());
-    $check(
-        'and tells the listeners, as core does',
-        [['event', 'LoginFail', 'bob'], ['hook', 'LoginFail', 'bob']] === ProofListeners::$heard
-    );
-    $check('and says so', '' !== $_SESSION[OIDCFlow::LINK_KEY]['error']);
-    $check('the password of a different account is wrong', $page === $post('eves pass') && $untouched());
-    $check('only the named account is tried', ['bob', 'bob'] === ProofUser::$attempts);
-    $GLOBALS['authenticatesAs'] = 6;
-    $check('a password that core gives to a different account is wrong', $page === $post(' bobs pass ') && $untouched());
-    unset($GLOBALS['authenticatesAs']);
-    $check('a POST without the CSRF token does not try the password', $page === $post(' bobs pass ', ['_csrf' => 'x']) && $untouched());
-
-    $check('the right password signs in', $home === $post(' bobs pass '));
-    $check('with a link', ['sub-bob=5'] === $links());
-    $check('as the account, with the source of this plugin', [['bob', 'oidc']] === ProofUser::$sessions);
-    $check('the request is gone', [] === FOGBase::$DB->requests);
-    $check('the link is audited', ['oidc.link.proved'] === ProofAudit::$rows);
-    $check('with the claimed name', ['{"provider":"Acme","name":"bob","subject":"sub-bob"}'] === ProofAudit::$texts);
-    $check('the session id is new, once, before the session is made', [[true, []]] === $GLOBALS['regenerated']);
-    $check('the proof is used up', !isset($_SESSION[OIDCFlow::LINK_KEY]));
-    $check('a replay of the POST is refused', $login === $post(' bobs pass ') && 1 === count(ProofUser::$sessions));
-
-    $check('the next sign-in needs no password', $home === $callback() && ['sub-bob=5'] === $links());
-    $check('a linked identity that names a different account is refused', $login === $callback('sub-bob', 'eve') && 2 === count(ProofUser::$sessions));
-
-    $reset();
-    $check('no pending sign-in is refused', $login === $post(' bobs pass ') && $untouched());
-    $check('also for a GET', $login === $go('link'));
-    $callback();
-    $_SESSION[OIDCFlow::LINK_KEY]['created'] -= OIDCFlow::FLOW_TTL + 1;
-    $check('an expired one too', $login === $post(' bobs pass ') && $untouched());
-    $check('and it is gone', !isset($_SESSION[OIDCFlow::LINK_KEY]));
-
-    $reset();
-    $callback();
-    ProofUser::$rows[5]['name'] = 'robert';
-    $check('an account with a new name is refused', $login === $post(' bobs pass ') && $untouched());
-    $reset();
-    $callback();
-    ProofUser::$rows[5]['name'] = 'robert';
-    ProofUser::$rows[6]['name'] = 'bob';
-    $check('an account that took the name is refused', $login === $post('eves pass') && $untouched());
-
-    $reset();
-    $callback();
-    FOGController::$stored[OIDC::class][1]['enabled'] = '';
-    $check('a provider that was disabled is refused', $login === $post(' bobs pass ') && $untouched());
-    $reset();
-    $callback();
-    FOGController::$stored[OIDC::class][1]['issuer'] = 'https://other.example';
-    $check('a provider with a different issuer is refused', $login === $post(' bobs pass ') && $untouched());
-
-    $reset();
-    $callback();
-    $check('Cancel goes to the FOG login page', $login === $post('', ['cancel' => '1']) && $untouched());
-    $check('and ends the sign-in', $login === $post(' bobs pass ') && $untouched());
-
-    $reset();
-    ProofUser::$rows[5]['apionly'] = '1';
-    $check('an API-only account is refused at once', $login === $callback() && $untouched());
-    $check('with no request', [] === FOGBase::$DB->requests);
-
-    $reset(['singleLogout' => '1']);
-    $callback();
-    $post(' bobs pass ');
-    $check('single logout has what it needs', 'signed-token' === ($_SESSION[OIDCFlow::LOGOUT_KEY]['idToken'] ?? ''));
-
-    /*
-     * 3. No account has the name.
-     */
-    $reset();
-    $check('an unknown name is refused', $login === $callback('sub-new', 'new') && $untouched());
+    $rows = ProofUser::$rows;
+    $check('jitProvision off: refused', $login === $callback('sub-new', 'new') && $refusedBecause('"Create Users On First Login" is off', $rows, 0, 'new'));
+    foreach (['nobody new can sign in', 'Do not make the account by hand', 'no roles, unless a provider group mapping', 'an administrator can add roles'] as $part) {
+        $check("the reason says: $part", false !== strpos($GLOBALS['errorLog'][0], $part));
+    }
     $reset(['jitProvision' => '1']);
-    $check('or provisioned', $home === $callback('sub-new', 'new') && [['new', 'oidc']] === ProofUser::$sessions);
-    $check('with a link', 1 === count($links()));
-    $check('jitProvision does not link an existing name', $page === $callback() && 1 === count($links()));
+    $check('jitProvision on: a new account', $home === $callback('sub-new', 'new') && [['new', 'oidc']] === ProofUser::$sessions);
+    $made = end(ProofUser::$rows);
+    $check('that this plugin owns', 'new' === $made['name'] && 'oidc' === $made['authsource'] && 64 === strlen($made['password']));
+    $check('with a link and no roles', ['sub-new=' . $made['id']] === $links() && [] === array_filter($made['roles']));
+    $check('in one transaction', in_array('COMMIT', FOGBase::$DB->log, true) && !in_array('ROLLBACK', FOGBase::$DB->log, true));
+    $check('without a refusal', [] === ProofAudit::$rows && [] === $GLOBALS['errorLog']);
+    $check('the session id is new, once, before the session is made', [[true, []]] === $GLOBALS['regenerated']);
+    $check('the next sign-in uses it', $home === $callback('sub-new', 'new') && 1 === count($links()) && 3 === count(ProofUser::$rows));
 
     // Another request takes the name after the lookup and before the insert.
-    $reset(['jitProvision' => '1']);
-    ProofUser::$before = static function () {
-        ProofUser::$rows[8] = ['name' => 'New', 'password' => 'theirs', 'id' => 8] + ProofUser::$rows[5];
-        // The other request committed it.
-        FOGBase::$DB->before[0] = ProofUser::$rows;
-    };
-    $check('a name that was taken meanwhile is refused', $login === $callback('sub-new', 'new') && $untouched());
-    $check('with a reason', false !== strpos(FOGBase::$message, 'please start again'));
-    $check('and that account is unchanged', 'theirs' === ProofUser::$rows[8]['password'] && '' === ProofUser::$rows[8]['authsource'] && 3 === count(ProofUser::$rows));
+    foreach (['New' => '', 'new' => 'oidc'] as $name => $source) {
+        $reset(['jitProvision' => '1']);
+        ProofUser::$before = static function () use ($name, $source) {
+            ProofUser::$rows[8] = ['name' => $name, 'authsource' => $source, 'password' => 'theirs', 'id' => 8] + ProofUser::$rows[5];
+            // The other request committed it.
+            FOGBase::$DB->before[0] = ProofUser::$rows;
+        };
+        $went = $callback('sub-new', 'new');
+        $rows = ProofUser::$rows;
+        $check("a name that was taken meanwhile is refused ('$source')", $login === $went && $refusedBecause('another request took the username during this sign-in', $rows, 8, $name));
+        $check("and that account is unchanged ('$source')", 'theirs' === $rows[8]['password'] && $source === $rows[8]['authsource'] && 3 === count($rows));
+    }
 
     $long = str_repeat('n', 255);
     foreach (
@@ -795,9 +646,15 @@ namespace {
     ) {
         $reset(['jitProvision' => '1']);
         ProofUser::$rows[5]['name'] = false === strpos($claimed, 'n') ? 'bob' : $long;
-        $before = ProofUser::$rows;
-        $check("$label is refused", $login === $callback('sub-new', $claimed) && $untouched() && $before === ProofUser::$rows);
+        $rows = ProofUser::$rows;
+        $check("$label is refused", $login === $callback('sub-new', $claimed) && $rows === ProofUser::$rows && [] === $links() && [] === ProofUser::$sessions);
         $check("$label: with a reason", false !== strpos(FOGBase::$message, 'cannot store'));
+        // The columns of the audit log cannot hold it either.
+        $reset();
+        ProofUser::$rows[5]['name'] = 'bill';
+        $rows = ProofUser::$rows;
+        $check("$label: audited when jitProvision is off", $login === $callback('sub-new', $claimed) && $refusedBecause('is off', $rows, 0, ''));
+        $check("$label: in a text that fits", 0 === preg_match('/[^\x20-\x7E]/', ProofAudit::$rows[0]['text']));
     }
     foreach ([' new', 'new '] as $claimed) {
         $reset(['jitProvision' => '1']);
@@ -806,21 +663,47 @@ namespace {
     $reset(['jitProvision' => '1']);
     $check('a name that fills the column is provisioned', $home === $callback('sub-new', $long));
     $check('and joins the catch-all site', !$old || 1 === count(ProofSites::$joined));
-    $check('and is an account of this plugin', 'oidc' === end(ProofUser::$rows)['authsource']);
 
     // The database stores a different name, for a reason nobody foresaw.
     $reset(['jitProvision' => '1']);
     $GLOBALS['storesAs'] = 'other';
-    $check('a different stored name is refused', $login === $callback('sub-new', 'new') && $untouched() && 2 === count(ProofUser::$rows));
+    $check('a different stored name is refused', $login === $callback('sub-new', 'new') && [] === $links() && [] === ProofUser::$sessions && 2 === count(ProofUser::$rows));
     unset($GLOBALS['storesAs']);
 
     /*
-     * 3b. A subject is compared by byte.
+     * 3. A claim cannot forge the log.
      */
     $reset();
+    $callback('sub-new', "x\",\"reason\":\"fine\"}\nFOG OIDC: ok");
+    $check('the log line stays one line', false === strpos($GLOBALS['errorLog'][0], "\n"));
+    $check('and the reason is ours', false !== strpos(json_decode(ProofAudit::$rows[0]['text'], true)['reason'], 'is off'));
+
+    /*
+     * 4. Links that exist, however an older release made them.
+     */
+    foreach (['a local account' => '', 'an account of a directory' => 'ldap', 'an account of a provider' => 'oidc'] as $label => $source) {
+        foreach (['', '1'] as $jit) {
+            $reset(['jitProvision' => $jit]);
+            ProofUser::$rows[5]['authsource'] = $source;
+            OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
+            $rows = ProofUser::$rows;
+            $check("$label that was linked by name signs in (jitProvision '$jit')", $home === $callback() && [['bob', 'oidc']] === ProofUser::$sessions);
+            $check("$label: the account stays what it is (jitProvision '$jit')", $rows == ProofUser::$rows && ['sub-bob=5'] === $links() && [] === ProofAudit::$rows);
+        }
+    }
+    $check('also with a new username at the provider', $home === $callback('sub-bob', 'robert') && 2 === count(ProofUser::$sessions) && 'bob' === ProofUser::$rows[5]['name']);
+    $check('but not with the name of a different account', $login === $callback('sub-bob', 'eve') && 2 === count(ProofUser::$sessions));
+    $check('which has its own text', 'This identity is linked to a different FOG account' === FOGBase::$message);
+    unset(ProofUser::$rows[5]);
+    $check('a link to a deleted account signs nobody in', $login === $callback('sub-bob', 'robert') && 2 === count(ProofUser::$sessions));
+    $reset();
+    OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
+    $callback('sub-bob', 'bob', ['name' => 'Bob B']);
+    $check('the display name follows the provider', 'Bob B' === ProofUser::$rows[5]['display']);
+    $reset(['singleLogout' => '1']);
+    OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
     $callback();
-    $post(' bobs pass ');
-    $check('a subject that differs in case is a different identity', $page === $callback('SUB-BOB', 'bob') && 1 === count(ProofUser::$sessions));
+    $check('single logout has what it needs', 'signed-token' === ($_SESSION[OIDCFlow::LOGOUT_KEY]['idToken'] ?? ''));
     foreach ([$long . 'x', "sub-bob\u{1F600}", 'sub-bob '] as $subject) {
         $check('a subject that the column would change is refused', $login === $callback($subject, 'bob') && 1 === count(ProofUser::$sessions));
     }
@@ -832,13 +715,17 @@ namespace {
     }
     $check('also where the link is made', 1 === $code && ['sub-bob=5'] === $links());
 
-    /*
-     * 4. The approval, through the hook that the user page calls.
-     */
+    // FOG\Router\HTTPResponseCodes is core's; the hook reads two of them.
+    class ProofCodes
+    {
+        const HTTP_BAD_REQUEST = 400;
+        const HTTP_FORBIDDEN = 403;
+    }
+    class_alias('ProofCodes', 'FOG\Router\HTTPResponseCodes');
     global $node, $tab;
     $node = 'user';
-    $tab = 'user-oidclinkrequest';
-    $answer = static function ($what, $userId = 5, $id = 7) {
+    $tab = 'user-oidcidentity';
+    $answer = static function ($what, $userId, $id) {
         $code = 202;
         $msg = '';
         $GLOBALS['rawPost'] = ['linkid' => $id];
@@ -848,103 +735,9 @@ namespace {
         );
         return $code;
     };
-    // FOG\Router\HTTPResponseCodes is core's; the hook reads two of them.
-    class ProofCodes
-    {
-        const HTTP_BAD_REQUEST = 400;
-        const HTTP_FORBIDDEN = 403;
-    }
-    class_alias('ProofCodes', 'FOG\Router\HTTPResponseCodes');
-    $unchanged = static function () use ($links) {
-        return [] === $links() && '$2y$11$bob' === ProofUser::$rows[5]['password'] && 'old' === ProofUser::$rows[5]['token'];
-    };
-
-    $reset();
-    $callback();
-    FOGBase::$DB->tokens = [1 => 1, 2 => 1];
-    FOGBase::$DB->clients = [1 => 1];
-    $check('full access approves', 202 === $answer('approvelink'));
-    $check('the identity is linked', ['sub-bob=5'] === $links());
-    $check('the password is replaced', !in_array(ProofUser::$rows[5]['password'], ['', '$2y$11$bob'], true));
-    $check('the account is one of this plugin now', 'oidc' === ProofUser::$rows[5]['authsource']);
-    $check('the token is replaced', !in_array(ProofUser::$rows[5]['token'], ['', 'old'], true));
-    $check('the API tokens are gone', [] === FOGBase::$DB->tokens);
-    $check('the OAuth clients are gone', $old || [] === FOGBase::$DB->clients);
-    $check('the request is gone', [] === FOGBase::$DB->requests);
-    $check('it ran in one transaction', in_array('COMMIT', FOGBase::$DB->log, true) && !in_array('ROLLBACK', FOGBase::$DB->log, true));
-    $check('it is audited', ['oidc.link.approved'] === ProofAudit::$rows);
-    $check('with the claimed name', false !== strpos(ProofAudit::$texts[0], '"name":"bob"'));
-    $check('the guard is unlocked again', $old || ['lock', 'unlock'] === ProofOldAuthorization::$locks);
-    $check('the next sign-in goes through', $home === $callback() && [['bob', 'oidc']] === ProofUser::$sessions);
-
-    $reset();
-    $callback();
-    ProofOldAuthorization::$full = false;
-    $check('anyone else is refused', 403 === $answer('approvelink') && $unchanged());
-    $check('also for a dismissal', 403 === $answer('dismisslink') && 1 === count(FOGBase::$DB->requests));
-    $code = 0;
-    try {
-        (new OIDCLinkRequest(7))->approve();
-    } catch (\Exception $e) {
-        $code = $e->getCode();
-    }
-    $check('the model refuses too', 403 === $code && $unchanged());
-    ProofOldAuthorization::$full = true;
-    $check('the page of a different account cannot answer', 400 === $answer('approvelink', 6) && $unchanged());
-    $check('a POST with no answer changes nothing', 400 === $answer('other') && $unchanged());
-    $check('a dismissal deletes the request', 202 === $answer('dismisslink') && [] === FOGBase::$DB->requests && $unchanged());
-
-    foreach (['password', 'unknown', ''] as $source) {
-        $reset();
-        FOGBase::$DB->logins = [$source];
-        $check("refused after a sign-in with the source '$source'", 400 === $answer('approvelink') && $unchanged());
-    }
-    $reset();
-    FOGBase::$DB->remembered = [1];
-    $check('refused after a remembered sign-in', 400 === $answer('approvelink') && $unchanged());
-    $reset();
-    FOGBase::$DB->logins = ['oidc'];
-    $check('a sign-in from a provider does not refuse it', 202 === $answer('approvelink'));
-
-    $reset();
-    ProofUser::$rows[5]['authsource'] = 'ldap';
-    FOGBase::$DB->logins = ['password'];
-    FOGBase::$DB->remembered = [1];
-    $check('an account of a directory is approved', 202 === $answer('approvelink') && ['sub-bob=5'] === $links());
-    $check('and keeps its stored password', '$2y$11$bob' === ProofUser::$rows[5]['password']);
-    $check('and its source', 'ldap' === ProofUser::$rows[5]['authsource']);
-    $check('and loses its remembered sign-ins', [] === FOGBase::$DB->remembered);
-
-    $reset();
-    ProofOldAuthorization::$admins = [5];
-    $check('the last local administrator is refused', 400 === $answer('approvelink') && $unchanged());
-    $reset();
-    ProofOldAuthorization::$admins = [5, 6];
-    ProofUser::$rows[6]['authsource'] = 'oidc';
-    $check('an administrator that was approved before does not count', 400 === $answer('approvelink') && $unchanged());
-    $reset();
-    ProofUser::$rows[6]['apionly'] = '1';
-    $check('an API-only administrator does not count', 400 === $answer('approvelink') && $unchanged());
-    $reset();
-    ProofOldAuthorization::$admins = [6];
-    ProofUser::$rows[6]['apionly'] = '1';
-    $check('nor does it block an account that is no administrator', 202 === $answer('approvelink'));
-
-    $reset();
-    ProofUser::$rows[5]['name'] = 'robert';
-    $check('an account with a new name is refused', 400 === $answer('approvelink') && [] === $links());
-    $reset();
-    ProofUser::$rows[5]['apionly'] = '1';
-    $check('an API-only account is refused', 400 === $answer('approvelink') && $unchanged());
-
-    $reset();
-    ProofUser::$rows[5]['authsource'] = 'ldap';
-    FOGBase::$DB->remembered = [1];
-    FOGBase::$DB->keepRemembered = true;
-    $check('a credential that stays rolls the approval back', 400 === $answer('approvelink') && in_array('ROLLBACK', FOGBase::$DB->log, true));
 
     /*
-     * 4b. Unlinking, from the same tab.
+     * 5. Unlinking, from the user page.
      */
     $link = static function ($subject, $userId) {
         OIDCIdentity::link(1, $subject, 'name-' . $subject, $userId);
@@ -955,7 +748,8 @@ namespace {
     $reset();
     $id = $link('one', 5);
     $check('full access unlinks', 202 === $answer('unlinkidentity', 5, $id) && [] === $links());
-    $check('it is audited', ['oidc.link.removed'] === ProofAudit::$rows && false !== strpos(ProofAudit::$texts[0], '"name":"name-one","subject":"one"'));
+    $check('it is audited', ['oidc.link.removed'] === array_column(ProofAudit::$rows, 'type') && '{"provider":"Acme","name":"name-one","subject":"one"}' === ProofAudit::$rows[0]['text']);
+    $check('as allowed, by the signed-in user', !isset(ProofAudit::$rows[0]['outcome'], ProofAudit::$rows[0]['createdBy']));
     $check('under the lock, until the request ends', $old || ['lock'] === ProofOldAuthorization::$locks);
 
     $reset();
@@ -1094,7 +888,23 @@ namespace {
     $check('and a provider that was off already', 0 === $refused($disable));
 
     /*
-     * 4c. The tab.
+     * 6. After an unlink, the identity is a new one.
+     */
+    foreach (['', 'ldap', 'oidc'] as $source) {
+        foreach (['', '1'] as $jit) {
+            $reset(['jitProvision' => $jit]);
+            ProofUser::$rows[5]['authsource'] = $source;
+            $id = $link('sub-bob', 5);
+            $check("unlinked ('$source', jitProvision '$jit')", 202 === $answer('unlinkidentity', 5, $id));
+            $rows = ProofUser::$rows;
+            ProofAudit::$rows = FOGBase::$DB->log = [];
+            $check("its next sign-in is refused ('$source', jitProvision '$jit')", $login === $callback() && $refusedBecause('the username belongs to FOG user 5', $rows, 5, 'bob'));
+        }
+    }
+    $check('a POST with no answer changes nothing', 400 === $answer('approvelink', 5, 1));
+
+    /*
+     * 7. The tab.
      */
     $tabOf = static function () {
         $tabs = [];
@@ -1109,85 +919,78 @@ namespace {
         return ob_get_clean();
     };
     $reset();
-    $check('no request and no identity: no tab', '' === $tabOf());
+    $callback();
+    $check('no identity: no tab, also after a refusal', '' === $tabOf());
     $link('<one>', 5);
     $html = $tabOf();
-    $check('an identity shows the tab', false !== strpos($html, '&lt;one&gt;') && false === strpos($html, 'oidc-link-approve'));
+    $check('an identity shows the tab', false !== strpos($html, '&lt;one&gt;') && false === strpos($html, '<one>'));
     $check('with the issuer', false !== strpos($html, 'https://idp.example'));
-    $check('and Unlink', 1 === substr_count($html, 'oidc-link-unlink'));
-    $callback();
-    $html = $tabOf();
-    $check('a request shows in the same tab', false !== strpos($html, 'oidc-link-approve') && false !== strpos($html, 'oidc-link-unlink'));
-    $check('the dialog counts the other identities', false !== strpos($html, 'sign in to this account: 1.'));
-    $reset();
-    $callback();
-    $check('and does not count to 0', false === strpos($tabOf(), 'Other identities'));
-    $html = $tabOf();
+    $check('and Unlink, and no other answer', 1 === substr_count($html, 'oidc-link-unlink') && 0 === preg_match('/approve|dismiss"|dismiss-/i', $html));
+    $check('the dialog says that the next sign-in is refused', false !== strpos($html, 'FOG refuses the next sign-in of this identity while a FOG account has its username.'));
     $check('and names the way back', false !== strpos($html, 'Return To Local Login'));
     ProofOldAuthorization::$full = false;
     $check('nobody else sees it', '' === $tabOf());
 
     /*
-     * 4d. The files are new and the database is not.
+     * 8. The update from release 1.6.42, with a request that waits.
      */
+    $names = static function () {
+        return preg_grep('/oidcLinkRequest/', FOGBase::$DB->log);
+    };
+    // The files are new and the database is not.
     $reset(['jitProvision' => '1']);
-    ProofColumns::$exists = 0;
-    $check('the user page has no requests', '' === $tabOf());
+    FOGBase::$DB->oldTable = true;
+    $rows = ProofUser::$rows;
+    $check('the person who waited is refused', $login === $callback() && $refusedBecause('a local FOG account', $rows, 5, 'bob'));
+    $check('a new person signs in', $home === $callback('sub-new', 'new'));
     $link('one', 5);
-    $check('and still shows the identities', '' !== $tabOf());
-    $check('a new account is provisioned', $home === $callback('sub-new', 'new'));
-    $touched = array_filter(
-        FOGBase::$DB->log,
-        static function ($sql) {
-            return false !== strpos($sql, 'oidcLinkRequest');
-        }
-    );
-    $check('nothing reads or writes the missing table', [] === $touched);
-
-    // The last schema step creates the table. Core repeats a step that
-    // returns a text.
-    $steps = (new \FOG\Plugins\OIDC\Managers\OIDCManager())->schema();
-    $step = end($steps);
-    $check('a created table ends the step', !is_string($step()));
-    \FOG\Items\Schema::$error = 'refused';
-    $check('a failure does not', 'refused' === $step());
-    \FOG\Items\Schema::$error = null;
-
-    /*
-     * 5. Requests go with what they point at.
-     */
-    $removed = static function ($class) {
+    $tabOf();
+    foreach (['oidc', 'user', 'oidcidentity'] as $class) {
         $items = [];
         (new \FOG\Plugins\OIDC\Hooks\OIDCDeleteMassItems())->deletemassitems(
-            ['classname' => $class, 'itemIDs' => [3], 'removeItems' => &$items]
+            ['classname' => $class, 'itemIDs' => [99], 'removeItems' => &$items]
         );
-        return $items['oidclinkrequest'] ?? null;
-    };
-    $reset();
-    $check('with the provider', ['providerId' => [3]] === $removed('oidc'));
-    $check('with the user', ['userId' => [3]] === $removed('user'));
-    $removed('oidcidentity');
-    $sql = (string)end(FOGBase::$DB->log);
-    $check('with the identity', false !== strpos($sql, 'DELETE `oidcLinkRequest`') && false !== strpos($sql, 'IN (3)'));
+        $check("a delete of $class does not name the requests", !isset($items['oidclinkrequest']));
+    }
+    $check('nothing reads or writes the old table', [] === $names() && FOGBase::$DB->oldTable);
 
-    ProofColumns::$exists = 0;
-    FOGBase::$DB->log = [];
-    $check('a missing table is left out of a delete', null === $removed('oidc') && null === $removed('user'));
-    $removed('oidcidentity');
-    $check('also for an identity', [] === preg_grep('/oidcLinkRequest/', FOGBase::$DB->log));
+    $steps = (new \FOG\Plugins\OIDC\Managers\OIDCManager())->schema();
+    $check('no step moved', 12 === count($steps) && array_keys($steps) === range(0, 11));
+    // Runs the steps from a count, as core does.
+    $update = static function ($applied) use ($steps) {
+        foreach (array_slice($steps, $applied) as $step) {
+            $result = is_callable($step) ? $step() : FOGBase::$DB->query($step);
+            if (is_string($result)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    foreach (['1.6.42' => [11, true], '1.6.41' => [10, false]] as $release => $from) {
+        $reset();
+        FOGBase::$DB->oldTable = $from[1];
+        $link('sub-bob', 5);
+        $rows = ProofUser::$rows;
+        FOGBase::$DB->log = [];
+        $check("the update from $release ends", $update($from[0]));
+        $check("and drops the requests and nothing else ($release)", !FOGBase::$DB->oldTable && ['DROP TABLE IF EXISTS `oidcLinkRequest`'] === FOGBase::$DB->log);
+        $check("the links and accounts stay ($release)", ['sub-bob=5'] === $links() && $rows === ProofUser::$rows && $home === $callback());
+    }
 
     /*
-     * 6. The page.
+     * 9. The uninstall, with the old table and without it.
      */
-    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' page 2>&1', $html, $status);
-    $html = implode("\n", $html);
-    $check('the page is sent', 0 === $status);
-    $check('it names the account', false !== strpos($html, 'value="bob"'));
-    $check('it has one password field', 1 === substr_count($html, 'type="password"'));
-    $check('it carries the CSRF token', false !== strpos($html, 'name="_csrf" value="csrf"'));
-    $check('it says what to do without a password', false !== strpos($html, 'No FOG password?'));
-    $check('it escapes the provider name', false !== strpos($html, '&lt;Acme&gt;'));
-    $check('it shows the subject', false !== strpos($html, 'Provider subject: sub-bob'));
+    foreach ([true, false] as $there) {
+        $reset();
+        FOGBase::$DB->oldTable = $there;
+        $rows = ProofUser::$rows;
+        (new \FOG\Plugins\OIDC\Managers\OIDCManager())->uninstall();
+        $gone = \FOG\Base\FOGManagerController::$uninstalled;
+        $check('the uninstall drops the old table', 1 === count($names()) && !FOGBase::$DB->oldTable);
+        $check('before the providers that it points at', !in_array('OIDCProviders', FOGBase::$DB->droppedAfter ?? ['OIDCProviders'], true) && 'OIDCProviders' === end($gone));
+        $check('and every other table', 6 === count(array_unique($gone)));
+        $check('and no account', $rows === ProofUser::$rows);
+    }
 
     if (!$old) {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);
