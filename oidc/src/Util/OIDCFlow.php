@@ -66,6 +66,12 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     const NAME_TAKEN = 1062;
     /**
+     * The code of _insertUser() for a deadlock with another sign-in.
+     *
+     * @var int
+     */
+    const DEADLOCK = 1213;
+    /**
      * How long a started flow stays usable, in seconds.
      *
      * Long enough to type a password and answer an MFA prompt at the
@@ -659,10 +665,29 @@ class OIDCFlow extends \FOG\Base\FOGBase
             // replayed into a new one.
             throw new \Exception(_('The ID token could not be verified'));
         }
+        if (isset($claims['sub']) && null === self::_claimText($claims['sub'])) {
+            throw self::_refusal($provider, '', '', new \FOG\Items\User(0), 'the claim "sub" is not a text');
+        }
         if ('' === trim((string)($claims['sub'] ?? ''))) {
             throw new \Exception(_('The ID token carries no subject'));
         }
         return $claims;
+    }
+    /**
+     * The text of a claim, or null when the claim is not a text.
+     *
+     * PHP turns a list into the text "Array", and that would be one name for
+     * several people. A whole number has one text only, and some providers
+     * send an employee number that way. A larger number arrives as a float,
+     * which is not exact.
+     *
+     * @param mixed $claim the value of the claim
+     *
+     * @return string|null
+     */
+    private static function _claimText($claim)
+    {
+        return is_string($claim) || is_int($claim) ? trim((string)$claim) : null;
     }
     /**
      * Turns verified claims into the FOG user they identify.
@@ -687,7 +712,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
     private static function _resolveUser($provider, array $claims)
     {
         $subject = (string)$claims['sub'];
-        $username = self::_claimedName($provider, $claims);
+        $username = self::_claimedName($provider, $claims, $subject);
 
         $linkedId = OIDCIdentity::userIdFor($provider->get('id'), $subject);
         $byName = (new \FOG\Items\User())
@@ -731,6 +756,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
         if ($namedId > 0) {
             throw self::_refusal($provider, $subject, $username, $byName, self::_ownerOf($byName));
         }
+        if (!OIDCIdentity::isStorable($username)) {
+            throw self::_refusal($provider, $subject, $username, $byName, 'FOG cannot store this username');
+        }
         if (!$provider->get('jitProvision')) {
             throw self::_refusal(
                 $provider,
@@ -746,11 +774,19 @@ class OIDCFlow extends \FOG\Base\FOGBase
         try {
             return self::_provisionUser($provider, $claims, $username);
         } catch (\Exception $e) {
+            if (self::DEADLOCK === $e->getCode()) {
+                // The other sign-in goes on, so start again after it.
+                return self::_resolveUser($provider, $claims);
+            }
             if (self::NAME_TAKEN !== $e->getCode()) {
                 throw $e;
             }
         }
-        // Outside the transaction, which a refusal rolls back.
+        // Outside the transaction, which a refusal rolls back. The same person
+        // can sign in twice at once, and then the other sign-in made the link.
+        if (OIDCIdentity::userIdFor($provider->get('id'), $subject) > 0) {
+            return self::_resolveUser($provider, $claims);
+        }
         $byName = (new \FOG\Items\User())
             ->set('name', $username)
             ->load('name');
@@ -775,7 +811,10 @@ class OIDCFlow extends \FOG\Base\FOGBase
         if ('' === $source) {
             $owner = 'a local FOG account';
         } elseif (OIDC::AUTH_SOURCE === $source) {
-            $owner = 'an account of an identity provider and is not linked to this identity (a user with full access can link it with the REST API class oidcidentity)';
+            $owner = 'an account of an identity provider and is not linked to this identity.'
+                . ' To let this person in, do one of these: link the identity to the account with the REST API class oidcidentity,'
+                . ' use Return To Local Login on the account and give it a FOG password,'
+                . ' or delete the account, so that the next sign-in makes a new one when "Create Users On First Login" is on';
         } else {
             $owner = "an account of the sign-in source $source";
         }
@@ -817,16 +856,20 @@ class OIDCFlow extends \FOG\Base\FOGBase
     /**
      * The username that the provider claims for this identity.
      *
-     * @param OIDC  $provider the provider
-     * @param array $claims   the verified claims
+     * @param OIDC   $provider the provider
+     * @param array  $claims   the verified claims
+     * @param string $subject  the sub claim
      *
      * @throws Exception
      * @return string
      */
-    private static function _claimedName($provider, array $claims)
+    private static function _claimedName($provider, array $claims, $subject)
     {
         $claimName = (string)$provider->get('userClaim');
-        $username = trim((string)($claims[$claimName] ?? ''));
+        $username = self::_claimText($claims[$claimName] ?? '');
+        if (null === $username) {
+            throw self::_refusal($provider, $subject, '', new \FOG\Items\User(0), "the claim \"$claimName\" is not a text");
+        }
         if ('' === $username) {
             throw new \Exception(
                 sprintf(
@@ -880,10 +923,11 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     private static function _refreshProfile($provider, array $claims, $user)
     {
-        $display = trim((string)($claims['name'] ?? ''));
+        $display = (string)self::_claimText($claims['name'] ?? '');
         if ('' === $display) {
-            // No name claim at all -- Google omits it on some scopes. Leave
-            // whatever is there rather than blanking a good value.
+            // No name claim, or one that is not a text. Google omits it on
+            // some scopes. Leave whatever is there rather than blanking a
+            // good value.
             $display = (string)$user->get('display');
         }
         $api = (string)$provider->get('allowapi');
@@ -920,8 +964,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * plugin is later removed.
      *
      * The name was free a moment ago. If an account took it since then, or
-     * if the column would cut the name to a different one, nothing is
-     * written: this must never reach an account that exists.
+     * if the column stored a different name, nothing is written: this must never reach an account that exists.
      *
      * @param OIDC   $provider the provider
      * @param array  $claims   the verified claims
@@ -932,14 +975,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     private static function _provisionUser($provider, array $claims, $username)
     {
-        if (!OIDCIdentity::isStorable($username)) {
-            throw new \Exception(
-                _('The identity provider sent a username that FOG cannot store. No account was created. Ask your FOG administrator.')
-            );
-        }
         $user = (new \FOG\Items\User())
             ->set('name', $username)
-            ->set('display', trim((string)($claims['name'] ?? '')) ?: $username)
+            ->set('display', self::_claimText($claims['name'] ?? '') ?: $username)
             ->set('authsource', OIDC::AUTH_SOURCE)
             ->set('api', $provider->get('allowapi'))
             // Never a password anybody could type. The identity is proven by
@@ -1003,6 +1041,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
             } catch (\PDOException $e) {
                 if (1062 === (int)self::$DB->errorCode) {
                     throw $taken;
+                }
+                if (self::DEADLOCK === (int)self::$DB->errorCode) {
+                    throw new \Exception('Another sign-in locked the users table', self::DEADLOCK);
                 }
                 throw new \Exception(_('The FOG account could not be created. Ask your FOG administrator.'));
             }

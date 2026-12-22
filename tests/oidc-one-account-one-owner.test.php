@@ -266,6 +266,7 @@ namespace {
     /** Core's page helpers. */
     class ProofPage
     {
+        public $obj;
         public static function makeTabUpdateURL($tab, $id)
         {
             return "?tab=$tab&id=$id";
@@ -344,6 +345,8 @@ namespace {
         public static $throwOnQueryError = false;
         public $error = false;
         public $errorCode = 0;
+        /** Whether the next raw insert is the victim of a deadlock. */
+        public $deadlock = false;
         /** The rows that a ROLLBACK puts back. */
         public $before = [];
         private $_inserted = 0;
@@ -364,6 +367,11 @@ namespace {
                 $this->oldTable = false;
                 $this->droppedAfter = \FOG\Base\FOGManagerController::$uninstalled;
             } elseif ($has('INSERT INTO `users`')) {
+                if ($this->deadlock) {
+                    $this->deadlock = false;
+                    $this->errorCode = 1213;
+                    throw new \PDOException('deadlock');
+                }
                 try {
                     $this->_inserted = ProofUser::insert(
                         ['name' => $bind['name'], 'password' => $bind['pass'], 'authsource' => $bind['source']],
@@ -649,6 +657,45 @@ namespace {
         $check("and that account is unchanged ('$source')", 'theirs' === $rows[8]['password'] && $source === $rows[8]['authsource'] && 3 === count($rows));
     }
 
+    // The same person signs in twice at once: the other sign-in made the link.
+    $both = static function ($subject, $providerId) use ($reset, $callback) {
+        $reset(['jitProvision' => '1']);
+        ProofUser::$before = static function () use ($subject, $providerId) {
+            ProofUser::$rows[8] = ['name' => 'new', 'authsource' => 'oidc', 'id' => 8] + ProofUser::$rows[5];
+            FOGController::$saved[] = [OIDCIdentity::class, ['providerId' => $providerId, 'subject' => $subject, 'userId' => 8]];
+            FOGBase::$DB->before = [ProofUser::$rows, FOGController::$saved];
+            ProofUser::$before = null;
+        };
+        return $callback('sub-new', 'new');
+    };
+    $check('two sign-ins of one person at once both work', $home === $both('sub-new', 1) && [['new', 'oidc']] === ProofUser::$sessions && [] === ProofAudit::$rows && 1 === count($links()) && 3 === count(ProofUser::$rows));
+    // Core inserts in one statement. The two of FOG 1.6 can deadlock.
+    $reset(['jitProvision' => '1']);
+    FOGBase::$DB->deadlock = true;
+    $check('a deadlock with another sign-in starts again', $home === $callback('sub-new', 'new') && 1 === count($links()) && $old !== FOGBase::$DB->deadlock);
+    $check('but not of two subjects', $login === $both('sub-other', 1) && [] === ProofUser::$sessions && $neutral === FOGBase::$message);
+    $check('nor of two providers', $login === $both('sub-new', 2) && [] === ProofUser::$sessions && $neutral === FOGBase::$message);
+
+    // A claim that is not a text.
+    foreach (['a list' => ['new', 'x'], 'an object' => ['a' => 'new'], 'true' => true, 'a float' => 1.5] as $label => $value) {
+        foreach (['preferred_username', 'sub'] as $claim) {
+            $reset(['jitProvision' => '1']);
+            $rows = ProofUser::$rows;
+            $went = $callback('sub-new', 'new', [$claim => $value]);
+            $text = json_decode(ProofAudit::$rows[0]['text'] ?? '', true);
+            $check(
+                "$label as $claim is refused",
+                $login === $went && $neutral === FOGBase::$message && $rows === ProofUser::$rows && [] === $links() && [] === ProofUser::$sessions
+                && "the claim \"$claim\" is not a text" === ($text['reason'] ?? '') && 1 === count($GLOBALS['errorLog'])
+            );
+        }
+        $reset(['jitProvision' => '1']);
+        $check("$label as the display name is not used", $home === $callback('sub-new', 'new', ['name' => $value]) && 'new' === end(ProofUser::$rows)['display']);
+        $check("$label as the display name keeps the old one", $home === $callback('sub-new', 'new', ['name' => 'Ann']) && $home === $callback('sub-new', 'new', ['name' => $value]) && 'Ann' === end(ProofUser::$rows)['display']);
+    }
+    $reset(['jitProvision' => '1']);
+    $check('a whole number is a text', $home === $callback(42, 4711) && '4711' === end(ProofUser::$rows)['name'] && 0 === strpos($links()[0], '42='));
+
     $long = str_repeat('n', 255);
     foreach (
         [
@@ -659,13 +706,12 @@ namespace {
         $reset(['jitProvision' => '1']);
         ProofUser::$rows[5]['name'] = false === strpos($claimed, 'n') ? 'bob' : $long;
         $rows = ProofUser::$rows;
-        $check("$label is refused", $login === $callback('sub-new', $claimed) && $rows === ProofUser::$rows && [] === $links() && [] === ProofUser::$sessions);
-        $check("$label: with a reason", false !== strpos(FOGBase::$message, 'cannot store'));
+        $check("$label is refused", $login === $callback('sub-new', $claimed) && $refusedBecause('FOG cannot store this username', $rows, 0, ''));
         // The columns of the audit log cannot hold it either.
         $reset();
         ProofUser::$rows[5]['name'] = 'bill';
         $rows = ProofUser::$rows;
-        $check("$label: audited when jitProvision is off", $login === $callback('sub-new', $claimed) && $refusedBecause('is off', $rows, 0, ''));
+        $check("$label: audited when jitProvision is off", $login === $callback('sub-new', $claimed) && $refusedBecause('FOG cannot store this username', $rows, 0, ''));
         $check("$label: in a text that fits", 0 === preg_match('/[^\x20-\x7E]/', ProofAudit::$rows[0]['text']));
     }
     foreach ([' new', 'new '] as $claimed) {
@@ -993,6 +1039,22 @@ namespace {
     $check('and names the way back', false !== strpos($html, 'Return To Local Login'));
     ProofOldAuthorization::$full = false;
     $check('nobody else sees it', '' === $tabOf());
+
+    // An account of OIDC that has no link: the ways out, in both places.
+    $reset();
+    ProofUser::$rows[5]['authsource'] = 'oidc';
+    $callback();
+    require $root . '/oidc/src/Pages/OIDCManagement.php';
+    $page = (new ReflectionClass(\FOG\Plugins\OIDC\Pages\OIDCManagement::class))->newInstanceWithoutConstructor();
+    $page->obj = new OIDC(1);
+    $dialog = new ReflectionMethod($page, 'deleteModal');
+    $dialog->setAccessible(true);
+    $html = $dialog->invoke($page);
+    foreach (['the REST API class oidcidentity', 'Return To Local Login', 'delete the account'] as $part) {
+        $check("the log names the way out: $part", false !== strpos($GLOBALS['errorLog'][0], $part));
+        $check("the delete dialog too: $part", false !== strpos($html, $part));
+    }
+    $check('the delete dialog keeps the buttons of core', false !== strpos($html, 'id="deleteModal"') && false !== strpos($html, 'id="confirmDeleteModal"') && false !== strpos($html, 'id="closeDeleteModal"'));
 
     /*
      * 9. The update from release 1.6.42, with a request that waits.
