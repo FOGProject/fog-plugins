@@ -153,6 +153,28 @@ namespace FOG\Base {
             return strtoupper(preg_replace('/[^A-Za-z0-9]/', '', (string)$val));
         }
         /**
+         * Core reads the row again. The stub's row is already in hand.
+         *
+         * @return self
+         */
+        public function load()
+        {
+            return $this;
+        }
+        /**
+         * Core's list of the links the next assocSetter() adds. A test sets
+         * them as 'added'; the stub gives them back for the role link only.
+         *
+         * @param string $assocItem the association
+         * @param string $alterItem the other end
+         *
+         * @return array
+         */
+        protected function assocAdded($assocItem, $alterItem = '')
+        {
+            return 'role' === $alterItem ? (array)($this->data['added'] ?? []) : [];
+        }
+        /**
          * Core's association setter. The stub has nothing to set.
          *
          * @return self

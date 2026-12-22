@@ -325,13 +325,30 @@ class AddLDAPGroupTabs extends \FOG\Base\Hook
             return;
         }
 
-        foreach (self::positiveIntIds($items) as $groupID) {
-            $group = self::getClass($target['owner'], $groupID);
-            if (!$group->isValid()) {
-                continue;
+        try {
+            foreach (self::positiveIntIds($items) as $groupID) {
+                $group = self::getClass($target['owner'], $groupID);
+                if (!$group->isValid()) {
+                    continue;
+                }
+                $group->{$method}([$ownerID]);
+                $group->save();
             }
-            $group->{$method}([$ownerID]);
-            $group->save();
+        } catch (\Exception $e) {
+            // Core refuses a role the caller may not assign. Nothing above
+            // this hook catches, so the page would show no reason. Any other
+            // failure stays what it was.
+            if (\FOG\Router\HTTPResponseCodes::HTTP_FORBIDDEN !== (int)$e->getCode()) {
+                throw $e;
+            }
+            $arguments['code'] = \FOG\Router\HTTPResponseCodes::HTTP_FORBIDDEN;
+            $arguments['msg'] = json_encode(
+                [
+                    'error' => $e->getMessage(),
+                    'title' => _('LDAP Group Update Fail')
+                ]
+            );
+            return;
         }
         // A change here changes who has what, and the answer is cached.
         \FOG\Auth\Authorization::resetCache();

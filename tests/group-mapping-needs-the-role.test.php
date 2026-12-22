@@ -128,13 +128,14 @@ namespace {
         ];
         $edit = static function ($id, $key, $value) use ($group, $code) {
             return $code(static function () use ($group, $id, $key, $value) {
-                (new $group($id))->set($key, $value)->assertRename();
+                (new $group($id))->set($key, $value)->save();
             });
         };
         $check("$group: a rename is a new grant of its roles", 403 === $edit(3, 'name', 'everyone'));
         $check("$group: a move to another server is one too", 403 === $edit(3, $owner, 2));
         $check("$group: a rename is a new grant of its user groups", 403 === $edit(4, 'name', 'everyone'));
         $check("$group: held roles can be renamed", 0 === $edit(5, 'name', 'everyone'));
+        $check("$group: a new role is asked about before the row is stored", 403 === $edit(5, 'added', [1]));
         $check("$group: saved unchanged, it grants nothing new", 0 === $edit(3, 'name', 'admins'));
     }
 

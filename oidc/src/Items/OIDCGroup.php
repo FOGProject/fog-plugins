@@ -131,17 +131,25 @@ class OIDCGroup extends \FOG\Base\FOGController
         \FOG\Auth\Authorization::assertCanJoinUserGroups($groups);
     }
     /**
-     * Refuses a rename or a move that grants more than the caller holds.
+     * Refuses a save that grants more than the caller holds.
+     *
+     * The core bulk edit asks this before its transaction.
      *
      * @throws \Exception code 403 when the caller may not assign the roles
      *
      * @return void
      */
-    public function assertRename()
+    public function assertAssignable()
     {
+        // Asked before the row is written, so a refusal changes nothing.
+        if (method_exists($this, 'assocAdded')) {
+            self::assertMayGrant(
+                $this->assocAdded('OIDCGroupRoleAssociation', 'role', true),
+                $this->assocAdded('OIDCGroupUserGroupAssociation', 'usergroup', true)
+            );
+        }
         // A rename points every role of the group at other people, so it is
-        // a new grant of all of them. Asked before the row is written. A
-        // new group has no role yet: insertBatch() checks the ones it gets.
+        // a new grant of all of them.
         $stored = new self((int)$this->get('id'));
         if ($stored->isValid()
             && ((string)$stored->get('name') !== (string)$this->get('name')
@@ -163,7 +171,7 @@ class OIDCGroup extends \FOG\Base\FOGController
      */
     public function save()
     {
-        $this->assertRename();
+        $this->assertAssignable();
         parent::save();
         return $this
             ->assocSetter('OIDCGroupRoleAssociation', 'role', true)
