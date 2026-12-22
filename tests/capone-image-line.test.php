@@ -201,6 +201,17 @@ try {
 } catch (\RuntimeException $e) {
     check('assigned path unavailable' === $e->getMessage(), 'an unavailable explicit assignment does not use the legacy path');
 }
+$log = tempnam(sys_get_temp_dir(), 'capone-log');
+$priorLog = ini_set('error_log', $log);
+$skipped = \FOG\Plugins\Capone\Util\CaponeTasking::encodedLine($resolverImage, $node, $types);
+ini_set('error_log', (string)$priorLog);
+$logged = (string)file_get_contents($log);
+unlink($log);
+check(
+    null === $skipped
+    && false !== strpos($logged, 'on node 10.0.0.5 skipped: assigned path unavailable'),
+    'a refused image is skipped, and its reason and node go only to the error log'
+);
 
 if ($failures) {
     foreach ($failures as $f) {

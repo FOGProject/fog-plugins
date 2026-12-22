@@ -45,6 +45,32 @@ class CaponeTasking extends \FOG\Base\FOGBase
         4 => 'dd'
     ];
     /**
+     * The base64 line for one image, or null when core refuses its path.
+     *
+     * FOS reads only encoded image lines from this endpoint, so the reason
+     * goes to the server's error log, never to the response.
+     *
+     * @param object $Image       the image
+     * @param object $StorageNode the node the deploy policy selected
+     * @param array  $imgTypes    image type id => FOS type letter
+     *
+     * @return string|null
+     */
+    public static function encodedLine($Image, $StorageNode, array $imgTypes)
+    {
+        try {
+            return base64_encode(self::imageLine($Image, $StorageNode, $imgTypes));
+        } catch (\RuntimeException $e) {
+            error_log(sprintf(
+                'FOG Capone: image %s on node %s skipped: %s',
+                $Image->get('path'),
+                $StorageNode->get('ip'),
+                $e->getMessage()
+            ));
+            return null;
+        }
+    }
+    /**
      * Builds the unencoded line FOS reads for one Capone image.
      *
      * Fields: path|osid|type|parttype|format|storage|storageip|osfamily.
@@ -165,14 +191,11 @@ class CaponeTasking extends \FOG\Base\FOGBase
                         ) {
                             continue;
                         }
-                        try {
-                            $line = self::imageLine($Image, $StorageNode, $this->imgTypes);
-                        } catch (\RuntimeException $e) {
-                            // FOS expects only encoded image lines on this endpoint.
-                            error_log('FOG Capone: ' . $e->getMessage());
+                        $line = self::encodedLine($Image, $StorageNode, $this->imgTypes);
+                        if (null === $line) {
                             continue;
                         }
-                        printf("%s\n", base64_encode($line));
+                        printf("%s\n", $line);
                         unset($Capone);
                     }
                     throw new \Exception(
