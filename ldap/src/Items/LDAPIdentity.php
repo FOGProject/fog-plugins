@@ -292,13 +292,17 @@ class LDAPIdentity extends \FOG\Base\FOGController
         );
     }
     /**
-     * Refuses to take away a link that the last administrator can need.
+     * Refuses to take away what the last administrator needs to sign in.
      *
      * An account without a link can be signed in to by its name only, and the
      * person can have another username by now. When one link of two goes, FOG
      * cannot know that the server of the other one still works. So that
      * account does not count, except when its server is deleted: then the
      * other link is enough, or no server could be deleted.
+     *
+     * An account that never had a link counts while no server goes. When one
+     * goes, FOG cannot know that another server has the person. Without any
+     * server no account of LDAP counts.
      *
      * Call it before the delete. The administrator lock stays until the
      * request ends, so the delete is under it too. An install that has no
@@ -324,6 +328,8 @@ class LDAPIdentity extends \FOG\Base\FOGController
             'SELECT `liID` AS `id`, `liUserID` AS `user`, ' . $in . ' AS `goes` FROM `ldapIdentity`',
             []
         );
+        $servers = array_column(LDAPDatabase::readRows('SELECT `lsID` AS `id` FROM `LDAPServers`', []), 'id');
+        $left = 'liServerID' === $column ? array_diff($servers, $ids) : $servers;
         $lose = $keep = [];
         foreach ($rows as $row) {
             if (!$row['goes']) {
@@ -332,13 +338,27 @@ class LDAPIdentity extends \FOG\Base\FOGController
                 $lose[$row['id']] = $row['user'];
             }
         }
-        $users = 'liServerID' === $column ? array_diff($lose, $keep) : $lose;
+        $ldap = array_column(
+            LDAPDatabase::readRows(
+                'SELECT `uId` AS `id` FROM `users` WHERE `uAuthSource` = :source',
+                ['source' => LDAPPluginHook::AUTH_SOURCE]
+            ),
+            'id'
+        );
+        if ('liServerID' === $column) {
+            $users = array_diff($ldap, $keep);
+        } else {
+            $users = $left ? array_intersect($ldap, $lose) : $ldap;
+        }
+        if ('liUserID' === $column && $users) {
+            $users = array_merge($users, $ids);
+        }
         $remains = static function (array $without) {
             return \FOG\Auth\Authorization::adminExistsGiven(
                 ['interactiveOnly' => true, 'excludeUsers' => $without]
             );
         };
-        if ($users && $remains([]) && !$remains($users)) {
+        if ($users && $remains($servers ? [] : $ldap) && !$remains($users)) {
             throw new \Exception(
                 _('This would leave no administrator who can sign in to FOG. Make sure that another administrator can sign in first.'),
                 409

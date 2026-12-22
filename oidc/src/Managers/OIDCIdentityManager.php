@@ -139,11 +139,14 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
             false === $col ? [0] : array_column((array)$values, $col)
         );
         $owners = [];
+        $idAt = array_search('id', (array)$fields, true);
         foreach ((array)$values as $row) {
+            // A field that is not named keeps the value of the stored link.
+            $stored = new \FOG\Plugins\OIDC\Items\OIDCIdentity(false === $idAt ? 0 : (int)$row[$idAt]);
             $link = [];
             foreach (['providerId', 'subject', 'userId', 'id'] as $field) {
                 $at = array_search($field, (array)$fields, true);
-                $link[] = false === $at ? '' : $row[$at];
+                $link[] = false === $at ? $stored->get($field) : $row[$at];
             }
             \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOneAccount(...$link);
             // The rows before this one are not stored yet.

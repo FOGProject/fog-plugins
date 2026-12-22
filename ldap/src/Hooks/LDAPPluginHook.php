@@ -60,6 +60,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
      */
     const OTHER_KIND = 'the server gives no external ID, or another kind than the stored links of this server have';
     /**
+     * The reason when FOG does not know which attribute has the ID.
+     */
+    const NO_ROOT = 'the root entry of the server could not be read, so FOG does not know which attribute has the external ID';
+    /**
      * The ordered access tiers (TIER_NONE/NOMATCH/USER/ADMIN) are gone.
      *
      * They existed because authLDAP() returned a scalar access level, so
@@ -399,12 +403,29 @@ class LDAPPluginHook extends \FOG\Base\Hook
         // Another case is the same name.
         $keepName = $byLink
             && mb_strtolower((string)$user->get('name'), 'UTF-8') !== mb_strtolower((string)$name, 'UTF-8');
+        if ($byLink
+            && $named->isValid()
+            && (int)$named->get('id') !== (int)$user->get('id')
+            && !defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_ACCOUNT')
+        ) {
+            // An older FOG looks for the account by the typed name again.
+            throw new \Exception(
+                sprintf(
+                    'the person has FOG account %d, and the username is the name of FOG account %d. '
+                    . 'Rename one of them, or update FOG',
+                    $user->get('id'),
+                    $named->get('id')
+                ),
+                self::NOT_THEIRS
+            );
+        }
         if (!$byLink) {
             $user = $named;
             if ($user->isValid() && !self::_isOwned($user)) {
                 throw new \Exception('another account took the name');
             }
-            self::_assertSameKind($answers);
+            $hasLink = in_array((int)$user->get('id'), array_filter(array_column($links, 'user')), true);
+            self::_assertSameKind($answers, $hasLink);
             /**
              * The column compares names without accents and in a loose way,
              * so the row can be the account of somebody else. A difference in
@@ -423,8 +444,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 }
             }
             // An account that has a link belongs to somebody else.
-            if (null !== $others && !in_array((int)$user->get('id'), array_filter(array_column($links, 'user')), true)) {
-                self::_assertOnePerson($name, $answers, $others);
+            if (null !== $others && !$hasLink) {
+                self::_assertOnePerson($name, $user, $answers, $others);
             }
         }
         $code = 0;
@@ -546,19 +567,29 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * Refuses a person without a link when a server gives another kind of ID
      * than the one in its links: the person can have a link of that kind.
      *
+     * An entry without an ID is refused only for an account that has a link.
+     *
      * @param array $answers the servers that accepted the person
+     * @param bool  $hasLink whether the account has a link
      *
      * @throws \Exception when the kinds differ
      * @return void
      */
-    private static function _assertSameKind(array $answers)
+    private static function _assertSameKind(array $answers, $hasLink)
     {
         $kinds = LDAPIdentity::kinds();
         foreach ($answers as $answer) {
             $stored = $kinds[(int)$answer['server']->get('id')] ?? [];
-            if ($stored && !in_array(LDAPIdentity::kindOf($answer['external']), $stored, true)) {
+            $kind = LDAPIdentity::kindOf($answer['external']);
+            if (!$stored || in_array($kind, $stored, true)) {
+                continue;
+            }
+            // Without the root entry FOG reads entryUUID. Another stored kind
+            // says that the server gave its root entry before.
+            $unread = $answer['server']->rootUnread() && array_diff($stored, ['uuid']);
+            if ($unread || $hasLink || '' !== $kind) {
                 throw new \Exception(
-                    $answer['server']->get('name') . ': ' . self::OTHER_KIND,
+                    $answer['server']->get('name') . ': ' . ($unread ? self::NO_ROOT : self::OTHER_KIND),
                     self::NOT_THEIRS
                 );
             }
@@ -569,16 +600,24 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * another person. FOG has one account for the name, and it must not
      * depend on who signs in first.
      *
-     * @param string $name    the username
-     * @param array  $answers the servers that accepted the person
-     * @param array  $others  the servers that did not
+     * Where no server gives an ID there is never a link, so each sign-in comes
+     * here. Then a server that does not answer refuses nobody who has an
+     * account.
+     *
+     * @param string          $name    the username
+     * @param \FOG\Items\User $user    the account that has the name, if any
+     * @param array           $answers the servers that accepted the person
+     * @param array           $others  the servers that did not
      *
      * @throws \Exception when there is another person, or a server that has to
      *                    be asked does not answer
      * @return void
      */
-    private static function _assertOnePerson($name, array $answers, array $others)
+    private static function _assertOnePerson($name, $user, array $answers, array $others)
     {
+        // The stored name can have other case or accents.
+        $names = array_unique([$name, $user->isValid() ? (string)$user->get('name') : $name]);
+        $neverLinked = $user->isValid() && !array_filter(array_column($answers, 'external'), 'strlen');
         $found = [];
         $theirs = $answers;
         if (!self::_isProved($answers)) {
@@ -593,22 +632,28 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if ($LDAP->passwordProved()) {
                 continue;
             }
+            $hidden = false;
             try {
-                $entries = $LDAP->entriesFor($name);
-            } catch (\Exception $e) {
-                if (self::_isReplica($LDAP, $answers)) {
-                    continue;
+                foreach ($names as $each) {
+                    $entries = $LDAP->entriesFor($each);
+                    $hidden = $hidden || null === $entries;
+                    foreach ((array)$entries as $entry) {
+                        $found[] = [$LDAP, $entry];
+                    }
                 }
-                throw new \Exception('could not check ' . $LDAP->get('name') . ': ' . $e->getMessage(), self::NOT_THEIRS);
+            } catch (\Exception $e) {
+                $failed = 'could not check ' . $LDAP->get('name') . ': ' . $e->getMessage();
+                if ($neverLinked) {
+                    error_log('FOG LDAP: ' . $failed);
+                } elseif (!self::_isReplica($LDAP, $answers)) {
+                    throw new \Exception($failed, self::NOT_THEIRS);
+                }
             }
-            if (null === $entries) {
+            if ($hidden) {
                 error_log(
                     'FOG LDAP: ' . $LDAP->get('name') . ' has no bind account, so FOG cannot see whether it has '
                     . 'another person with the username of a first sign-in'
                 );
-            }
-            foreach ((array)$entries as $entry) {
-                $found[] = [$LDAP, $entry];
             }
         }
         foreach ($found as list($LDAP, $entry)) {
@@ -647,9 +692,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * Whether a server that does not answer has the same directory as one
      * that accepted the person. Then it knows no other person.
      *
-     * The search bases must have the same domain part, and there must be a
-     * proof: both servers gave the same external ID before, or the Active
-     * Directory that accepted the person lists the other one.
+     * Both must find the same person for a name, and there must be a proof
+     * that they have one directory: both gave the same external ID before, or
+     * the Active Directory that accepted the person lists the other one.
      *
      * @param \FOG\Plugins\LDAP\Items\LDAP $LDAP    the server
      * @param array                         $answers the servers that accepted
@@ -659,8 +704,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
     private static function _isReplica($LDAP, array $answers)
     {
         foreach ($answers as $answer) {
-            if ('' !== $LDAP->domain()
-                && $LDAP->domain() === $answer['server']->domain()
+            if ($LDAP->findsSamePerson($answer['server'])
                 && (LDAPIdentity::shareEntry($LDAP->get('id'), $answer['server']->get('id'))
                 || $answer['lists']($LDAP->get('address')))
             ) {

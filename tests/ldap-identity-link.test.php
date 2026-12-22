@@ -125,6 +125,9 @@ namespace {
     };
     $other = 'the account is linked to another entry of this server';
     $none = 'the account has links, and none for this server';
+    $taken = static function ($theirs, $named) {
+        return "the person has FOG account $theirs, and the username is the name of FOG account $named. Rename one of them, or update FOG";
+    };
     $noId = 'the server gives no external ID, and the account has a link';
 
     /*
@@ -207,12 +210,16 @@ namespace {
         $is('which keeps its FOG name', 'kim' === TableUser::$rows[3]['name']);
         $accounts(['kim' => 'ldap', 'kim2' => 'ldap']);
         $before = $state();
-        $is('also when the username belongs to another account', 3 === $in('kim2') && [[1, $one, 3]] === $links()
-            && ['kim', 'kim2'] === array_column(TableUser::$rows, 'name'));
+        // A FOG without SIGN_IN_KEEPS_ACCOUNT looks for the typed name again.
+        $is('also when the username belongs to another account', $old
+            ? 0 === $in('kim2') && $refused($taken(3, 4), $before)
+            : 3 === $in('kim2') && [[1, $one, 3]] === $links() && ['kim', 'kim2'] === array_column(TableUser::$rows, 'name'));
         $linked([1, $one, 3], [1, $two, 4]);
         $servers = [1 => $with(['kim2' => $one, 'kim' => $two])];
-        $is('two people who swap names keep their accounts', 3 === $in('kim2') && 4 === $in('kim')
-            && ['kim', 'kim2'] === array_column(TableUser::$rows, 'name'));
+        $before = $state();
+        $is('two people who swap names keep their accounts', $old
+            ? 0 === $in('kim2') && $refused($taken(3, 4), $before) && 0 === $in('kim') && $refused($taken(4, 3), $before)
+            : 3 === $in('kim2') && 4 === $in('kim') && ['kim', 'kim2'] === array_column(TableUser::$rows, 'name'));
         $servers = [1 => $with(['kim2' => $one])];
         $linked([1, $one, 3]);
         foreach (['', 'oidc'] as $source) {
@@ -325,7 +332,10 @@ namespace {
         $is('nor its display name', 3 === $in('kim') && (!$kerberos || 'from 2' === TableUser::$rows[3]['display']));
         $servers = $both;
         $linked([2, $two, 4]);
-        $is('a server knows the person as another account', 4 === $in('kim') && 'lee' === TableUser::$rows[4]['name'] && !in_array(3, array_column($links(), 2), true));
+        $before = $state();
+        $is('a server knows the person as another account', $old
+            ? 0 === $in('kim') && $refused($taken(4, 3), $before)
+            : 4 === $in('kim') && 'lee' === TableUser::$rows[4]['name'] && !in_array(3, array_column($links(), 2), true));
         // The password proves both entries, so both accounts are theirs.
         $linked([1, $one, 3], [2, $two, 4]);
         $before = $state();
@@ -349,7 +359,7 @@ namespace {
         $pair = static function ($external, array $second = []) use ($with, $one) {
             $of = [
                 1 => $with(['kim' => $one], ['name' => 'here', 'address' => 'dc1', 'searchDN' => 'dc=x']),
-                2 => $with(null === $external ? [] : ['kim' => $external], $second + ['name' => 'there', 'address' => 'dc2', 'searchDN' => 'ou=p,dc=x', 'noRealm' => '1'])
+                2 => $with(null === $external ? [] : ['kim' => $external], $second + ['name' => 'there', 'address' => 'dc2', 'searchDN' => 'dc=x', 'noRealm' => '1'])
             ];
             foreach ($of[2]['passwords'] as $dn => $pass) {
                 $of[2]['passwords'][$dn] = 'cn=svc' === $dn ? $pass : 'different';
@@ -454,8 +464,28 @@ namespace {
         $is('a replica that is down: it had the same entry', 0 < $in('kim') && 3 === count($links()));
         $accounts(['lee' => 'ldap']);
         $linked([1, $two, 3], [2, $two, 3]);
-        $servers = $pair(null, ['searchDN' => 'dc=y']);
-        $is('the same entry, but another domain', $isDown());
+        // The other server must find the same person for a name.
+        foreach (
+            [
+                'another domain' => [['searchDN' => 'dc=y'], [], false],
+                'a wider base' => [[], ['searchDN' => 'ou=p,dc=x'], false],
+                'another scope' => [['searchScope' => '1'], [], false],
+                'another name attribute' => [['userNamAttr' => 'mail'], [], false],
+                'no base' => [['searchDN' => ''], ['searchDN' => ''], false],
+                'an escaped comma is no separator' => [['searchDN' => 'o=a\\, b'], ['searchDN' => 'o=a\\,b'], false],
+                'another spelling of the base' => [['searchDN' => 'OU=P, DC = X'], ['searchDN' => 'ou=p,dc=x'], true],
+                'a base without a domain' => [['searchDN' => 'O=Corp'], ['searchDN' => 'o=corp'], true]
+            ] as $label => list($there, $here, $works)
+        ) {
+            $accounts(['lee' => 'ldap']);
+            $linked([1, $two, 3], [2, $two, 3]);
+            $servers = $pair(null, $there);
+            $servers[1]['row'] = $here + $servers[1]['row'];
+            $servers[1]['passwords']['uid=kim,' . $servers[1]['row']['searchDN']] = 'secret';
+            $is("a replica that is down, $label", $works ? 0 < $in('kim') : $isDown());
+        }
+        $accounts(['lee' => 'ldap']);
+        $linked([1, $two, 3], [2, $two, 3]);
         $servers = $pair(null);
         $linked([1, $two, 3], [2, $three, 3]);
         $is('two entries of one account prove no replica', $isDown());
@@ -470,17 +500,92 @@ namespace {
         $servers[1]['controllers'] = ['dc9'];
         $is('a controller that the domain does not list', $isDown());
         $servers[1]['controllers'] = ['dc2'];
+        // The domain keeps sAMAccountName unique, and no other name.
+        foreach (['sAMAccountName' => true, 'userPrincipalName' => false] as $attribute => $works) {
+            foreach (['ou=p,dc=x' => $works, 'ou=p,dc=y' => false] as $base => $counts) {
+                $accounts([]);
+                $linked();
+                $domain = $servers;
+                $servers[1]['row'] = ['userNamAttr' => $attribute] + $servers[1]['row'];
+                $servers[1]['passwords'][strtolower($attribute) . '=kim,dc=x'] = 'secret';
+                $servers[2]['row'] = ['userNamAttr' => strtolower($attribute), 'searchDN' => $base] + $servers[2]['row'];
+                $is("a controller that is down, $attribute, $base", $counts ? 0 < $in('kim') : $isDown());
+                $servers = $domain;
+            }
+        }
+        $accounts([]);
+        $linked();
         unset($servers[1]['root']);
         $is('the list counts in Active Directory only', $isDown());
+
+        // Where no server gives an ID, there is never a link.
+        $servers = $pair(null);
+        $servers[1] = $with(['kim' => ''], ['name' => 'here']);
+        $accounts([]);
+        $is('no IDs and a server that is down: a new account is refused', $isDown());
+        $accounts(['kim' => 'ldap']);
+        $is('an account that is there signs in', 3 === $in('kim')
+            && ['FOG LDAP: could not check there: the server is down'] === $GLOBALS['errorLog'] && [] === Audit::$rows);
+        $servers = $pair($one);
+        $before = $state();
+        $is('not when the server that accepts gives an ID', 0 === $in('kim') && $refused('could not check there: the server is down', $before));
         $GLOBALS['down'] = [];
+        $servers = $pair($two);
+        $servers[1] = $with(['kim' => ''], ['name' => 'here']);
+        $servers[2]['names']['kim'] = ['uid=other,dc=x'];
+        $is('nor when the server has another person', 0 === $in('kim') && $refused($two2('here', 'there'), $before));
+
+        // The other server is asked for the stored name too.
+        foreach (['KIM' => 'kim', 'rene' => "ren\u{E9}"] as $typed => $name) {
+            foreach ([$typed, $name] as $there) {
+                $servers = [
+                    1 => $with([$typed => $one, $name => $one], ['name' => 'here']),
+                    2 => $with([$there => $two], ['name' => 'there'])
+                ];
+                $servers[1]['names'][$name] = $servers[1]['names'][$typed];
+                $servers[2]['passwords']["uid=$there,dc=x"] = 'other';
+                $servers[2]['row']['noRealm'] = '1';
+                $accounts([$name => 'ldap']);
+                $linked();
+                $before = $state();
+                $is("$typed is typed, $name is stored, $there is another person", 0 === $in($typed) && $refused($two2('here', 'there', $typed), $before));
+            }
+        }
 
         // The server gives another attribute than before.
-        $servers = [1 => $with(['kim' => $one, 'new' => $three])];
+        $servers = [1 => ['root' => $text('vendorName', 'x')] + $with(['kim' => $one, 'new' => $three])];
         $accounts(['kim' => 'ldap']);
         $linked([1, 'ad:33221100-5544-7766-8899-aabbccddeeff', 3]);
         $before = $state();
         $is('another kind of ID', 0 === $in('kim') && $refused('dc: ' . LDAPPluginHook::OTHER_KIND, $before));
         $is('another kind of ID, for a new username', 0 === $in('new') && $refused('dc: ' . LDAPPluginHook::OTHER_KIND, $before));
+        // An entry without an ID, at a server that gives others one.
+        $servers = [1 => $with(['new' => '', 'lee' => ''])];
+        $accounts(['kim' => 'ldap', 'new' => 'ldap']);
+        $linked([1, $one, 3]);
+        $is('no ID, and the account has no link', 4 === $in('new') && [[1, $one, 3]] === $links());
+        $is('no ID, and there is no account', 0 < $in('lee') && 3 === count(TableUser::$rows));
+
+        // The root entry says which attribute has the ID.
+        $servers = [1 => ['root' => $ad] + $with(['kim' => ''])];
+        $servers[1]['ids']['uid=kim,dc=x'] = $text('objectGUID', $raw);
+        $servers[1]['passwords']['uid=new,dc=x'] = 'secret';
+        $accounts(['kim' => 'ldap']);
+        $linked();
+        $GLOBALS['rootFails'] = 1;
+        $is('the root entry is read a second time', 3 === $in('kim') && 1 === count($links()) && 'ad' === strstr($links()[0][1], ':', true));
+        foreach (['kim' => 'an account with a link', 'new' => 'an account without one'] as $name => $label) {
+            $servers[1]['names'][$name] = ['uid=kim,dc=x'];
+            $accounts(['kim' => 'ldap', 'new' => 'ldap']);
+            $before = $state();
+            $GLOBALS['rootFails'] = 2;
+            $is("the root entry cannot be read, $label", 0 === $in($name) && $refused('dc: ' . LDAPPluginHook::NO_ROOT, $before));
+        }
+        $GLOBALS['rootFails'] = 0;
+        unset($servers[1]['root']);
+        $servers[1]['ids']['uid=kim,dc=x'] = [];
+        $linked([1, $two, 3]);
+        $is('a server that never gives it, and no ID', 4 === $in('new'));
 
         /*
          * Another request in the middle of the sign-in.
@@ -520,7 +625,7 @@ namespace {
             TableUser::$rows[4] = ['id' => 4, 'name' => 'lee'] + TableUser::$rows[3];
             TableDb::link(1, $one, 4);
         }];
-        $is('another account took the link: the ID decides', 4 === $in('kim') && [[1, $one, 4]] === $links() && [] === Audit::$rows);
+        $is('another account took the link: the ID decides', ($old ? 0 : 4) === $in('kim') && [[1, $one, 4]] === $links() && ($old ? 1 : 0) === count(Audit::$rows));
         $linked();
         $accounts(['kim' => 'ldap']);
         $GLOBALS['before'] = ['SELECT `uId` FROM `users`' => static function () {
@@ -562,10 +667,11 @@ namespace {
         }
     }
 
-    // The last administrator. Account 3 has one link and 4 has two.
+    // The last administrator. Account 3 has one link, 4 has two and 5 none.
     $noTable = false;
     $installed->setValue(null, null);
-    $accounts(['kim' => 'ldap', 'lee' => 'ldap']);
+    $accounts(['kim' => 'ldap', 'lee' => 'ldap', 'max' => 'ldap']);
+    $servers = [1 => $server, 2 => $server];
     $linked([1, $one, 3], [1, $two, 4], [2, $two, 4]);
     list($first, $second, $third) = array_column(TableDb::$links, 'id');
     $judged = new ReflectionProperty('FOG\Plugins\LDAP\Items\LDAPIdentity', '_judged');
@@ -580,7 +686,13 @@ namespace {
             'nobody can sign in anyway' => ['ldapidentity', [$first], [], false],
             'the server' => ['ldap', [1], [3], true],
             'one of two servers' => ['ldap', [2], [4], false],
-            'the account' => ['user', [3], [3], true]
+            'both servers' => ['ldap', [1, 2], [4], true],
+            'both servers, no account has a link' => ['ldap', [1, 2], [5], true],
+            'one server, and the account has no link' => ['ldap', [2], [5], true],
+            'both servers, and a local administrator' => ['ldap', [1, 2], [4, 5, 9], false],
+            'a link, and an account without one' => ['ldapidentity', [$first], [3, 5], false],
+            'the account' => ['user', [3], [3], true],
+            'an account without a link' => ['user', [5], [5], false]
         ] as $label => list($class, $ids, $admins, $refuses)
     ) {
         foreach ([true, false] as $signedIn) {
@@ -608,6 +720,32 @@ namespace {
         $code = $e->getCode();
     }
     $check('one of two servers goes with its links', 0 === $code);
+    // The next request deletes the other server.
+    $judged->setValue(null, []);
+    unset($servers[2]);
+    TableDb::$links = array_slice(TableDb::$links, 0, 2);
+    foreach ([[4], [5]] as $admins) {
+        $code = 0;
+        try {
+            $delete->deletemassitems(['classname' => 'ldap', 'itemIDs' => [1], 'removeItems' => &$items]);
+        } catch (Exception $e) {
+            $code = $e->getCode();
+        }
+        $check('the last server stays for account ' . $admins[0], 409 === $code);
+    }
+    // Without a server no account of LDAP is a way in.
+    $servers = [];
+    foreach (['the last local administrator stays' => [[4, 9], 409], 'there is nothing left to protect' => [[4], 0]] as $label => list($admins, $wanted)) {
+        $code = 0;
+        try {
+            $delete->deletemassitems(['classname' => 'user', 'itemIDs' => [9], 'removeItems' => &$items]);
+        } catch (Exception $e) {
+            $code = $e->getCode();
+        }
+        $check("without a server $label", $wanted === $code);
+    }
+    $servers = [1 => $server];
+    $judged->setValue(null, []);
     $admins = [3];
     $code = 0;
     try {
@@ -615,7 +753,7 @@ namespace {
     } catch (Exception $e) {
         $code = $e->getCode();
     }
-    $check('Remove keeps the last link of the last administrator', 409 === $code && 3 === count($links()));
+    $check('Remove keeps the last link of the last administrator', 409 === $code && 2 === count($links()));
     FOG\Base\FOGBase::$FOGUser = null;
 
     foreach (['OU=p, DC=X,dc=org' => 'dc=x,dc=org', 'o=x' => '', 'dc=x,o=y' => ''] as $base => $domain) {

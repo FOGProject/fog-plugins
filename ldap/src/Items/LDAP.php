@@ -173,6 +173,12 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_idKind = null;
     /**
+     * Whether the root entry could not be read, so $_idKind is a guess.
+     *
+     * @var bool
+     */
+    private $_rootUnread = false;
+    /**
      * The attribute that holds the external ID, by the kind of directory.
      *
      * One attribute for each kind, because a directory can also have the
@@ -1165,7 +1171,7 @@ class LDAP extends \FOG\Base\FOGController
             /**
              * Combine to get the Domain in information.
              */
-            $userDomain = implode('.', (array)$parsedDN['DC']);
+            $userDomain = implode('.', (array)($parsedDN['DC'] ?? []));
             /**
              * Setup a multitude of ways to bind
              */
@@ -1513,7 +1519,7 @@ class LDAP extends \FOG\Base\FOGController
             /**
              * Combine to get the Domain in information.
              */
-            $userDomain = implode('.', (array)$parsedDN['DC']);
+            $userDomain = implode('.', (array)($parsedDN['DC'] ?? []));
             /**
              * Setup a multitude of ways to bind
              */
@@ -1804,15 +1810,9 @@ class LDAP extends \FOG\Base\FOGController
     {
         if (null === $this->_idKind) {
             $this->_idKind = 'uuid';
-            $result = @$this->read(
-                '',
-                '(objectClass=*)',
-                ['supportedCapabilities', 'vendorVersion'],
-                0,
-                0,
-                self::LOOKUP_TIMEOUT
-            );
-            $root = $result ? ($this->get_entries($result)[0] ?? []) : [];
+            // The second time is for a read that failed once.
+            $root = $this->_rootEntry() ?: $this->_rootEntry();
+            $this->_rootUnread = !$root;
             $version = (string)($root['vendorversion'][0] ?? '');
             if (array_intersect(self::AD_CAPABILITIES, $root['supportedcapabilities'] ?? [])) {
                 $this->_idKind = 'ad';
@@ -1823,6 +1823,33 @@ class LDAP extends \FOG\Base\FOGController
             }
         }
         return self::ID_ATTRIBUTES[$this->_idKind];
+    }
+    /**
+     * Reads the root entry of the server.
+     *
+     * @return array empty when the server does not give it
+     */
+    private function _rootEntry()
+    {
+        $result = @$this->read(
+            '',
+            '(objectClass=*)',
+            ['supportedCapabilities', 'vendorVersion'],
+            0,
+            0,
+            self::LOOKUP_TIMEOUT
+        );
+        return $result ? ($this->get_entries($result)[0] ?? []) : [];
+    }
+    /**
+     * Whether the root entry could not be read. Then FOG does not know which
+     * attribute holds the external ID.
+     *
+     * @return bool
+     */
+    public function rootUnread()
+    {
+        return $this->_rootUnread;
     }
     /**
      * Reads the external ID of an entry, in one spelling, with its kind.
@@ -1952,15 +1979,51 @@ class LDAP extends \FOG\Base\FOGController
         return 1 === (int)($entries['count'] ?? 0);
     }
     /**
+     * The search base in lowercase, with no spaces around its separators.
+     *
+     * @return string
+     */
+    private function _base()
+    {
+        return mb_strtolower(
+            preg_replace('/\s*(?<!\\\\)([,=+])\s*/', '$1', trim((string)$this->get('searchDN'))),
+            'UTF-8'
+        );
+    }
+    /**
      * The domain part of the search base: its last dc= parts.
      *
      * @return string '' when it has none
      */
     public function domain()
     {
-        return 1 === preg_match('/(?:^|,)\s*(dc=[^,]+(?:,\s*dc=[^,]+)*)$/Di', (string)$this->get('searchDN'), $match)
-            ? strtolower(preg_replace('/\s*,\s*/', ',', $match[1]))
-            : '';
+        return 1 === preg_match('/(?:^|,)(dc=[^,]+(?:,dc=[^,]+)*)$/D', $this->_base(), $match) ? $match[1] : '';
+    }
+    /**
+     * Whether a username is the same person here and at the server that just
+     * accepted the person, when both have the same directory.
+     *
+     * Both must search the same part of the directory for the same attribute.
+     * Active Directory keeps sAMAccountName unique in a domain, so there the
+     * domain is enough. It does not do that for userPrincipalName on each
+     * version and for each writer.
+     *
+     * @param LDAP $accepted the server that accepted the person
+     *
+     * @return bool
+     */
+    public function findsSamePerson($accepted)
+    {
+        $attribute = strtolower((string)$this->get('userNamAttr'));
+        if ($attribute !== strtolower((string)$accepted->get('userNamAttr'))) {
+            return false;
+        }
+        if ('ad' === $accepted->_idKind && 'samaccountname' === $attribute) {
+            return '' !== $this->domain() && $this->domain() === $accepted->domain();
+        }
+        return '' !== $this->_base()
+            && $this->_base() === $accepted->_base()
+            && $this->_searchMethod() === $accepted->_searchMethod();
     }
     /**
      * Connects and binds for a search about the person who just signed in:

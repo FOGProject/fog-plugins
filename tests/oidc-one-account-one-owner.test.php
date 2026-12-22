@@ -1048,6 +1048,11 @@ namespace {
     $check('one subject for two accounts in one batch', 409 === $batch(['x', 1, 'S', 5], ['y', '1', 'S', '6']));
     $check('two subjects in one batch', 0 === $batch(['x', 1, 'S', 5], ['y', '1', 's', '6'], ['z', 2, 'S', 6], ['x', 1, 'S', '5']));
     $check('a batch without the subject', 409 === $write(0, ['name' => 'x', 'providerId' => 1, 'userId' => 6], 'batch'));
+    // A batch that names a link and not its provider.
+    $first = $link('S', 5);
+    $second = $link('T', 6);
+    $check('a batch gives a stored link the subject of another account', 409 === $write($second, ['id' => $second, 'subject' => 'S', 'userId' => 6], 'batch'));
+    $check('a batch gives a stored link a free subject', 0 === $write($second, ['id' => $second, 'subject' => 'U', 'userId' => 6], 'batch'));
     $check('a batch without the account', 409 === $write(0, ['name' => 'x', 'subject' => 'S'], 'batch'));
     foreach (['save', 'assertAssignable'] as $how) {
         $reset();

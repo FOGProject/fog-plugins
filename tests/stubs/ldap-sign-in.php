@@ -188,6 +188,11 @@ namespace FOG\Plugins\LDAP\Items {
                     return $works;
                 case 'read':
                     // The root entry, for everybody.
+                    $GLOBALS['rootReads'][] = $this->get('id');
+                    if (!empty($GLOBALS['rootFails'])) {
+                        $GLOBALS['rootFails']--;
+                        return false;
+                    }
                     return empty($server['root']) ? false : new \ArrayObject([$server['root']]);
                 case 'search':
                     if (preg_match('/\(dNSHostName=(.*)\)\)$/', $args[1], $host)) {
@@ -198,7 +203,7 @@ namespace FOG\Plugins\LDAP\Items {
                         $GLOBALS['ldapError'] = $server['anonymous'];
                         return false;
                     }
-                    $name = preg_replace('/^.*\(uid=(.*)\)\)$/', '$1', $args[1]);
+                    $name = preg_replace('/^.*\(\w+=(.*)\)\)$/', '$1', $args[1]);
                     $GLOBALS['searched'][] = [$this->get('id'), $name, $GLOBALS['boundAs']];
                     $dns = $server['names'][$name] ?? [];
                     // Only the attributes that the search names come back.
@@ -326,6 +331,7 @@ namespace {
     /** The current core can also insert only. */
     class TableNewUser extends TableUser
     {
+        const SIGN_IN_KEEPS_ACCOUNT = true;
         public function plainInsert($on = true)
         {
             $this->plain = $on;
@@ -426,6 +432,16 @@ namespace {
                 foreach (self::$links as $row) {
                     $goes = in_array((string)$row[$key], explode(',', $part[2]), true);
                     $this->_rows[] = ['id' => $row['id'], 'user' => $row['user'], 'goes' => $goes ? '1' : '0'];
+                }
+            } elseif ('SELECT `lsID` AS `id` FROM `LDAPServers`' === $sql) {
+                foreach (array_keys($GLOBALS['servers']) as $id) {
+                    $this->_rows[] = ['id' => $id];
+                }
+            } elseif ('SELECT `uId` AS `id` FROM `users` WHERE `uAuthSource` = :source' === $sql) {
+                foreach (TableUser::$rows as $row) {
+                    if ($bind['source'] === $row['authsource']) {
+                        $this->_rows[] = ['id' => $row['id']];
+                    }
                 }
             } elseif (0 === strpos($sql, 'SELECT `lsID` FROM `LDAPServers`')) {
                 if (null === $this->_saved || false === strpos($sql, 'LOCK IN SHARE MODE')) {
