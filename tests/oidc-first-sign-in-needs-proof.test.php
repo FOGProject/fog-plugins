@@ -12,8 +12,8 @@
  *   - a user with full access can approve the link instead. The approval ends
  *     the credentials of the account, and is refused where it cannot;
  *   - an account that the provider creates never touches one that exists;
- *   - a user with full access can unlink an identity, but not the one that
- *     the last administrator signs in with;
+ *   - a user with full access can unlink an identity, but nothing takes away
+ *     the one that the last administrator signs in with;
  *   - every other sign-in is what it was, also while the new table is
  *     missing;
  *   - FOG 1.6, which has fewer of the core helpers, behaves the same.
@@ -130,7 +130,7 @@ namespace {
     foreach (
         [
             'Items/OIDC', 'Items/OIDCIdentity', 'Items/OIDCLinkRequest',
-            'Items/OIDCUserGrant', 'Util/OIDCFlow', 'Hooks/AddOIDCUserTab',
+            'Items/OIDCUserGrant', 'Util/OIDCDatabase', 'Util/OIDCFlow', 'Hooks/AddOIDCUserTab',
             'Hooks/OIDCDeleteMassItems', 'Managers/OIDCManager',
             'Managers/OIDCLinkRequestManager'
         ] as $file
@@ -482,9 +482,10 @@ namespace {
             } elseif ($has('`uAuthSource` = :source')) {
                 // The accounts of the provider that no other link opens.
                 $open = [];
+                $without = array_map('intval', explode(',', explode('`oiID` NOT IN (', $sql)[1]));
                 foreach (FOGController::$saved as $i => $saved) {
                     if (OIDCIdentity::class === $saved[0]
-                        && $i + 1 !== $bind['without']
+                        && !in_array($i + 1, $without, true)
                         && '1' === FOGController::$stored[OIDC::class][$saved[1]['providerId']]['enabled']
                     ) {
                         $open[] = $saved[1]['userId'];
@@ -493,6 +494,13 @@ namespace {
                 foreach (ProofUser::$rows as $id => $row) {
                     if ($bind['source'] === $row['authsource'] && !in_array($id, $open, true)) {
                         $this->_rows[] = ['id' => $id];
+                    }
+                }
+            } elseif (preg_match('/^SELECT `oiID` AS `id` FROM `oidcIdentity` WHERE `(\w+)` IN \(([\d,]+)\)$/', $sql, $m)) {
+                foreach (FOGController::$saved as $i => $saved) {
+                    $of = ['oiID' => $i + 1, 'oiProviderID' => $saved[1]['providerId'] ?? 0, 'oiUserID' => $saved[1]['userId'] ?? 0];
+                    if (OIDCIdentity::class === $saved[0] && in_array((string)$of[$m[1]], explode(',', $m[2]), true)) {
+                        $this->_rows[] = ['id' => $i + 1];
                     }
                 }
             } elseif ($has('DELETE FROM `oidcIdentity`')) {
@@ -613,7 +621,11 @@ namespace {
         ProofOldAuthorization::$admins = [5, 6];
         ProofOldAuthorization::$locks = [];
         FOGBase::$DB = FOGController::$DB = $old ? new ProofDb() : new ProofNewDb();
-        FOGBase::$FOGUser = new \FOG\Items\User(6);
+        FOGBase::$FOGUser = FOGController::$FOGUser = new \FOG\Items\User(6);
+        FOGController::$destroyed = [];
+        $held = new ReflectionProperty(\FOG\Plugins\OIDC\Util\OIDCDatabase::class, '_held');
+        $held->setAccessible(true);
+        $held->setValue(null, false);
         FOGBase::$message = '';
         $_SESSION = [];
         unset($GLOBALS['authenticatesAs']);
@@ -778,9 +790,7 @@ namespace {
     foreach (
         [
             'a 4-byte character' => "bob\u{1F600}",
-            'a name longer than the column' => $long . 'x',
-            'a space in front' => ' new',
-            'a space at the end' => 'new '
+            'a name longer than the column' => $long . 'x'
         ] as $label => $claimed
     ) {
         $reset(['jitProvision' => '1']);
@@ -788,6 +798,10 @@ namespace {
         $before = ProofUser::$rows;
         $check("$label is refused", $login === $callback('sub-new', $claimed) && $untouched() && $before === ProofUser::$rows);
         $check("$label: with a reason", false !== strpos(FOGBase::$message, 'cannot store'));
+    }
+    foreach ([' new', 'new '] as $claimed) {
+        $reset(['jitProvision' => '1']);
+        $check('a name with an outer space is provisioned without it', $home === $callback('sub-new', $claimed) && 'new' === end(ProofUser::$rows)['name'] && 1 === count($links()));
     }
     $reset(['jitProvision' => '1']);
     $check('a name that fills the column is provisioned', $home === $callback('sub-new', $long));
@@ -942,7 +956,7 @@ namespace {
     $id = $link('one', 5);
     $check('full access unlinks', 202 === $answer('unlinkidentity', 5, $id) && [] === $links());
     $check('it is audited', ['oidc.link.removed'] === ProofAudit::$rows && false !== strpos(ProofAudit::$texts[0], '"name":"name-one","subject":"one"'));
-    $check('under the lock', $old || ['lock', 'unlock'] === ProofOldAuthorization::$locks);
+    $check('under the lock, until the request ends', $old || ['lock'] === ProofOldAuthorization::$locks);
 
     $reset();
     $id = $link('one', 5);
@@ -963,7 +977,9 @@ namespace {
         $reset();
         ProofOldAuthorization::$admins = [5];
         ProofUser::$rows[5]['authsource'] = 'oidc';
-        return $link('one', 5);
+        $id = $link('one', 5);
+        FOGBase::$DB->log = [];
+        return $id;
     };
     $id = $only();
     $check('the last way in of the last administrator stays', 400 === $answer('unlinkidentity', 5, $id) && 1 === count($links()));
@@ -984,6 +1000,98 @@ namespace {
     $id = $only();
     ProofUser::$rows[5]['authsource'] = '';
     $check('an administrator with a FOG password can lose the link', 202 === $answer('unlinkidentity', 5, $id));
+
+    // The other ways to lose a link. Each gives the code of the refusal, or 0.
+    $refused = static function (callable $work) {
+        try {
+            $work();
+        } catch (\Exception $e) {
+            return false === strpos($e->getMessage(), 'Make sure that another administrator can sign in first.') ? 1 : $e->getCode();
+        }
+        return 0;
+    };
+    $delete = static function ($class, array $ids) use ($refused) {
+        return $refused(static function () use ($class, $ids) {
+            $items = [];
+            (new \FOG\Plugins\OIDC\Hooks\OIDCDeleteMassItems())->deletemassitems(
+                ['classname' => $class, 'itemIDs' => $ids, 'removeItems' => &$items]
+            );
+        });
+    };
+    $disable = static function () {
+        (new OIDC(1))->set('enabled', '0')->save();
+    };
+    $ways = [
+        'the identity' => static function ($id) use ($delete) {
+            return $delete('oidcidentity', [$id]);
+        },
+        'several identities' => static function ($id) use ($delete) {
+            return $delete('oidcidentity', [99, (string)$id]);
+        },
+        'the provider' => static function () use ($delete) {
+            return $delete('oidc', [1]);
+        },
+        'the provider, from its page' => static function () use ($refused) {
+            return $refused(static function () {
+                (new OIDC(1))->destroy();
+            });
+        },
+        'the user' => static function () use ($delete) {
+            return $delete('user', [5]);
+        },
+        'the provider, disabled' => static function () use ($refused, $disable) {
+            return $refused($disable);
+        },
+        'the provider, in the bulk edit' => static function () use ($refused) {
+            return $refused(static function () {
+                (new OIDC(1))->set('enabled', '')->assertAssignable();
+            });
+        }
+    ];
+    foreach ($ways as $label => $way) {
+        $id = $only();
+        $check("$label: refused", 409 === $way($id));
+        $check("$label: nothing is written", 1 === count(FOGController::$saved) && [] === FOGController::$destroyed && [] === preg_grep('/^(DELETE|UPDATE|INSERT)/', FOGBase::$DB->log));
+        $check("$label: under the lock, until the request ends", $old || ['lock'] === ProofOldAuthorization::$locks);
+        $id = $only();
+        ProofOldAuthorization::$admins = [5, 6];
+        $check("$label: a second administrator lets it go", 0 === $way($id));
+        $id = $only();
+        ProofOldAuthorization::$admins = [];
+        $check("$label: free when no administrator can sign in", 0 === $way($id));
+        $id = $only();
+        FOGBase::$FOGUser = FOGController::$FOGUser = new \FOG\Items\User(0);
+        // The rule of full access is not part of this case.
+        $check("$label: free without a signed-in user", 0 === $way($id) && [] === ProofOldAuthorization::$locks);
+    }
+    $check('the provider goes from its page when it may', [] !== FOGController::$stored && [[OIDC::class, 1]] === (static function () use ($only, $ways) {
+        $only();
+        ProofOldAuthorization::$admins = [5, 6];
+        $ways['the provider, from its page']();
+        return FOGController::$destroyed;
+    })());
+    // bob has a password and an identity, and goes with both.
+    $only();
+    ProofUser::$rows[5]['authsource'] = '';
+    $check('a deleted user does not count with a password', 409 === $delete('user', [5]));
+    $only();
+    $link('two', 5);
+    $check('two links that go at once', 409 === $delete('oidcidentity', [1, 2]));
+    $only();
+    $link('eve', 6);
+    $check('a link that nobody needs is free', 0 === $delete('oidcidentity', [2]) && 0 === $delete('user', [6]));
+    $reset();
+    ProofUser::$rows[5]['authsource'] = 'oidc';
+    $check('so is the delete of a user who has no link', 0 === $delete('user', [6]));
+    $only();
+    $check('an empty list is free', 0 === $delete('oidcidentity', []) && 0 === $delete('user', []) && 0 === $delete('oidc', []) && [] === ProofOldAuthorization::$locks && [] === FOGBase::$DB->log);
+    $check('other classes are free', 0 === $delete('role', [5]) && [] === ProofOldAuthorization::$locks);
+    $check('so is a new name for the provider', 0 === $refused(static function () {
+        (new OIDC(1))->set('name', 'Other')->save();
+    }));
+    $only();
+    FOGController::$stored[OIDC::class][1]['enabled'] = '0';
+    $check('and a provider that was off already', 0 === $refused($disable));
 
     /*
      * 4c. The tab.
@@ -1062,7 +1170,7 @@ namespace {
     FOGBase::$DB->log = [];
     $check('a missing table is left out of a delete', null === $removed('oidc') && null === $removed('user'));
     $removed('oidcidentity');
-    $check('also for an identity', [] === FOGBase::$DB->log);
+    $check('also for an identity', [] === preg_grep('/oidcLinkRequest/', FOGBase::$DB->log));
 
     /*
      * 6. The page.

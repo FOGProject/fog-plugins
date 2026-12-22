@@ -55,6 +55,12 @@ namespace FOG\Base {
          */
         public static $DB;
         /**
+         * The signed-in user. Null unless a test sets one.
+         *
+         * @var object|null
+         */
+        public static $FOGUser;
+        /**
          * The values set on this object.
          *
          * @var array
@@ -176,6 +182,24 @@ namespace FOG\Base {
         {
             self::$saved[] = [static::class, $this->data];
             return true;
+        }
+        /**
+         * Every destroy() that reached core, as [class, id].
+         *
+         * @var array
+         */
+        public static $destroyed = [];
+        /**
+         * Records the delete.
+         *
+         * @param string $key the key to destroy by
+         *
+         * @return self
+         */
+        public function destroy($key = 'id')
+        {
+            self::$destroyed[] = [static::class, $this->get($key)];
+            return $this;
         }
         /**
          * Core groups a key in fives. The stub only has to give two spellings

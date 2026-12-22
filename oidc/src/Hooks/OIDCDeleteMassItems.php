@@ -13,6 +13,7 @@
 
 namespace FOG\Plugins\OIDC\Hooks;
 
+use FOG\Plugins\OIDC\Items\OIDCIdentity;
 use FOG\Plugins\OIDC\Items\OIDCLinkRequest;
 use FOG\Plugins\OIDC\Items\OIDCUserGrant;
 
@@ -88,14 +89,18 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
      * core, where it is what the UI path uses. A core with one delete path
      * (fogproject#3158) sends the UI path here too.
      *
+     * Core fires this before it writes, so a refusal here deletes nothing.
+     *
      * @param mixed $arguments The items to change.
      *
+     * @throws \Exception code 409 when no administrator could sign in afterward
      * @return void
      */
     public function deletemassitems($arguments)
     {
         switch ($arguments['classname']) {
             case 'oidc':
+                OIDCIdentity::assertAdminRemains('oiProviderID', (array)$arguments['itemIDs']);
                 $arguments['removeItems']['oidcidentity'] = [
                     'providerId' => $arguments['itemIDs']
                 ];
@@ -113,6 +118,7 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
                 ];
                 break;
             case 'oidcidentity':
+                OIDCIdentity::assertAdminRemains('oiID', (array)$arguments['itemIDs']);
                 OIDCLinkRequest::forgetIdentities((array)$arguments['itemIDs']);
                 break;
             case 'oidcgroup':
@@ -124,6 +130,7 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
                 ];
                 break;
             case 'user':
+                OIDCIdentity::assertAdminRemains('oiUserID', (array)$arguments['itemIDs']);
                 $arguments['removeItems']['oidcidentity'] = [
                     'userId' => $arguments['itemIDs']
                 ];

@@ -159,9 +159,12 @@ class OIDC extends \FOG\Base\FOGController
      * Only the name and the description are free: a list of the harmless
      * fields would miss the next field that is not.
      *
+     * A provider that the last administrator signs in with cannot be disabled.
+     *
      * The core bulk edit asks this before its transaction.
      *
-     * @throws \Exception code 403 when the caller does not hold full access
+     * @throws \Exception code 403 when the caller does not hold full access,
+     *                    409 when no administrator could sign in afterward
      *
      * @return void
      */
@@ -187,6 +190,9 @@ class OIDC extends \FOG\Base\FOGController
         } elseif (!\FOG\Auth\Authorization::can('*')) {
             // FOG 1.6 has can() only.
             throw new \Exception($refusal, 403);
+        }
+        if ('1' === (string)$stored->get('enabled') && '1' !== (string)$this->get('enabled')) {
+            OIDCIdentity::assertAdminRemains('oiProviderID', [$id]);
         }
     }
     /**
@@ -238,6 +244,22 @@ class OIDC extends \FOG\Base\FOGController
         // Last, so it compares the values that are stored.
         $this->assertAssignable();
         return parent::save();
+    }
+    /**
+     * Deletes the provider, unless the last administrator signs in with it.
+     *
+     * The page deletes through here. REST and the list page delete through
+     * OIDCDeleteMassItems.
+     *
+     * @param string $key the key to destroy by
+     *
+     * @throws \Exception code 409 when no administrator could sign in afterward
+     * @return bool|object
+     */
+    public function destroy($key = 'id')
+    {
+        OIDCIdentity::assertAdminRemains('oiProviderID', [$this->get('id')]);
+        return parent::destroy($key);
     }
     /**
      * Throws unless the issuer is one this plugin can safely talk to.

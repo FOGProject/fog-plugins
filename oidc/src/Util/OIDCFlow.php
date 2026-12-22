@@ -1076,9 +1076,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     private static function _provisionUser($provider, array $claims, $username)
     {
-        if (!OIDCIdentity::isStorable($claims[(string)$provider->get('userClaim')])) {
+        if (!OIDCIdentity::isStorable($username)) {
             throw new \Exception(
-                _('The identity provider sent a username that FOG cannot store. No account was created.')
+                _('The identity provider sent a username that FOG cannot store. No account was created. Ask your FOG administrator.')
             );
         }
         $user = (new \FOG\Items\User())
@@ -1090,15 +1090,15 @@ class OIDCFlow extends \FOG\Base\FOGBase
             // the ID token, so uPass only has to be something no typed
             // password can ever match.
             ->set('password', self::getToken(64));
-        OIDCLinkRequest::inTransaction(
+        OIDCDatabase::inTransaction(
             static function () use ($user, $provider, $claims, $username) {
                 self::_insertUser($user);
-                $rows = OIDCLinkRequest::readRows(
+                $rows = OIDCDatabase::readRows(
                     'SELECT `uName` AS `name` FROM `users` WHERE `uId` = :id',
                     ['id' => (int)$user->get('id')]
                 );
                 if (($rows[0]['name'] ?? null) !== $username) {
-                    throw new \Exception(_('The FOG account could not be created'));
+                    throw new \Exception(_('The FOG account could not be created. Ask your FOG administrator.'));
                 }
                 // After the insert: the link needs the id.
                 OIDCIdentity::link(
@@ -1147,7 +1147,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
                 throw new \Exception(
                     1062 === (int)self::$DB->errorCode
                     ? $taken
-                    : _('The FOG account could not be created')
+                    : _('The FOG account could not be created. Ask your FOG administrator.')
                 );
             }
             $stored = $user->set('id', self::$DB->insertId())->save();
@@ -1157,7 +1157,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
             }
         }
         if (!$stored) {
-            throw new \Exception(_('The FOG account could not be created'));
+            throw new \Exception(_('The FOG account could not be created. Ask your FOG administrator.'));
         }
     }
     /**

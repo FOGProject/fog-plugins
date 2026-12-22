@@ -13,6 +13,8 @@
 
 namespace FOG\Plugins\OIDC\Items;
 
+use FOG\Plugins\OIDC\Util\OIDCDatabase;
+
 /**
  * A first sign-in that waits for proof of the FOG account.
  *
@@ -161,7 +163,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
         if (!self::hasTable()) {
             return [];
         }
-        return self::readRows(
+        return OIDCDatabase::readRows(
             'SELECT `olrID` AS `id`, `opName` AS `provider`, '
             . '`opIssuer` AS `issuer`, '
             . '`olrName` AS `name`, `olrSubject` AS `subject`, '
@@ -217,13 +219,13 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             );
         }
         $isLocal = '' === trim((string)$user->get('authsource'));
-        self::underAdminLock(
+        OIDCDatabase::underAdminLock(
             function () use ($user, $userId, $isLocal) {
                 if ($isLocal) {
                     self::_assertNeverUsedPassword($userId);
                     self::_assertLocalAdminRemains($userId);
                 }
-                self::inTransaction(
+                OIDCDatabase::inTransaction(
                     function () use ($user, $isLocal) {
                         $this->_linkAndEndCredentials($user, $isLocal);
                     }
@@ -340,20 +342,20 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             throw new \Exception(_('The account could not be updated'));
         }
         $bind = ['user' => $userId];
-        foreach (self::readRows('SELECT `atID` FROM `apiTokens` WHERE `atUserID` = :user', $bind) as $row) {
+        foreach (OIDCDatabase::readRows('SELECT `atID` FROM `apiTokens` WHERE `atUserID` = :user', $bind) as $row) {
             (new \FOG\Items\APIToken((int)$row['atID']))->revoke();
         }
         // FOG 1.6 has no OAuth clients.
         $clients = '\FOG\Items\OAuthClient';
         if (class_exists($clients)) {
-            foreach (self::readRows('SELECT `ocID` FROM `oauthClients` WHERE `ocUserID` = :user', $bind) as $row) {
+            foreach (OIDCDatabase::readRows('SELECT `ocID` FROM `oauthClients` WHERE `ocUserID` = :user', $bind) as $row) {
                 if (!(new $clients((int)$row['ocID']))->revoke()) {
                     throw new \Exception(_('The credentials of the account could not be removed'));
                 }
             }
         }
         self::$DB->query('DELETE FROM `userAuths` WHERE `uaUserID` = :user', [], $bind);
-        $left = self::readRows(
+        $left = OIDCDatabase::readRows(
             'SELECT (SELECT COUNT(*) FROM `apiTokens` WHERE `atUserID` = :user1) '
             . '+ (SELECT COUNT(*) FROM `userAuths` WHERE `uaUserID` = :user2) AS `total`',
             ['user1' => $userId, 'user2' => $userId]
@@ -375,7 +377,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      */
     private static function _assertNeverUsedPassword($userId)
     {
-        $rows = self::readRows(
+        $rows = OIDCDatabase::readRows(
             'SELECT (SELECT COUNT(*) FROM `auditLog` '
             . 'WHERE `alType` = :type AND `alSubjectType` = \'user\' '
             . 'AND `alSubjectID` = :user1 '
@@ -408,77 +410,5 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             $change['interactiveOnly'] = true;
         }
         \FOG\Auth\Authorization::assertLocalAdminRemains($change);
-    }
-    /**
-     * Runs the work while no other request can change an administrator.
-     *
-     * FOG 1.6 has no such lock.
-     *
-     * @param callable $work the checks and the writes
-     *
-     * @return void
-     */
-    public static function underAdminLock(callable $work)
-    {
-        $locks = method_exists(\FOG\Auth\Authorization::class, 'lockAdminGuard');
-        if ($locks) {
-            \FOG\Auth\Authorization::lockAdminGuard();
-        }
-        try {
-            $work();
-        } finally {
-            if ($locks) {
-                \FOG\Auth\Authorization::unlockAdminGuard();
-            }
-        }
-    }
-    /**
-     * Runs a read and returns its rows.
-     *
-     * @param string $sql   the query
-     * @param array  $binds the bound values
-     *
-     * @throws \Exception when the database cannot answer
-     * @return array
-     */
-    public static function readRows($sql, array $binds)
-    {
-        $rows = self::$DB->query($sql, [], $binds)->fetch('', 'fetch_all')->get();
-        // PDODB reports a failed query as false.
-        if (!is_array($rows)) {
-            throw new \Exception(_('The database could not be read'));
-        }
-        return $rows;
-    }
-    /**
-     * Runs the writes in one transaction.
-     *
-     * @param callable $work the writes
-     *
-     * @throws \Throwable what the work threw
-     * @return void
-     */
-    public static function inTransaction(callable $work)
-    {
-        if (method_exists(self::$DB, 'transaction')) {
-            self::$DB->transaction($work);
-            return;
-        }
-        // FOG 1.6 has no transaction(). A failed query must throw here, or
-        // the COMMIT would keep half of the work.
-        $throwing = \FOG\Db\PDODB::$throwOnQueryError;
-        \FOG\Db\PDODB::$throwOnQueryError = true;
-        try {
-            self::$DB->query('START TRANSACTION');
-            try {
-                $work();
-                self::$DB->query('COMMIT');
-            } catch (\Throwable $e) {
-                self::$DB->query('ROLLBACK');
-                throw $e;
-            }
-        } finally {
-            \FOG\Db\PDODB::$throwOnQueryError = $throwing;
-        }
     }
 }
