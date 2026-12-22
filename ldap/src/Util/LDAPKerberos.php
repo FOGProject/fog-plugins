@@ -142,7 +142,7 @@ class LDAPKerberos extends \FOG\Base\FOGBase
             $foreign = false;
             $account = LDAPPluginHook::provisionFromDirectory(
                 $user,
-                function ($LDAP, $needDisplay) use ($user, $allowed) {
+                function ($LDAP, $needDisplay, $otherName) use ($user, $allowed) {
                     if (!isset($allowed[(int)$LDAP->get('id')])) {
                         return null;
                     }
@@ -153,6 +153,11 @@ class LDAPKerberos extends \FOG\Base\FOGBase
                             false !== $matched && $needDisplay
                             ? $LDAP->kerberosDisplayName($user)
                             : ''
+                        ),
+                        'refusal' => (
+                            false !== $matched && '' !== $otherName
+                            ? $LDAP->otherNameRefusal($otherName)
+                            : ''
                         )
                     ];
                 },
@@ -161,8 +166,8 @@ class LDAPKerberos extends \FOG\Base\FOGBase
             if (null === $account) {
                 throw new \Exception(
                     $foreign
-                    ? sprintf('%s belongs to another sign-in provider', $user)
-                    : sprintf('no directory vouches for %s', $user)
+                    ? sprintf('%s cannot use the FOG account that has this name', $user)
+                    : sprintf('no directory sign-in for %s', $user)
                 );
             }
         } catch (\Exception $e) {

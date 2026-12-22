@@ -147,13 +147,18 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $foreign = false;
         $tmpUser = self::provisionFromDirectory(
             $user,
-            function ($LDAP, $needDisplay) use ($user, $pass) {
+            function ($LDAP, $needDisplay, $otherName) use ($user, $pass) {
                 $matched = $LDAP->authLDAP($user, $pass);
                 return [
                     'matched' => $matched,
                     'display' => (
                         false !== $matched && $needDisplay
                         ? $LDAP->getDisplayName($user, $pass)
+                        : ''
+                    ),
+                    'refusal' => (
+                        false !== $matched && '' !== $otherName
+                        ? $LDAP->otherNameRefusal($otherName, $pass)
                         : ''
                     )
                 ];
@@ -183,16 +188,19 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * ownership check, the union across servers, provisioning, the grant
      * sync and its record -- is one code path, so the two cannot drift.
      *
-     * $askServer receives the server and whether this is the first server
+     * $askServer receives the server, whether this is the first server
      * that has accepted the user so far (display name and API access come
-     * from that one, so a later server need not be asked for them). It
-     * returns ['matched' => false|array, 'display' => string], or null to
-     * skip the server. 'matched' follows LDAP::authLDAP()'s contract.
+     * from that one, so a later server need not be asked for them), and the
+     * name of the FOG account when it differs from the username in more than
+     * case, or ''. It returns ['matched' => false|array, 'display' =>
+     * string, 'refusal' => string], or null to skip the server. 'matched'
+     * follows LDAP::authLDAP()'s contract, and 'refusal' follows
+     * LDAP::otherNameRefusal()'s.
      *
      * @param string   $username  the user to provision
      * @param callable $askServer asks one server about the user
-     * @param bool     $foreign   set true when an existing row that this
-     *                            plugin does not own was the reason for null
+     * @param bool     $foreign   set true when an existing row that is not
+     *                            the person's was the reason for null
      *
      * @return \FOG\Items\User|null the saved user, or null when no
      *                              directory vouches for them
@@ -229,16 +237,16 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         /**
-         * The column compares names without accents, so the row can be the
-         * account of somebody else. Only a difference in case is the same
-         * name.
+         * The column compares names without accents and in a loose way, so
+         * the row can be the account of somebody else. A difference in case
+         * is the same name. For any other difference the directory decides:
+         * both names must be the same entry.
          */
+        $otherName = '';
         if ($tmpUser->isValid()
             && mb_strtolower((string)$tmpUser->get('name'), 'UTF-8') !== mb_strtolower((string)$user, 'UTF-8')
         ) {
-            self::_logRefusal('a different account has a name that the database cannot tell apart');
-            $foreign = true;
-            return null;
+            $otherName = (string)$tmpUser->get('name');
         }
         /**
          * The sql_mode of the server applies. Without a strict mode MySQL
@@ -278,13 +286,19 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $ldapAPI = 0;
         foreach ($items as $ldap) {
             $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
-            $answer = $askServer($LDAP, !$authenticated);
+            $answer = $askServer($LDAP, !$authenticated, $otherName);
             if (!is_array($answer)) {
                 continue;
             }
             $matched = $answer['matched'];
             if (false === $matched) {
                 continue;
+            }
+            // Every server that accepts the person has to agree.
+            if ('' !== $otherName && '' !== ($answer['refusal'] ?? null)) {
+                self::_logRefusal((string)($answer['refusal'] ?? 'no answer about the name of the FOG account'));
+                $foreign = true;
+                return null;
             }
             /**
              * Display name and API access come from the first server that
