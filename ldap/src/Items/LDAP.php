@@ -1469,6 +1469,8 @@ class LDAP extends \FOG\Base\FOGController
             if (!@$this->bind($userDN, $pass)) {
                 $userDN = $userDN1;
             }
+            // The DN when it worked, or else a name that is not a DN.
+            $boundAs = $userDN;
             if (!@$this->bind($userDN, $pass)) {
                 $userDN = $userDN2;
             }
@@ -1549,6 +1551,28 @@ class LDAP extends \FOG\Base\FOGController
              * Pull out the user dn
              */
             $userDN = $entries[0]['dn'];
+            /**
+             * The password must be the password of the entry that the search
+             * found. The bind above proves that only when it used this DN.
+             * The bind account, if there is one, reads the groups after it.
+             */
+            if (0 !== strcasecmp($boundAs, $userDN)
+                && (!@$this->bind($userDN, $pass)
+                || (!empty($bindDN) && !@$this->bind($bindDN, $bindPass)))
+            ) {
+                error_log(
+                    sprintf(
+                        '%s %s() %s. %s: %s',
+                        _('Plugin'),
+                        __METHOD__,
+                        _('User was not authorized by the LDAP server'),
+                        _('User DN'),
+                        $userDN
+                    )
+                );
+                @$this->unbind();
+                return false;
+            }
         }
         // Several entries: it is not known which one is the person.
         if (1 === (int)($entries['count'] ?? 0)) {

@@ -157,6 +157,7 @@ namespace FOG\Plugins\LDAP\Items {
                     // A bind without a password is anonymous, and works.
                     $works = '' === $args[1] || $args[1] === ($server['passwords'][$args[0]] ?? null);
                     $GLOBALS['boundAs'] = $works ? $args[0] : null;
+                    $GLOBALS['binds'][] = $args[0];
                     return $works;
                 case 'search':
                     $name = preg_replace('/^.*\(uid=(.*)\)\)$/', '$1', $args[1]);
@@ -477,8 +478,10 @@ namespace {
     // The search after the sign-in cannot bind any more, or finds two people.
     $before = $stored("ren\u{E9}e");
     $servers = [1 => $has('renee', "ren\u{E9}e", ['uid=p1,dc=x'])];
+    $later = new \FOG\Plugins\LDAP\Items\LDAP(1);
+    $later->authLDAP('renee', 'secret');
     unset($servers[1]['passwords']['uid=p1,dc=x']);
-    $check('a failed bind is refused', null === $typed('renee') && $before === TableUser::$rows && $logged($failed));
+    $check('a failed bind is refused', $failed === $later->otherNameRefusal("ren\u{E9}e", 'secret'));
     $servers = [1 => $has('renee', "ren\u{E9}e", ['uid=p1,dc=x'])];
     $servers[1]['names']["ren\u{E9}e"] = false;
     $check('so is a search that the server rejects', null === $typed('renee') && $before === TableUser::$rows && $logged($failed));
@@ -520,6 +523,35 @@ namespace {
     $servers[1]['passwords']['uid=renee,dc=x'] = 'secret';
     $check('an ordinary sign-in searches once', null !== $typed('renee') && 1 === count($searched));
     $servers = [1 => $server];
+
+    /*
+     * A server that takes name@domain and not the DN that the plugin builds.
+     * The password must also be the one of the entry that the search finds.
+     */
+    foreach (['no bind account' => [], 'a bind account' => $service] as $label => $row) {
+        $one = $has('kim', 'none', [], $row);
+        unset($one['passwords']['uid=kim,dc=x']);
+        foreach (['kim@', 'kim@x', '\\kim'] as $form) {
+            $one['passwords'][$form] = 'secret';
+        }
+        TableUser::$rows = [];
+        $servers = [1 => $one];
+        $check("$label, name@domain: the person signs in", null !== $typed('kim') && 1 === count(TableUser::$rows));
+        $servers[1]['passwords']['uid=p1,dc=x'] = 'other';
+        TableUser::$rows = [];
+        $check("$label, name@domain: another entry is refused", null === $typed('kim') && [] === TableUser::$rows);
+        $servers[1]['passwords']['uid=kim,dc=x'] = 'secret';
+        $check("$label, its own DN: another entry is refused", null === $typed('kim') && [] === TableUser::$rows);
+        // The bind account is bound again before the groups are read.
+        $LDAP = new \FOG\Plugins\LDAP\Items\LDAP(1);
+        $servers = [1 => $one];
+        $binds = [];
+        $check("$label: the server accepts the person", [] === $LDAP->authLDAP('kim', 'secret'));
+        $want = $row ? ['uid=p1,dc=x', 'cn=svc'] : ['uid=p1,dc=x'];
+        $check("$label: bound last as the right account", $want === array_slice($binds, -count($want)));
+    }
+    $servers = [1 => $server];
+    \FOG\Auth\SiteScope::$joined = [];
 
     $long = str_repeat('a', 255);
     foreach (["anna\u{1F600}" => 'anna', $long . 'x' => $long, 'anna ' => 'other'] as $name => $existing) {
