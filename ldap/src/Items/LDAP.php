@@ -425,11 +425,16 @@ class LDAP extends \FOG\Base\FOGController
             $changed = $changed
                 || ((string)$stored->get($key) ?: '') !== ((string)$this->get($key) ?: '');
         }
-        if ($changed) {
-            \FOG\Auth\Authorization::assertPermission(
-                '*',
-                _('Only a user with full access can add an LDAP server or change more than its name and description.')
-            );
+        if (!$changed) {
+            return;
+        }
+        $refusal = _('Only a user with full access can add an LDAP server or change more than its name and description.');
+        if (method_exists('\FOG\Auth\Authorization', 'assertPermission')) {
+            // Also writes the refusal to the audit log.
+            \FOG\Auth\Authorization::assertPermission('*', $refusal);
+        } elseif (!\FOG\Auth\Authorization::can('*')) {
+            // FOG 1.6 has can() only.
+            throw new \Exception($refusal, 403);
         }
     }
     /**

@@ -8,7 +8,7 @@
  *   - a new row, and an edit of any field but the name and the description,
  *     are refused without `*` and stored with it;
  *   - a save that changes only the spelling of a value is not a change;
- *   - a row that core calls invalid is checked too.
+ *   - FOG 1.6, which has no assertPermission(), refuses and stores the same.
  *
  * Usage: php tests/directory-server-needs-full-access.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -31,7 +31,17 @@ namespace {
             }
         }
     }
-    class_alias('DirectoryServerAuthorization', 'FOG\Auth\Authorization');
+    /** The same on FOG 1.6, which has can() only. */
+    class DirectoryServerOldAuthorization
+    {
+        public static function can($perm)
+        {
+            return '*' === $perm && DirectoryServerAuthorization::$full;
+        }
+    }
+    // One process holds one core, so the old one runs in a child.
+    $old = 'old-core' === ($argv[1] ?? '');
+    class_alias($old ? 'DirectoryServerOldAuthorization' : 'DirectoryServerAuthorization', 'FOG\Auth\Authorization');
 
     $fails = 0;
     $n = 0;
@@ -95,10 +105,10 @@ namespace {
         }
         return 0;
     };
-    $old = ['tlsVerify' => '', 'kerberosRealms' => 'a.example, b.example'];
+    $blank = ['tlsVerify' => '', 'kerberosRealms' => 'a.example, b.example'];
     $page = ['tlsVerify' => 'inherit', 'kerberosRealms' => 'A.EXAMPLE,B.EXAMPLE'];
-    $check('LDAP: the spelling the page posts is not a change', 0 === $save($old, $page));
-    $check('LDAP: another realm is a change', 403 === $save($old, ['kerberosRealms' => 'C.EXAMPLE'] + $page));
+    $check('LDAP: the spelling the page posts is not a change', 0 === $save($blank, $page));
+    $check('LDAP: another realm is a change', 403 === $save($blank, ['kerberosRealms' => 'C.EXAMPLE'] + $page));
 
     // The add page needs a request to run. The name is unique, so an upsert
     // there could change the server that has it.
@@ -106,6 +116,11 @@ namespace {
         'the LDAP add page inserts, and does not overwrite',
         false !== strpos(file_get_contents($root . '/ldap/src/Pages/LDAPManagement.php'), 'self::savePlainInsert($LDAP')
     );
+
+    if (!$old) {
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);
+        $check('the same on FOG 1.6: ' . implode(' ', $out), 0 === $status);
+    }
 
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);
