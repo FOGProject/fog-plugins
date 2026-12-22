@@ -1,0 +1,466 @@
+<?php
+/**
+ * Stand-ins for the LDAP sign-in tests: core, the ldap_* functions, the users
+ * table and the ldapIdentity table. Loads the real LDAP, LDAPIdentity and
+ * LDAPPluginHook on top of them.
+ *
+ * The users table cuts a name that does not fit and has a unique name, like
+ * MySQL without a strict sql_mode. With the argument old-core it is FOG 1.6.
+ *
+ * $GLOBALS['before'] holds what another request does before a query that
+ * starts with the key.
+ */
+
+namespace FOG\Base {
+    class FOGBase
+    {
+        public static $DB;
+    }
+    /** Stand-in for core's hook, with what the plugin reads. */
+    class Hook extends FOGBase
+    {
+        public static $pluginsinstalled = [];
+        public function __construct()
+        {
+        }
+        public static function getToken($length)
+        {
+            return 'random';
+        }
+        public static function getSetting($key)
+        {
+            return $GLOBALS['settings'][$key] ?? '';
+        }
+    }
+}
+
+namespace FOG\Exception {
+    class DuplicateKey extends \Exception
+    {
+    }
+}
+
+namespace FOG\Base {
+    /** The server rows and the settings that LDAP reads. */
+    class FOGController extends FOGBase
+    {
+        private $_row;
+        public function __construct($id = 0)
+        {
+            $this->_row = ['id' => $id] + ($GLOBALS['servers'][$id]['row'] ?? []);
+        }
+        public function get($key)
+        {
+            return $this->_row[$key] ?? '';
+        }
+        public function set($key, $value)
+        {
+            $this->_row[$key] = $value;
+            return $this;
+        }
+        public static function getSetting($key)
+        {
+            return 'FOG_PLUGIN_LDAP_PORTS' === $key ? '389' : '';
+        }
+    }
+}
+
+namespace FOG\Audit {
+    class Audit
+    {
+        const DENIED = 'denied';
+        public static $rows = [];
+        public static function record(array $row)
+        {
+            self::$rows[] = $row;
+        }
+    }
+}
+
+namespace FOG\Db {
+    class PDODB
+    {
+        public static $throwOnQueryError = false;
+    }
+}
+
+namespace FOG\Agent {
+    class DirectoryPlacement
+    {
+        public static function decodeStored($value)
+        {
+            return $value;
+        }
+    }
+}
+
+namespace FOG\Router {
+    class Route
+    {
+        public static function getList($class)
+        {
+            return array_map(static function ($id) {
+                return (object)['id' => $id];
+            }, array_keys($GLOBALS['servers']));
+        }
+    }
+}
+
+namespace FOG\Auth {
+    class SiteScope
+    {
+        public static $joined = [];
+        public static function sitesInUse()
+        {
+            return false;
+        }
+        public static function joinCatchAll($id)
+        {
+            self::$joined[] = $id;
+        }
+    }
+}
+
+namespace FOG\Plugins\LDAP\Items {
+    // The ldap_* constants, for a PHP that has no ldap.
+    foreach (['LDAP_OPT_PROTOCOL_VERSION' => 17, 'LDAP_OPT_REFERRALS' => 8, 'LDAP_ESCAPE_FILTER' => 1] as $name => $value) {
+        defined($name) || define($name, $value);
+    }
+    function pfsockopen(...$args)
+    {
+        return fopen('php://memory', 'r');
+    }
+    function ldap_connect($server)
+    {
+        return 'connection';
+    }
+    function ldap_unbind($connection)
+    {
+        $GLOBALS['boundAs'] = null;
+        return true;
+    }
+    function ldap_get_option(...$args)
+    {
+        return true;
+    }
+    function ldap_set_option(...$args)
+    {
+        return true;
+    }
+    function error_log($line)
+    {
+    }
+    // The real class under another name, so that LDAP below can answer its
+    // ldap_* calls. They all go through __call().
+    eval('?>' . preg_replace(
+        '/^class LDAP extends/m',
+        'class RealLDAP extends',
+        file_get_contents(dirname(__DIR__, 2) . '/ldap/src/Items/LDAP.php'),
+        1
+    ));
+    /** The directory in $GLOBALS['servers'][id]. */
+    class LDAP extends RealLDAP
+    {
+        public function __call($function, $args)
+        {
+            $server = $GLOBALS['servers'][$this->get('id')];
+            switch ($function) {
+                case 'set_option':
+                    return true;
+                case 'bind':
+                    // A bind without a password is anonymous, and works.
+                    $works = '' === $args[1] || $args[1] === ($server['passwords'][$args[0]] ?? null);
+                    $GLOBALS['boundAs'] = $works ? $args[0] : null;
+                    $GLOBALS['binds'][] = $args[0];
+                    return $works;
+                case 'search':
+                    $name = preg_replace('/^.*\(uid=(.*)\)\)$/', '$1', $args[1]);
+                    $GLOBALS['searched'][] = [$this->get('id'), $name, $GLOBALS['boundAs']];
+                    $dns = $server['names'][$name] ?? [];
+                    // Only the attributes that the search names come back.
+                    $GLOBALS['attributes'] = array_flip(array_map('strtolower', $args[2]));
+                    return false === $dns ? false : new \ArrayObject($dns);
+                case 'errno':
+                    return $server['errno'] ?? 0;
+                case 'count_entries':
+                    return count($args[0]);
+                case 'get_entries':
+                    return ['count' => count($args[0])] + array_map(static function ($dn) use ($server) {
+                        return ['dn' => $dn] + array_intersect_key(
+                            $server['ids'][$dn] ?? [],
+                            $GLOBALS['attributes']
+                        );
+                    }, $args[0]->getArrayCopy());
+                case 'escape':
+                    return str_replace(['\\', '*', '(', ')'], ['\5c', '\2a', '\28', '\29'], $args[0]);
+                case 'explode_dn':
+                    return explode(',', $args[0]);
+            }
+            throw new \Exception('not in the stand-in: ' . $function);
+        }
+    }
+    class LDAPUserGrant
+    {
+        const TARGET_ROLE = 'role';
+        const TARGET_USERGROUP = 'usergroup';
+    }
+}
+
+namespace FOG\Plugins\LDAP\Hooks {
+    function error_log($line)
+    {
+        $GLOBALS['errorLog'][] = $line;
+    }
+}
+
+namespace {
+    if (!function_exists('_')) {
+        function _($text)
+        {
+            return $text;
+        }
+    }
+    // One process holds one core, so the old one runs in a child.
+    $old = 'old-core' === ($argv[1] ?? '');
+
+    /** The users table and core's User on top of it. */
+    class TableUser
+    {
+        /** Core's own pattern refuses a typed name that is not ASCII. */
+        const PATTERN = '/./';
+        public static $rows = [];
+        protected $data = [];
+        protected $plain = false;
+        public function __construct($id = 0)
+        {
+            $this->data = self::$rows[$id] ?? [];
+        }
+        public function get($key)
+        {
+            return $this->data[$key] ?? '';
+        }
+        public function set($key, $value)
+        {
+            $this->data[$key] = $value;
+            return $this;
+        }
+        public function isValid()
+        {
+            return (int)$this->get('id') > 0;
+        }
+        public function isAPIOnly()
+        {
+            return !empty($this->data['apiOnly']);
+        }
+        /** The collation of the column: no case and no accents. */
+        public static function same($one, $two)
+        {
+            $plain = static function ($text) {
+                return strtr(mb_strtolower($text, 'UTF-8'), ["\u{E9}" => 'e', "\u{301}" => '', "\u{307}" => '']);
+            };
+            return $plain($one) === $plain($two);
+        }
+        public function load($key)
+        {
+            foreach (self::$rows as $row) {
+                if (self::same($row[$key], $this->data[$key])) {
+                    $this->data = $row;
+                }
+            }
+            return $this;
+        }
+        public function save()
+        {
+            if (!empty($GLOBALS['broken'])) {
+                return false;
+            }
+            if (!$this->isValid()) {
+                $this->data['id'] = self::insert($this->data, $this->plain);
+            }
+            self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data;
+            return $this;
+        }
+        public static function cut($name)
+        {
+            return mb_substr(preg_replace('/[\x{10000}-\x{10FFFF}].*$/su', '', $name), 0, 255);
+        }
+        public static function insert(array $data, $plain)
+        {
+            foreach (self::$rows as $id => $row) {
+                if (self::same($row['name'], self::cut($data['name']))) {
+                    if ($plain) {
+                        throw new \FOG\Exception\DuplicateKey();
+                    }
+                    return $id;
+                }
+            }
+            $id = 10 + count(self::$rows);
+            self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data;
+            return $id;
+        }
+    }
+    /** The current core can also insert only. */
+    class TableNewUser extends TableUser
+    {
+        public function plainInsert($on = true)
+        {
+            $this->plain = $on;
+            return $this;
+        }
+    }
+    class_alias($old ? 'TableUser' : 'TableNewUser', 'FOG\Items\User');
+
+    /** The users and ldapIdentity tables, and nothing else. */
+    class TableDb
+    {
+        /** ldapIdentity: rows of id, server, external, user and name. */
+        public static $links = [];
+        public $error = false;
+        public $errorCode = 0;
+        private $_id = 0;
+        private $_rows = [];
+        private $_saved;
+        public function query($sql, $data = [], $bind = [])
+        {
+            foreach ($GLOBALS['before'] ?? [] as $start => $run) {
+                if (0 === strpos($sql, $start)) {
+                    unset($GLOBALS['before'][$start]);
+                    // The other request has its own connection.
+                    $saved = $this->_saved;
+                    $run();
+                    $this->_saved = [TableUser::$rows, self::$links];
+                    if (null === $saved) {
+                        $this->_saved = null;
+                    }
+                }
+            }
+            $this->error = false;
+            $this->errorCode = 0;
+            $this->_rows = [];
+            if (!empty($GLOBALS['broken'])) {
+                return $this->_fail('gone away', 2006);
+            }
+            if (!empty($GLOBALS['deadlocks']) && 0 === strpos($sql, 'INSERT')) {
+                $GLOBALS['deadlocks']--;
+                return $this->_fail('deadlock', 1213);
+            }
+            if ('START TRANSACTION' === $sql) {
+                $this->_saved = [TableUser::$rows, self::$links];
+            } elseif ('ROLLBACK' === $sql) {
+                list(TableUser::$rows, self::$links) = $this->_saved;
+                $this->_saved = null;
+            } elseif ('COMMIT' === $sql) {
+                $this->_saved = null;
+            } elseif (0 === strpos($sql, 'INSERT INTO `users`')) {
+                try {
+                    $this->_id = TableUser::insert(
+                        ['name' => $bind['name'], 'password' => $bind['pass'], 'authsource' => $bind['source']],
+                        true
+                    );
+                } catch (\FOG\Exception\DuplicateKey $e) {
+                    return $this->_fail('duplicate', 1062);
+                }
+            } elseif (0 === strpos($sql, 'INSERT INTO `ldapIdentity`')) {
+                if (null === $this->_saved) {
+                    throw new \Exception('a link outside a transaction');
+                }
+                foreach (self::$links as $row) {
+                    if ($row['server'] === $bind['server']
+                        && ($row['external'] === $bind['external'] || $row['user'] === $bind['user'])
+                    ) {
+                        return $this->_fail('duplicate', 1062);
+                    }
+                }
+                self::link($bind['server'], $bind['external'], $bind['user'], $bind['name']);
+            } elseif (0 === strpos($sql, 'DELETE FROM `ldapIdentity` WHERE `liID` = :id')) {
+                self::$links = array_values(array_filter(self::$links, static function ($row) use ($bind) {
+                    return $row['id'] !== $bind['id'];
+                }));
+            } elseif (false !== strpos($sql, 'FROM `ldapIdentity` LEFT JOIN `users`')) {
+                if (!empty($GLOBALS['noTable'])) {
+                    return $this->_fail('no such table', 1146);
+                }
+                foreach (self::$links as $row) {
+                    if ($row['user'] === $bind['user'] || in_array($row['external'], array_slice($bind, 1), true)) {
+                        $this->_rows[] = ['user' => isset(TableUser::$rows[$row['user']]) ? $row['user'] : null] + $row;
+                    }
+                }
+            } elseif (false !== strpos($sql, 'information_schema')) {
+                $this->_rows = [['n' => empty($GLOBALS['noTable']) ? 1 : 0]];
+            } elseif (false !== strpos($sql, 'FOR UPDATE')) {
+                $row = TableUser::$rows[$bind['id']] ?? null;
+                if ($row && $bind['source'] === $row['authsource']) {
+                    $this->_rows = [['uId' => $bind['id']]];
+                }
+            } elseif (false !== strpos($sql, 'ldapGroupRoleAssoc')) {
+                $GLOBALS['granted'][] = $bind['server'];
+            }
+            return $this;
+        }
+        /** Adds a row to ldapIdentity. */
+        public static function link($server, $external, $user, $name = 'seen')
+        {
+            static $id = 0;
+            $id++;
+            self::$links[] = compact('id', 'server', 'external', 'user', 'name');
+        }
+        private function _fail($error, $code)
+        {
+            $this->error = $error;
+            $this->errorCode = $code;
+            $this->_rows = false;
+            if (\FOG\Db\PDODB::$throwOnQueryError) {
+                throw new \PDOException($error);
+            }
+            return $this;
+        }
+        public function insertId()
+        {
+            return $this->_id;
+        }
+        public function fetch($type = '', $how = '')
+        {
+            return $this;
+        }
+        public function get()
+        {
+            return $this->_rows;
+        }
+    }
+    /** The current core has transaction(). */
+    class TableNewDb extends TableDb
+    {
+        public function transaction(callable $work)
+        {
+            $throwing = \FOG\Db\PDODB::$throwOnQueryError;
+            \FOG\Db\PDODB::$throwOnQueryError = true;
+            try {
+                $this->query('START TRANSACTION');
+                try {
+                    $work();
+                    $this->query('COMMIT');
+                } catch (\Throwable $e) {
+                    $this->query('ROLLBACK');
+                    throw $e;
+                }
+            } finally {
+                \FOG\Db\PDODB::$throwOnQueryError = $throwing;
+            }
+        }
+    }
+    \FOG\Base\Hook::$DB = $old ? new TableDb() : new TableNewDb();
+    foreach (['Util/LDAPDatabase', 'Items/LDAPIdentity', 'Hooks/LDAPPluginHook'] as $file) {
+        require dirname(__DIR__, 2) . "/ldap/src/$file.php";
+    }
+
+    // One server that has nobody. A case adds what it needs.
+    $server = [
+        'row' => [
+            'address' => 'dc1', 'port' => '389', 'searchDN' => 'dc=x', 'searchScope' => '2',
+            'userNamAttr' => 'uid', 'useGroupMatch' => '0', 'displayNameOn' => '0', 'allowapi' => '0'
+        ],
+        'passwords' => [],
+        'names' => []
+    ];
+    $servers = [1 => $server];
+}

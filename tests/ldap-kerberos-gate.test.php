@@ -251,7 +251,7 @@ if (null === $gate || null === $signIn) {
         'acceptsRealm(',
         'provisionFromDirectory(',
         '$LDAP->kerberosLookup($user)',
-        '\'\'!==$otherName?$LDAP->otherNameRefusal($otherName)',
+        '$LDAP->otherNameRefusal($otherName)',
         '$_SESSION=[];session_regenerate_id(true);',
         'establishSession(self::AUTH_SOURCE)',
         '_redirect(self::webrootBase()'

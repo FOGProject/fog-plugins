@@ -155,6 +155,23 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_signedInDN = null;
     /**
+     * The external ID of the entry that the last sign-in was for, or ''.
+     *
+     * @var string
+     */
+    private $_signedInID = '';
+    /**
+     * The attributes that can hold the external ID of an entry, in order.
+     *
+     * Active Directory, eDirectory, FreeIPA, 389 Directory Server, and
+     * RFC 4530 (OpenLDAP and others). entryUUID is last, because an update
+     * of a directory can add it to the entries. Most are operational, so a
+     * search returns them only when it names them.
+     *
+     * @var array
+     */
+    const ID_ATTRIBUTES = ['objectGUID', 'GUID', 'ipaUniqueID', 'nsUniqueId', 'entryUUID'];
+    /**
      * The fields core stores sealed.
      *
      * Core seals these on save and opens them on read; the plugin never
@@ -1222,6 +1239,10 @@ class LDAP extends \FOG\Base\FOGController
             foreach ($groupIds as $groupId) {
                 (new \FOG\Plugins\LDAP\Items\LDAPGroup((int)$groupId))->destroy();
             }
+            // A server that gets the id later must not have these links.
+            if (LDAPIdentity::isInstalled()) {
+                \FOG\Router\Route::deletemass('ldapidentity', ['serverID' => $id]);
+            }
         }
         return parent::destroy($key);
     }
@@ -1239,6 +1260,7 @@ class LDAP extends \FOG\Base\FOGController
     public function authLDAP($user, $pass)
     {
         $this->_signedInDN = null;
+        $this->_signedInID = '';
         /**
          * Ensure any trailing bindings are removed
          */
@@ -1398,7 +1420,7 @@ class LDAP extends \FOG\Base\FOGController
              */
             $result = $this->_findUser(
                 $user,
-                ['dn'],
+                array_merge(['dn'], self::ID_ATTRIBUTES),
                 _('Search results returned false')
             );
             /**
@@ -1536,7 +1558,7 @@ class LDAP extends \FOG\Base\FOGController
         if (!$userDNFromSearch) {
             $result = $this->_findUser(
                 $user,
-                ['dn'],
+                array_merge(['dn'], self::ID_ATTRIBUTES),
                 _('Search DN did not return any results')
             );
             if (false === $result) {
@@ -1578,6 +1600,8 @@ class LDAP extends \FOG\Base\FOGController
         if (1 === (int)($entries['count'] ?? 0)) {
             $this->_signedInDN = $userDN;
         }
+        // The password of this entry is proved, also when there are several.
+        $this->_signedInID = self::_externalID($entries[0]);
         /**
          * The bind above already proved the identity. What is left is the
          * group question, which both sign-in paths answer the same way.
@@ -1689,6 +1713,55 @@ class LDAP extends \FOG\Base\FOGController
             strtolower($this->get('userNamAttr')),
             $this->escape((string)$user, '', LDAP_ESCAPE_FILTER)
         );
+    }
+    /**
+     * The external ID of the entry that authLDAP() or kerberosLookup() just
+     * accepted.
+     *
+     * @return string '' when the directory gave none
+     */
+    public function signedInID()
+    {
+        return $this->_signedInID;
+    }
+    /**
+     * Reads the external ID of an entry, in one spelling per attribute.
+     *
+     * The first attribute that the entry has decides. A value that is not an
+     * ID gives '', and never the next attribute, so that the choice stays the
+     * same for one entry.
+     *
+     * @param array $entry one entry of ldap_get_entries()
+     *
+     * @return string
+     */
+    private static function _externalID(array $entry)
+    {
+        foreach (self::ID_ATTRIBUTES as $attribute) {
+            $values = $entry[strtolower($attribute)] ?? null;
+            if (!is_array($values)) {
+                continue;
+            }
+            $id = 1 === (int)($values['count'] ?? 0) ? (string)$values[0] : '';
+            if (in_array($attribute, ['objectGUID', 'GUID'], true)) {
+                if (16 !== strlen($id)) {
+                    return '';
+                }
+                if ('objectGUID' === $attribute) {
+                    // Active Directory stores the first three parts with the
+                    // last byte first.
+                    $id = strrev(substr($id, 0, 4)) . strrev(substr($id, 4, 2))
+                        . strrev(substr($id, 6, 2)) . substr($id, 8);
+                }
+                $id = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($id), 4));
+            }
+            $id = strtolower($id);
+            // A UUID, or the four parts of nsUniqueId. Not all zeros.
+            return 1 === preg_match('/^(?![0-]+$)[0-9a-f]{8}-[0-9a-f-]{26,27}$/D', $id)
+                ? $id
+                : '';
+        }
+        return '';
     }
     /**
      * Why another name is not a name of the person who just signed in here.
@@ -1907,6 +1980,7 @@ class LDAP extends \FOG\Base\FOGController
         @$this->unbind();
         $this->_kerberosDisplay = null;
         $this->_signedInDN = null;
+        $this->_signedInID = '';
         $user = trim((string)$user);
         if ('' === $user || !preg_match(\FOG\Items\User::PATTERN, $user)) {
             return false;
@@ -1947,7 +2021,7 @@ class LDAP extends \FOG\Base\FOGController
             return false;
         }
         $displayAttr = strtolower(trim((string)$this->get('displayNameAttr')));
-        $attr = ['dn'];
+        $attr = array_merge(['dn'], self::ID_ATTRIBUTES);
         if ($this->get('displayNameOn') && '' !== $displayAttr) {
             $attr[] = $displayAttr;
         }
@@ -1975,6 +2049,7 @@ class LDAP extends \FOG\Base\FOGController
             return false;
         }
         $this->_signedInDN = $entries[0]['dn'];
+        $this->_signedInID = self::_externalID($entries[0]);
         $this->_kerberosDisplay = (
             isset($entries[0][$displayAttr][0])
             ? (string)$entries[0][$displayAttr][0]

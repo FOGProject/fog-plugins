@@ -81,6 +81,8 @@ if (false !== getenv('DEFER_CORE')) {
     );
     require $stub;
     unlink($stub);
+    // The table of the links is there.
+    eval('namespace FOG\Plugins\LDAP\Items; class LDAPIdentity { public static function isInstalled() { return true; } }');
     foreach ($cases as $case) {
         require_once $root . '/' . $case[1];
     }
@@ -121,7 +123,8 @@ $run = static function ($core) {
 // The cleanup each class did before this change, on an older core.
 $cleanup = [
     'LDAP' => ['getIds:ldapgroup', 'deletemass:ldapgrouproleassociation',
-        'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'core-destroy:5:id'],
+        'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'deletemass:ldapidentity',
+        'core-destroy:5:id'],
     'LDAPGroup' => ['deletemass:ldapgrouproleassociation', 'deletemass:ldapgroupusergroupassociation',
         'core-destroy:5:id'],
     'OU' => ['deletemass:ouassociation', 'core-destroy:5:id'],
@@ -154,7 +157,8 @@ foreach ($cleanup as $name => $want) {
     // LDAP asks again for each group it destroys.
     $expect = 'LDAP' === $name
         ? array_merge($ask, ['getIds:ldapgroup', 'ask:ldapgroup', 'deletemass:ldapgrouproleassociation',
-            'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'core-destroy:5:id'])
+            'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'deletemass:ldapidentity',
+            'core-destroy:5:id'])
         : array_merge($ask, $want);
     if (($unregistered[$name] ?? null) !== $expect) {
         $fails[] = "unregistered type: $name keeps its own cleanup: " . json_encode($unregistered[$name] ?? null);

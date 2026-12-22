@@ -77,6 +77,8 @@ class AddLDAPJS extends \FOG\Base\Hook
             'report' => ['secondary' => true, 'fallback' => true],
             'role' => ['secondary' => true],
             'usergroup' => ['secondary' => true],
+            // The user edit page carries the injected directory links tab.
+            'user' => ['secondary' => true],
         ]);
     }
 }

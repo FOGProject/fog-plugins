@@ -142,23 +142,18 @@ class LDAPKerberos extends \FOG\Base\FOGBase
             $foreign = false;
             $account = LDAPPluginHook::provisionFromDirectory(
                 $user,
-                function ($LDAP, $needDisplay, $otherName) use ($user, $allowed) {
+                function ($LDAP) use ($user, $allowed) {
                     if (!isset($allowed[(int)$LDAP->get('id')])) {
                         return null;
                     }
-                    $matched = $LDAP->kerberosLookup($user);
                     return [
-                        'matched' => $matched,
-                        'display' => (
-                            false !== $matched && $needDisplay
-                            ? $LDAP->kerberosDisplayName($user)
-                            : ''
-                        ),
-                        'refusal' => (
-                            false !== $matched && '' !== $otherName
-                            ? $LDAP->otherNameRefusal($otherName)
-                            : ''
-                        )
+                        'matched' => $LDAP->kerberosLookup($user),
+                        'display' => static function () use ($LDAP, $user) {
+                            return $LDAP->kerberosDisplayName($user);
+                        },
+                        'refusal' => static function ($otherName) use ($LDAP) {
+                            return $LDAP->otherNameRefusal($otherName);
+                        }
                     ];
                 },
                 $foreign
