@@ -434,10 +434,25 @@ class LDAPManager extends \FOG\Base\FOGManagerController
      *
      * Refs https://github.com/FOGProject/fogproject/issues/882
      *
-     * @return bool
+     * @return bool|string true, or the database error
      */
     public function migrateGroupMappings()
     {
+        /**
+         * LDAPGroupMap was the first shape of this feature: one row per
+         * (group name, target) pair. An install that has it already folded
+         * lsAdminGroup/lsUserGroup into it, so it is the better source.
+         *
+         * First, before the guard below: the next schema step drops the
+         * table, so a table that is still here was not copied completely.
+         */
+        $hasMap = $this->_tableExists('LDAPGroupMap');
+        if (is_string($hasMap)) {
+            return $hasMap;
+        }
+        if ($hasMap) {
+            return $this->_migrateFromGroupMap();
+        }
         /**
          * Idempotence guard. This runs on every plugin install because
          * applyUpdates() replays the whole list from zero, and a seed that
@@ -447,15 +462,6 @@ class LDAPManager extends \FOG\Base\FOGManagerController
          */
         if ($this->_ldapGroupCount() > 0) {
             return true;
-        }
-        /**
-         * LDAPGroupMap was the first shape of this feature: one row per
-         * (group name, target) pair. It shipped only briefly, and an
-         * install that has it already folded lsAdminGroup/lsUserGroup into
-         * it, so it is the better source when present.
-         */
-        if ($this->_tableExists('LDAPGroupMap')) {
-            return $this->_migrateFromGroupMap();
         }
         return $this->_migrateFromServerColumns();
     }
@@ -482,21 +488,25 @@ class LDAPManager extends \FOG\Base\FOGManagerController
     /**
      * Whether a table is present in the current database.
      *
+     * Not SHOW TABLES LIKE :table. MySQL and MariaDB refuse a placeholder there.
+     *
      * @param string $table the table name
      *
-     * @return bool
+     * @return bool|string the answer, or the database error
      */
     private function _tableExists($table)
     {
-        try {
-            $rows = self::$DB
-                ->query('SHOW TABLES LIKE :table', [], ['table' => $table])
-                ->fetch('', 'fetch_all')
-                ->get();
-        } catch (\Exception $e) {
-            return false;
+        $count = self::$DB->query(
+            'SELECT COUNT(*) AS `c` FROM `information_schema`.`TABLES` '
+            . 'WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = :table',
+            [],
+            ['table' => $table]
+        )->fetch()->get('c');
+        if (self::$DB->error) {
+            // "No table" would let the next step drop it.
+            return self::$DB->error;
         }
-        return is_array($rows) && !empty($rows);
+        return (int)$count > 0;
     }
     /**
      * Ensures a directory group row exists and returns its id.
@@ -518,6 +528,10 @@ class LDAPManager extends \FOG\Base\FOGManagerController
             [],
             ['server' => (int)$serverId, 'name' => $name]
         );
+        if (self::$DB->error) {
+            // The read below would clear the error.
+            return 0;
+        }
         $rows = self::$DB
             ->query(
                 'SELECT `lgID` FROM `LDAPGroups` '
@@ -564,10 +578,22 @@ class LDAPManager extends \FOG\Base\FOGManagerController
     /**
      * Moves LDAPGroupMap rows into the group + association tables.
      *
-     * @return bool
+     * An error stops the updater before the step that drops LDAPGroupMap.
+     *
+     * @return bool|string true, or the database error
      */
     private function _migrateFromGroupMap()
     {
+        // An install that has LDAPGroupMap is past steps 5 and 6, so it may
+        // not have these tables yet. Each one is a CREATE IF NOT EXISTS.
+        $managers = [
+            new \FOG\Plugins\LDAP\Managers\LDAPGroupManager(),
+            new \FOG\Plugins\LDAP\Managers\LDAPGroupRoleAssociationManager(),
+            new \FOG\Plugins\LDAP\Managers\LDAPGroupUserGroupAssociationManager(),
+        ];
+        foreach ($managers as $manager) {
+            $manager->install();
+        }
         $rows = self::$DB
             ->query(
                 'SELECT `lgmServerID`, `lgmGroup`, `lgmTargetType`, '
@@ -575,10 +601,10 @@ class LDAPManager extends \FOG\Base\FOGManagerController
             )
             ->fetch('', 'fetch_all')
             ->get();
-        if (!is_array($rows)) {
-            return true;
+        if (self::$DB->error) {
+            return self::$DB->error;
         }
-        foreach ($rows as $row) {
+        foreach ((array)$rows as $row) {
             $name = trim((string)($row['lgmGroup'] ?? ''));
             if ('' === $name) {
                 continue;
@@ -592,6 +618,10 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 (string)($row['lgmTargetType'] ?? 'role'),
                 (int)($row['lgmTargetID'] ?? 0)
             );
+            // Also the error of _ensureGroup(): _linkGroup() then asks nothing.
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
         }
         return true;
     }
