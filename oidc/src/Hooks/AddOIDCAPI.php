@@ -80,10 +80,6 @@ class AddOIDCAPI extends \FOG\Base\Hook
      * DELETEMASS_API can name it as a removeItems target, not so a caller
      * can write it. So it is admin-only, and read and delete only.
      *
-     * 'oidclinkrequest' is the list of sign-ins that wait for proof. Only a
-     * sign in writes it, and the approval is on the user page. So it has the
-     * same policy as the ledger.
-     *
      * An older core ignores this event. The classes then stay admin-only,
      * log the "not mapped" warning on every request, and keep full CRUD.
      *
@@ -96,10 +92,6 @@ class AddOIDCAPI extends \FOG\Base\Hook
     {
         $arguments['policies']['oidcidentity'] = ['adminOnly' => true];
         $arguments['policies']['oidcusergrant'] = [
-            'adminOnly' => true,
-            'readDeleteOnly' => true
-        ];
-        $arguments['policies']['oidclinkrequest'] = [
             'adminOnly' => true,
             'readDeleteOnly' => true
         ];
@@ -204,9 +196,7 @@ class AddOIDCAPI extends \FOG\Base\Hook
             // The record of what this plugin granted. Listed for the same
             // DELETEMASS_API reason: a deleted role or user group has to be
             // able to name it as a removeItems target.
-            'oidcusergrant',
-            // The open link requests, for the same DELETEMASS_API reason.
-            'oidclinkrequest'
+            'oidcusergrant'
         );
     }
 }

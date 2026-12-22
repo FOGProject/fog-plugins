@@ -2,9 +2,8 @@
 /**
  * A first directory sign-in never writes to a FOG account that exists.
  *
- * Runs the real LDAPPluginHook and LDAP against stand-ins for core, for the
- * ldap_* functions and for the users table, which cuts a name that does not fit and has a
- * unique name, like MySQL without a strict sql_mode:
+ * Runs the real LDAPPluginHook and LDAP against the stand-ins of
+ * tests/stubs/ldap-sign-in.php:
  *
  *   - an account that takes the name while the directory answers stays what
  *     it is, and the sign-in is refused;
@@ -19,325 +18,8 @@
  * Exit status 0 = pass, 1 = fail.
  */
 
-namespace FOG\Base {
-    /** Stand-in for core's hook, with what the plugin reads. */
-    class Hook
-    {
-        public static $DB;
-        public static $pluginsinstalled = [];
-        public function __construct()
-        {
-        }
-        public static function getToken($length)
-        {
-            return 'random';
-        }
-        public static function getSetting($key)
-        {
-            return '';
-        }
-    }
-}
-
-namespace FOG\Exception {
-    class DuplicateKey extends \Exception
-    {
-    }
-}
-
-namespace FOG\Base {
-    /** The server rows and the settings that LDAP reads. */
-    class FOGController
-    {
-        private $_row;
-        public function __construct($id = 0)
-        {
-            $this->_row = ['id' => $id] + ($GLOBALS['servers'][$id]['row'] ?? []);
-        }
-        public function get($key)
-        {
-            return $this->_row[$key] ?? '';
-        }
-        public function set($key, $value)
-        {
-            $this->_row[$key] = $value;
-            return $this;
-        }
-        public static function getSetting($key)
-        {
-            return 'FOG_PLUGIN_LDAP_PORTS' === $key ? '389' : '';
-        }
-    }
-}
-
-namespace FOG\Agent {
-    class DirectoryPlacement
-    {
-        public static function decodeStored($value)
-        {
-            return $value;
-        }
-    }
-}
-
-namespace FOG\Router {
-    class Route
-    {
-        public static function getList($class)
-        {
-            return array_map(static function ($id) {
-                return (object)['id' => $id];
-            }, array_keys($GLOBALS['servers']));
-        }
-    }
-}
-
-namespace FOG\Auth {
-    class SiteScope
-    {
-        public static $joined = [];
-        public static function sitesInUse()
-        {
-            return false;
-        }
-        public static function joinCatchAll($id)
-        {
-            self::$joined[] = $id;
-        }
-    }
-}
-
-namespace FOG\Plugins\LDAP\Items {
-    // The ldap_* constants, for a PHP that has no ldap.
-    foreach (['LDAP_OPT_PROTOCOL_VERSION' => 17, 'LDAP_OPT_REFERRALS' => 8, 'LDAP_ESCAPE_FILTER' => 1] as $name => $value) {
-        defined($name) || define($name, $value);
-    }
-    function pfsockopen(...$args)
-    {
-        return fopen('php://memory', 'r');
-    }
-    function ldap_connect($server)
-    {
-        return 'connection';
-    }
-    function ldap_unbind($connection)
-    {
-        $GLOBALS['boundAs'] = null;
-        return true;
-    }
-    function ldap_get_option(...$args)
-    {
-        return true;
-    }
-    function ldap_set_option(...$args)
-    {
-        return true;
-    }
-    function error_log($line)
-    {
-    }
-    // The real class under another name, so that LDAP below can answer its
-    // ldap_* calls. They all go through __call().
-    eval('?>' . preg_replace(
-        '/^class LDAP extends/m',
-        'class RealLDAP extends',
-        file_get_contents(dirname(__DIR__) . '/ldap/src/Items/LDAP.php'),
-        1
-    ));
-    /** The directory in $GLOBALS['servers'][id]. */
-    class LDAP extends RealLDAP
-    {
-        public function __call($function, $args)
-        {
-            $server = $GLOBALS['servers'][$this->get('id')];
-            switch ($function) {
-                case 'set_option':
-                    return true;
-                case 'bind':
-                    // A bind without a password is anonymous, and works.
-                    $works = '' === $args[1] || $args[1] === ($server['passwords'][$args[0]] ?? null);
-                    $GLOBALS['boundAs'] = $works ? $args[0] : null;
-                    $GLOBALS['binds'][] = $args[0];
-                    return $works;
-                case 'search':
-                    $name = preg_replace('/^.*\(uid=(.*)\)\)$/', '$1', $args[1]);
-                    $GLOBALS['searched'][] = [$this->get('id'), $name, $GLOBALS['boundAs']];
-                    $dns = $server['names'][$name] ?? [];
-                    return false === $dns ? false : new \ArrayObject($dns);
-                case 'errno':
-                    return $server['errno'] ?? 0;
-                case 'count_entries':
-                    return count($args[0]);
-                case 'get_entries':
-                    return ['count' => count($args[0])] + array_map(static function ($dn) {
-                        return ['dn' => $dn];
-                    }, $args[0]->getArrayCopy());
-                case 'escape':
-                    return str_replace(['\\', '*', '(', ')'], ['\5c', '\2a', '\28', '\29'], $args[0]);
-                case 'explode_dn':
-                    return explode(',', $args[0]);
-            }
-            throw new \Exception('not in the stand-in: ' . $function);
-        }
-    }
-    class LDAPUserGrant
-    {
-        const TARGET_ROLE = 'role';
-        const TARGET_USERGROUP = 'usergroup';
-    }
-}
-
-namespace FOG\Plugins\LDAP\Hooks {
-    function error_log($line)
-    {
-        $GLOBALS['errorLog'][] = $line;
-    }
-}
-
 namespace {
-    if (!function_exists('_')) {
-        function _($text)
-        {
-            return $text;
-        }
-    }
-    // One process holds one core, so the old one runs in a child.
-    $old = 'old-core' === ($argv[1] ?? '');
-
-    /** The users table and core's User on top of it. */
-    class TableUser
-    {
-        /** Core's own pattern refuses a typed name that is not ASCII. */
-        const PATTERN = '/./';
-        public static $rows = [];
-        protected $data = [];
-        protected $plain = false;
-        public function __construct($id = 0)
-        {
-            $this->data = self::$rows[$id] ?? [];
-        }
-        public function get($key)
-        {
-            return $this->data[$key] ?? '';
-        }
-        public function set($key, $value)
-        {
-            $this->data[$key] = $value;
-            return $this;
-        }
-        public function isValid()
-        {
-            return (int)$this->get('id') > 0;
-        }
-        /** The collation of the column: no case and no accents. */
-        public static function same($one, $two)
-        {
-            $plain = static function ($text) {
-                return strtr(mb_strtolower($text, 'UTF-8'), ["\u{E9}" => 'e', "\u{301}" => '', "\u{307}" => '']);
-            };
-            return $plain($one) === $plain($two);
-        }
-        public function load($key)
-        {
-            foreach (self::$rows as $row) {
-                if (self::same($row[$key], $this->data[$key])) {
-                    $this->data = $row;
-                }
-            }
-            return $this;
-        }
-        public function save()
-        {
-            if (!empty($GLOBALS['broken'])) {
-                return false;
-            }
-            if (!$this->isValid()) {
-                $this->data['id'] = self::insert($this->data, $this->plain);
-            }
-            self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data;
-            return $this;
-        }
-        public static function cut($name)
-        {
-            return mb_substr(preg_replace('/[\x{10000}-\x{10FFFF}].*$/su', '', $name), 0, 255);
-        }
-        public static function insert(array $data, $plain)
-        {
-            foreach (self::$rows as $id => $row) {
-                if (self::same($row['name'], self::cut($data['name']))) {
-                    if ($plain) {
-                        throw new \FOG\Exception\DuplicateKey();
-                    }
-                    return $id;
-                }
-            }
-            $id = 10 + count(self::$rows);
-            self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data;
-            return $id;
-        }
-    }
-    /** The current core can also insert only. */
-    class TableNewUser extends TableUser
-    {
-        public function plainInsert($on = true)
-        {
-            $this->plain = $on;
-            return $this;
-        }
-    }
-    class_alias($old ? 'TableUser' : 'TableNewUser', 'FOG\Items\User');
-
-    /** Answers the raw insert of FOG 1.6, and nothing else. */
-    class TableDb
-    {
-        public $error = false;
-        public $errorCode = 0;
-        private $_id = 0;
-        public function query($sql, $data = [], $bind = [])
-        {
-            $this->error = false;
-            if (!empty($GLOBALS['broken'])) {
-                $this->error = 'gone away';
-                $this->errorCode = 2006;
-            } elseif (0 === strpos($sql, 'INSERT INTO `users`')) {
-                try {
-                    $this->_id = TableUser::insert(
-                        ['name' => $bind['name'], 'password' => $bind['pass'], 'authsource' => $bind['source']],
-                        true
-                    );
-                } catch (\FOG\Exception\DuplicateKey $e) {
-                    $this->error = 'duplicate';
-                    $this->errorCode = 1062;
-                }
-            }
-            return $this;
-        }
-        public function insertId()
-        {
-            return $this->_id;
-        }
-        public function fetch($type = '', $how = '')
-        {
-            return $this;
-        }
-        public function get()
-        {
-            return [];
-        }
-    }
-    \FOG\Base\Hook::$DB = new TableDb();
-    require dirname(__DIR__) . '/ldap/src/Hooks/LDAPPluginHook.php';
-
-    // One server that has nobody. A case adds what it needs.
-    $server = [
-        'row' => [
-            'address' => 'dc1', 'port' => '389', 'searchDN' => 'dc=x', 'searchScope' => '2',
-            'userNamAttr' => 'uid', 'useGroupMatch' => '0', 'displayNameOn' => '0', 'allowapi' => '0'
-        ],
-        'passwords' => [],
-        'names' => []
-    ];
-    $servers = [1 => $server];
+    require __DIR__ . '/stubs/ldap-sign-in.php';
 
     $fails = 0;
     $n = 0;
@@ -362,7 +44,15 @@ namespace {
                 if ($meanwhile) {
                     $meanwhile();
                 }
-                return ['matched' => ['group'], 'display' => 'From the directory'];
+                return [
+                    'matched' => ['group'],
+                    'display' => static function () {
+                        return 'From the directory';
+                    },
+                    'refusal' => static function () {
+                        return 'the directory has no entry for the name of the FOG account';
+                    }
+                ];
             },
             $foreign
         );
@@ -395,7 +85,7 @@ namespace {
     $searched = [];
     $same = $signIn("REN\u{C9}");
     $check('a name in other case is the same account', null !== $same && 3 === $same->get('id') && !$foreign && [] === $GLOBALS['errorLog'] && [] === $searched);
-    $check('no answer about the other name is a refusal', null === $signIn('rene') && $foreign && $logged('no answer about the name of the FOG account'));
+    $check('the directory has the last word on another name', null === $signIn('rene') && $foreign && $logged('the directory has no entry for the name of the FOG account'));
 
     /*
      * The column cannot tell the stored name from the typed one. The
@@ -415,12 +105,13 @@ namespace {
         $GLOBALS['errorLog'] = $searched = [];
         return \FOG\Plugins\LDAP\Hooks\LDAPPluginHook::provisionFromDirectory(
             $name,
-            static function ($LDAP, $first, $otherName) use ($name) {
-                $matched = $LDAP->kerberosLookup($name);
+            static function ($LDAP) use ($name) {
                 return [
-                    'matched' => $matched,
-                    'display' => '',
-                    'refusal' => false !== $matched && '' !== $otherName ? $LDAP->otherNameRefusal($otherName) : ''
+                    'matched' => $LDAP->kerberosLookup($name),
+                    'display' => static function () {
+                        return '';
+                    },
+                    'refusal' => [$LDAP, 'otherNameRefusal']
                 ];
             },
             $foreign
@@ -508,7 +199,9 @@ namespace {
     $no = $has('renee', "ren\u{E9}e", ['uid=p2,dc=x']);
     $stored("ren\u{E9}e");
     $servers = [1 => $server, 2 => $yes];
-    $check('a server that does not know the person has no say', null !== $typed('renee') && [2] === array_values(array_unique(array_column($searched, 0))));
+    $check('a server that knows neither name has no say', null !== $typed('renee') && ['renee', "ren\u{E9}e"] === array_values(array_unique(array_column(array_filter($searched, static function ($row) {
+        return 1 === $row[0];
+    }), 1))));
     $before = $stored("ren\u{E9}e");
     $servers = [1 => $server, 2 => $no];
     $check('the one that accepts the person refuses', null === $typed('renee') && $before === TableUser::$rows && $logged($differs));

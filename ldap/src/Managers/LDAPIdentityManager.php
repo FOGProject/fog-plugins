@@ -1,41 +1,40 @@
 <?php
 /**
- * First sign-ins that wait for proof of the FOG account (manager + schema).
+ * Manager for the ldapIdentity table.
  *
  * PHP version 7.4+
  *
- * @category OIDCLinkRequestManager
+ * @category LDAPIdentityManager
  * @package  FOGProject
  * @author   Tom Elliott <tommygunsster@gmail.com>
  * @license  http://opensource.org/licenses/gpl-3.0 GPLv3
  * @link     https://fogproject.org
  */
 
-namespace FOG\Plugins\OIDC\Managers;
+namespace FOG\Plugins\LDAP\Managers;
 
 /**
- * First sign-ins that wait for proof of the FOG account (manager + schema).
+ * Manager for the ldapIdentity table.
  *
- * @category OIDCLinkRequestManager
+ * @category LDAPIdentityManager
  * @package  FOGProject
  * @author   Tom Elliott <tommygunsster@gmail.com>
  * @license  http://opensource.org/licenses/gpl-3.0 GPLv3
  * @link     https://fogproject.org
  */
-class OIDCLinkRequestManager extends \FOG\Base\FOGManagerController
+class LDAPIdentityManager extends \FOG\Base\FOGManagerController
 {
     /**
-     * The table name.
+     * The base table name.
      *
      * @var string
      */
-    public $tablename = 'oidcLinkRequest';
+    public $tablename = 'ldapIdentity';
     /**
-     * The CREATE TABLE (IF NOT EXISTS) statement for this table.
+     * Returns the CREATE TABLE (IF NOT EXISTS) statement for this table.
      *
-     * Unique on (provider, subject): one identity asks once, and a repeat
-     * updates its row. The subject compares by byte, because two subjects
-     * that differ in case are two people.
+     * One ID of a server is one account, and one account has one ID per
+     * server. The ID is compared byte for byte.
      *
      * @return string
      */
@@ -45,18 +44,18 @@ class OIDCLinkRequestManager extends \FOG\Base\FOGManagerController
             $this->tablename,
             true,
             [
-                'olrID',
-                'olrName',
-                'olrProviderID',
-                'olrSubject',
-                'olrUserID',
-                'olrCreatedTime'
+                'liID',
+                'liName',
+                'liServerID',
+                'liExternalID',
+                'liUserID',
+                'liCreatedTime'
             ],
             [
                 'INTEGER',
                 'VARCHAR(255)',
                 'INTEGER',
-                'VARCHAR(255) CHARACTER SET utf8 COLLATE utf8_bin',
+                'VARCHAR(64) CHARACTER SET utf8 COLLATE utf8_bin',
                 'INTEGER',
                 'TIMESTAMP'
             ],
@@ -77,26 +76,22 @@ class OIDCLinkRequestManager extends \FOG\Base\FOGManagerController
                 'CURRENT_TIMESTAMP'
             ],
             [
-                [
-                    'olrProviderID',
-                    'olrSubject'
-                ]
+                ['liServerID', 'liExternalID'],
+                ['liServerID', 'liUserID']
             ],
             'InnoDB',
             'utf8',
-            'olrID',
-            'olrID'
+            'liID',
+            'liID'
         );
     }
     /**
      * Installs the database non-destructively.
      *
-     * @return bool|string true, or the error. A schema step that returns a
-     *                     text is not marked as done, so it runs again.
+     * @return bool
      */
     public function install()
     {
-        $res = \FOG\Items\Schema::applyUpdates([$this->createSql()], 0);
-        return null === $res['error'] ? true : (string)$res['error'];
+        return self::$DB->query($this->createSql());
     }
 }

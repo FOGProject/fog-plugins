@@ -168,7 +168,7 @@ class AddLDAPAPI extends \FOG\Base\Hook
         ];
     }
     /**
-     * Declares the policy of the REST class that matches no permission node.
+     * Declares the policy of the REST classes that match no permission node.
      *
      * 'ldapusergrant' is the ledger of what this plugin granted to each
      * LDAP user. Only this plugin writes it, at sign in. It is a REST class
@@ -179,6 +179,9 @@ class AddLDAPAPI extends \FOG\Base\Hook
      * stays admin-only, logs the "not mapped" warning on every request, and
      * keeps its create and update routes.
      *
+     * 'ldapidentity' says which directory entry owns an account, so it has
+     * the same policy for the same reasons.
+     *
      * @param mixed $arguments The arguments to modify.
      *
      * @return void
@@ -187,6 +190,10 @@ class AddLDAPAPI extends \FOG\Base\Hook
     public function declareClassPolicy($arguments)
     {
         $arguments['policies']['ldapusergrant'] = [
+            'adminOnly' => true,
+            'readDeleteOnly' => true
+        ];
+        $arguments['policies']['ldapidentity'] = [
             'adminOnly' => true,
             'readDeleteOnly' => true
         ];
@@ -207,7 +214,8 @@ class AddLDAPAPI extends \FOG\Base\Hook
             'ldapgroup',
             'ldapgrouproleassociation',
             'ldapgroupusergroupassociation',
-            'ldapusergrant'
+            'ldapusergrant',
+            'ldapidentity'
         );
     }
 }

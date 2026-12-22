@@ -16,11 +16,11 @@
  * looking rather than by any gate. This is the missing half.
  *
  * WHAT COUNTS AS AN ID COLUMN. A name ending in `ID` or `Id` appearing in a
- * manager's createTableSql() field list. Across all 24 plugin tables that
- * yields exactly one false positive -- OIDCProviders.opClientID is an OIDC
- * client credential, a string, not a reference to anything -- so it is
- * bounded by a single named exception rather than by a list that could
- * quietly absorb real ones.
+ * manager's createTableSql() field list. Across the plugin tables that
+ * yields two false positives -- OIDCProviders.opClientID is an OIDC client
+ * credential, and ldapIdentity.liExternalID is the ID of a directory entry.
+ * Both are strings that refer to nothing in FOG, so they are named one by one
+ * below.
  *
  * THE ESCAPE IS TO CLASSIFY THE COLUMN, not to add it to $primary. Put it in
  * fogproject's commons/schema-constraints.php, including as `poly` (target
@@ -54,10 +54,9 @@ $primary = [
     'LDAPGroups.lgID', 'LDAPServers.lsID', 'OIDCGroups.ogID',
     'OIDCProviders.opID', 'capone.cID', 'helloWorld.hwID',
     'ldapGroupRoleAssoc.lgraID', 'ldapGroupUserGroupAssoc.lgugID',
-    'ldapUserGrant.lugID', 'location.lID', 'locationAssoc.laID', 'ntfy.nID',
+    'ldapIdentity.liID', 'ldapUserGrant.lugID', 'location.lID', 'locationAssoc.laID', 'ntfy.nID',
     'oidcGroupRoleAssoc.ograID', 'oidcGroupUserGroupAssoc.ogugID',
-    'oidcIdentity.oiID', 'oidcLinkRequest.olrID', 'oidcUserGrant.ougID',
-    'ou.ouID', 'ouAssoc.oaID',
+    'oidcIdentity.oiID', 'oidcUserGrant.ougID', 'ou.ouID', 'ouAssoc.oaID',
     'directoryOUs.doID', 'directoryOUAssoc.doaID', 'directoryDomains.ddID',
     'pushbullet.pID', 'slack.sID', 'subnetgroup.sgID', 'windowsKeys.wkID',
     'windowsKeysAssoc.wkaID', 'wolbroadcast.wbID',
@@ -77,9 +76,9 @@ $classified = [
     'LDAPGroups.lgServerID', 'ldapGroupRoleAssoc.lgraGroupID',
     'ldapGroupRoleAssoc.lgraRoleID', 'ldapGroupUserGroupAssoc.lgugGroupID',
     'ldapGroupUserGroupAssoc.lgugUserGroupID', 'ldapUserGrant.lugUserID',
+    'ldapIdentity.liServerID', 'ldapIdentity.liUserID',
     'OIDCGroups.ogProviderID', 'oidcIdentity.oiProviderID',
-    'oidcIdentity.oiUserID', 'oidcLinkRequest.olrProviderID',
-    'oidcLinkRequest.olrUserID', 'oidcGroupRoleAssoc.ograGroupID',
+    'oidcIdentity.oiUserID', 'oidcGroupRoleAssoc.ograGroupID',
     'oidcGroupRoleAssoc.ograRoleID', 'oidcGroupUserGroupAssoc.ogugGroupID',
     'oidcGroupUserGroupAssoc.ogugUserGroupID', 'oidcUserGrant.ougUserID',
     'capone.cImageID', 'capone.cOSID', 'subnetgroup.sgGroupID',
@@ -92,9 +91,9 @@ $classified = [
 $poly = ['ldapUserGrant.lugTargetID', 'oidcUserGrant.ougTargetID'];
 
 /*
- * Ends in ID and is not an id. The single bounded exception; see the header.
+ * Ends in ID and is not an id of a FOG table; see the header.
  */
-$notAReference = ['OIDCProviders.opClientID'];
+$notAReference = ['OIDCProviders.opClientID', 'ldapIdentity.liExternalID'];
 
 $decided = array_flip(
     array_merge($primary, $classified, $poly, $notAReference)

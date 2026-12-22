@@ -1043,6 +1043,26 @@ class LDAPManager extends \FOG\Base\FOGManagerController
             function () {
                 return $this->seedSettings();
             },
+            // 33 - the links between accounts and directory entries. Core
+            // keeps its list of plugin classes for some minutes, and the
+            // dashboard counts these steps. So only the step itself names
+            // the new class.
+            function () {
+                self::$DB->query((new LDAPIdentityManager())->createSql());
+                return self::$DB->error ?: true;
+            },
+            // 34 - and their foreign keys, as in step 28:
+            //   ldapIdentity.liServerID -> LDAPServers.lsID
+            //   ldapIdentity.liUserID   -> users.uId
+            // A FOG release that does not list them yet makes none.
+            // LDAPDeleteMassItems deletes the links there.
+            function () {
+                $res = \FOG\Db\SchemaReconciler::sweepOrphans('ldap');
+                if (is_string($res)) {
+                    return $res;
+                }
+                return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
+            },
         ];
     }
     /**
@@ -1169,6 +1189,7 @@ class LDAPManager extends \FOG\Base\FOGManagerController
         // Associations first, then the groups they point at: dropping the
         // groups first would leave association rows referencing ids that no
         // longer exist if either drop failed part way.
+        (new \FOG\Plugins\LDAP\Managers\LDAPIdentityManager())->uninstall();
         (new \FOG\Plugins\LDAP\Managers\LDAPUserGrantManager())->uninstall();
         (new \FOG\Plugins\LDAP\Managers\LDAPGroupRoleAssociationManager())->uninstall();
         (new \FOG\Plugins\LDAP\Managers\LDAPGroupUserGroupAssociationManager())->uninstall();

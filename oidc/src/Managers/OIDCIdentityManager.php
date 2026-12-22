@@ -120,4 +120,51 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
             $this->createSql(),
         ];
     }
+    /**
+     * Stores links in bulk, with the check OIDCIdentity::save() makes.
+     *
+     * @param array  $fields the fields to insert into
+     * @param array  $values the values to insert
+     * @param string $table  optional table override
+     *
+     * @throws \Exception code 409 when an account cannot have the link, or
+     *                    no administrator could sign in afterward
+     *
+     * @return array
+     */
+    public function insertBatch($fields, $values, $table = null)
+    {
+        $col = array_search('userId', (array)$fields, true);
+        \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOwned(
+            false === $col ? [0] : array_column((array)$values, $col)
+        );
+        $owners = [];
+        $idAt = array_search('id', (array)$fields, true);
+        foreach ((array)$values as $row) {
+            // A field that is not named keeps the value of the stored link.
+            $stored = new \FOG\Plugins\OIDC\Items\OIDCIdentity(false === $idAt ? 0 : (int)$row[$idAt]);
+            $link = [];
+            foreach (['providerId', 'subject', 'userId', 'id'] as $field) {
+                $at = array_search($field, (array)$fields, true);
+                $link[] = false === $at ? $stored->get($field) : $row[$at];
+            }
+            \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOneAccount(...$link);
+            // The rows before this one are not stored yet.
+            $key = (int)$link[0] . ':' . $link[1];
+            if ((int)$link[2] !== ($owners[$key] ?? (int)$link[2])) {
+                throw new \Exception(
+                    _('This identity is linked to a different FOG account'),
+                    409
+                );
+            }
+            $owners[$key] = (int)$link[2];
+        }
+        // A row with the id of a link replaces that link.
+        $col = array_search('id', (array)$fields, true);
+        \FOG\Plugins\OIDC\Items\OIDCIdentity::assertAdminRemains(
+            'oiID',
+            false === $col ? [] : array_column((array)$values, $col)
+        );
+        return parent::insertBatch($fields, $values, $table);
+    }
 }

@@ -13,6 +13,7 @@
 
 namespace FOG\Plugins\LDAP\Hooks;
 
+use FOG\Plugins\LDAP\Items\LDAPIdentity;
 use FOG\Plugins\LDAP\Items\LDAPUserGrant;
 
 /**
@@ -109,6 +110,15 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
                 $arguments['removeItems']['ldapgroup'] = [
                     'serverID' => $arguments['itemIDs']
                 ];
+                if (LDAPIdentity::isInstalled()) {
+                    LDAPIdentity::assertAdminRemains('liServerID', (array)$arguments['itemIDs']);
+                    $arguments['removeItems']['ldapidentity'] = [
+                        'serverID' => $arguments['itemIDs']
+                    ];
+                }
+                break;
+            case 'ldapidentity':
+                LDAPIdentity::assertAdminRemains('liID', (array)$arguments['itemIDs']);
                 break;
             case 'ldapgroup':
                 $arguments['removeItems']['ldapgrouproleassociation'] = [
@@ -122,6 +132,13 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
                 $arguments['removeItems']['ldapusergrant'] = [
                     'userID' => $arguments['itemIDs']
                 ];
+                // The next person with the username must not find a link.
+                if (LDAPIdentity::isInstalled()) {
+                    LDAPIdentity::assertAdminRemains('liUserID', (array)$arguments['itemIDs']);
+                    $arguments['removeItems']['ldapidentity'] = [
+                        'userID' => $arguments['itemIDs']
+                    ];
+                }
                 break;
             case 'role':
                 $arguments['removeItems']['ldapgrouproleassociation'] = [

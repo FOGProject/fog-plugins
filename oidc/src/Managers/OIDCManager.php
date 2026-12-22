@@ -329,14 +329,15 @@ class OIDCManager extends \FOG\Base\FOGManagerController
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('oidc');
             },
-            // 10 - the first sign-ins that wait for proof of the FOG account.
-            // Core creates the foreign keys of this table when its map names
-            // them: every update run ends with an unfiltered reconcile. Until
-            // then OIDCDeleteMassItems and the joins in OIDCLinkRequest keep
-            // a request without its user or provider out of use.
+            // 10 - nothing. Release 1.6.42 created oidcLinkRequest here, the
+            // first sign-ins that waited for proof of a FOG account. The step
+            // stays, because pSchema counts the steps.
             function () {
-                return (new \FOG\Plugins\OIDC\Managers\OIDCLinkRequestManager())->install();
+                return true;
             },
+            // 11 - drop oidcLinkRequest. A new identity is never linked to an
+            // account that exists, so its requests have no answer.
+            \FOG\Items\Schema::dropTable('oidcLinkRequest'),
         ];
     }
     /**
@@ -359,18 +360,20 @@ class OIDCManager extends \FOG\Base\FOGManagerController
      *
      * What it deliberately does NOT do, and what the LDAP plugin's
      * uninstall() does do, is delete user accounts. An OIDC-authenticated
-     * account is an ordinary FOG user an admin created and gave roles to;
-     * removing the way somebody signs in is not a reason to delete them.
-     * They fall back to local password login, which is exactly the
-     * break-glass position. An account that this plugin created, or that an
-     * approval gave to it, needs "Return To Local Login" first.
+     * account is an ordinary FOG user with its own history and roles;
+     * removing the way somebody signs in is not a reason to delete it. An
+     * account that this plugin created, or that an approval in release 1.6.42
+     * gave to it, needs "Return To Local Login" before a password works.
      *
      * @return bool
      */
     public function uninstall()
     {
         (new \FOG\Plugins\OIDC\Managers\OIDCIdentityManager())->uninstall();
-        (new \FOG\Plugins\OIDC\Managers\OIDCLinkRequestManager())->uninstall();
+        // Release 1.6.42 made this table. It is still here when the plugin
+        // goes between an update of its files and of the database, and its
+        // foreign key would keep the providers table.
+        self::$DB->query(\FOG\Items\Schema::dropTable('oidcLinkRequest'));
         (new \FOG\Plugins\OIDC\Managers\OIDCGroupRoleAssociationManager())->uninstall();
         (new \FOG\Plugins\OIDC\Managers\OIDCGroupUserGroupAssociationManager())->uninstall();
         (new \FOG\Plugins\OIDC\Managers\OIDCGroupManager())->uninstall();

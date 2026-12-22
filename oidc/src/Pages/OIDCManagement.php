@@ -448,9 +448,6 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 $this->_labelClass,
                 'jitProvision',
                 _('Create Users On First Login')
-                . '<br/>('
-                . _('off means an account must already exist')
-                . ')'
             ) => self::makeInput(
                 '',
                 'jitProvision',
@@ -463,7 +460,10 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 -1,
                 -1,
                 $checked('jitProvision')
-            ),
+            )
+            . '<small class="form-text text-muted">'
+            . _('On: a new person gets a FOG account. It has no roles unless a provider group mapping gives some, and an administrator can add roles to it. Off: nobody new can sign in. An account that you create by hand is a local account, and this provider cannot sign in to it.')
+            . '</small>',
             self::makeLabel($this->_labelClass, 'allowapi', _('Allow API'))
             => self::makeInput(
                 '',
@@ -595,6 +595,34 @@ class OIDCManagement extends \FOG\Base\FOGPage
         echo '</div>';
         echo '</div>';
         echo '</form>';
+    }
+    /**
+     * The delete dialog, with what it means for the people of the provider.
+     *
+     * @return string
+     */
+    protected function deleteModal()
+    {
+        return self::makeModal(
+            'deleteModal',
+            _('Delete') . ': ' . \Initiator::e($this->obj->get('name')),
+            '<p>' . _('Confirm you would like to delete this identity provider.') . '</p>'
+            . '<p>' . _('Its links to FOG accounts are deleted too. The people whose account it created cannot sign in any more. The same provider, added again, does not get the accounts back.') . '</p>'
+            . '<p class="mb-0">' . _('To let a person in again, link the identity to the account with the REST API class oidcidentity, use Return To Local Login on the account, or delete the account so that a new one is made.') . '</p>',
+            self::makeButton(
+                'closeDeleteModal',
+                _('Cancel'),
+                'btn btn-outline-secondary float-start',
+                'data-bs-dismiss="modal"'
+            )
+            . self::makeButton(
+                'confirmDeleteModal',
+                _('Delete'),
+                'btn btn-outline-secondary float-end'
+            ),
+            '',
+            'danger'
+        );
     }
     /**
      * Apply the General tab edits to $this->obj (saved by editPost()).
