@@ -822,6 +822,19 @@ class LDAP extends \FOG\Base\FOGController
         return $function(...$args);
     }
     /**
+     * Binds, and refuses a name or a password with a null byte. PHP throws for
+     * it, and a stored password that cannot be decrypted can have one.
+     *
+     * @param string $dn   the name to bind with
+     * @param string $pass the password
+     *
+     * @return bool
+     */
+    public function bind($dn, $pass)
+    {
+        return false === strpos($dn . $pass, "\0") && $this->__call('bind', [$dn, $pass]);
+    }
+    /**
      * Perform unbind and return boolean
      *
      * Assuming true in all error cases.
@@ -868,12 +881,23 @@ class LDAP extends \FOG\Base\FOGController
         $port = $this->get('port');
         $ports = explode(',', self::getSetting('FOG_PLUGIN_LDAP_PORTS'));
         $address = $this->get('address');
+        // Like a server that is down: the other servers are still asked.
         if (!in_array($port, $ports)) {
-            throw new \Exception(_('Port is not valid ldap/ldaps port'));
+            error_log(
+                sprintf(
+                    '%s %s() %s: the port %s is not in the setting %s, so FOG does not ask this server',
+                    _('Plugin'),
+                    __METHOD__,
+                    $this->get('name'),
+                    $port,
+                    'FOG_PLUGIN_LDAP_PORTS'
+                )
+            );
+            return false;
         }
         $sock = @pfsockopen(
             $address,
-            $port,
+            (int)$port,
             $errno,
             $errstr,
             $timeout
@@ -1909,8 +1933,8 @@ class LDAP extends \FOG\Base\FOGController
         @$this->unbind();
         try {
             // Without a password a server can accept the bind as anonymous.
-            if ('' !== $bindDN && empty($bindPass)) {
-                throw new \Exception('the password of the bind account cannot be read');
+            if ('' !== $bindDN && (empty($bindPass) || false !== strpos($bindDN . $bindPass, "\0"))) {
+                throw new \Exception('the bind account cannot be read');
             }
             if (!($server = $this->_ldapUp(self::LOOKUP_TIMEOUT)) || !$this->_openConnection($server)) {
                 throw new \Exception('the server is down');

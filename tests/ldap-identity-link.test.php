@@ -12,6 +12,7 @@
  *   - a first sign-in when another server has the username;
  *   - a username that two entries of one server have;
  *   - a search that fails, or stops before its end;
+ *   - a server that FOG cannot ask because of its own settings;
  *   - the last administrator keeps a link;
  *   - a refusal changes nothing, and gives one log line and one audit row;
  *   - two sign-ins at once;
@@ -589,6 +590,47 @@ namespace {
                     $before = $state();
                     $is("server $bad $code, matching $matching: a first sign-in", 0 === $in('kim')
                         && $refused('could not check there: the search failed with LDAP error ' . (int)$code, $before));
+                }
+            }
+        }
+
+        // A server that FOG cannot ask because of its own settings.
+        foreach (
+            [
+                'a port that is not in the setting' => [['port' => '1389'], [], 'the server is down', 'there: the port 1389 is not in the setting FOG_PLUGIN_LDAP_PORTS'],
+                'no port' => [['port' => ''], ['ports' => ''], 'the server is down', ''],
+                'a port that is no number' => [['port' => 'abc'], ['ports' => '389,abc'], 'the server is down', ''],
+                'no address' => [['address' => ''], ['down' => ['']], 'the server is down', ''],
+                'a bind password that is not readable' => [['bindPwd' => "s\0c"], [], 'the bind account cannot be read', 'Cannot bind to the LDAP server'],
+                'a bind name with a null byte' => [['bindDN' => "cn=\0svc"], [], 'the bind account cannot be read', 'Cannot bind to the LDAP server']
+            ] as $label => list($row, $set, $reason, $line)
+        ) {
+            foreach (['0', '1'] as $matching) {
+                foreach ([[1, 2], [2, 1]] as list($good, $bad)) {
+                    $label2 = "server $bad has $label, matching $matching";
+                    $servers = [
+                        $good => $with(['kim' => $one], ['name' => 'here', 'address' => 'dc1']),
+                        $bad => $with(['kim' => $one], $row + ['name' => 'there', 'address' => 'dc2', 'useGroupMatch' => $matching])
+                    ];
+                    ksort($servers);
+                    foreach ($set as $key => $value) {
+                        $GLOBALS[$key] = 'ports' === $key && '' === $value ? ',389' : $value;
+                    }
+                    $accounts(['kim' => 'ldap']);
+                    $linked([$good, $one, 3]);
+                    $before = $state();
+                    $GLOBALS['serverLog'] = [];
+                    $is("$label2: a link at the other one", 3 === $in('kim') && $before[1] === $links()
+                        && ('' === $line || false !== strpos(implode("\n", $GLOBALS['serverLog']), $line)));
+                    // No server is a replica here, so a first sign-in is refused.
+                    $servers[$bad]['row']['searchDN'] = 'dc=y';
+                    $accounts([]);
+                    $linked();
+                    $before = $state();
+                    $is("$label2: a first sign-in", 0 === $in('kim') && $refused("could not check there: $reason", $before));
+                    unset($servers[$good]);
+                    $is("$label2: alone", 0 === $in('kim') && $before === $state() && [] === $GLOBALS['errorLog']);
+                    unset($GLOBALS['ports'], $GLOBALS['down']);
                 }
             }
         }
