@@ -26,10 +26,12 @@ namespace FOG\Plugins\OIDC\Items;
  *
  * Matching on `sub` alone is not an option either -- no account that exists
  * today carries one, so every install would start with nobody able to sign
- * in. So the claim is what finds the account the first time, `sub` is
- * recorded then, and from the second login onwards the recorded `sub` is
- * what decides. A login whose `sub` points at a different account than the
- * claim does is refused rather than guessed at.
+ * in. So the claim is what finds the account the first time. The person then
+ * proves the account with its FOG password, or a user with full access
+ * approves the link (OIDCLinkRequest). `sub` is recorded then, and from the
+ * second login onwards the recorded `sub` is what decides. A login whose
+ * `sub` points at a different account than the claim does is refused rather
+ * than guessed at.
  *
  * @category OIDCIdentity
  * @package  FOGProject
@@ -121,5 +123,42 @@ class OIDCIdentity extends \FOG\Base\FOGController
         }
 
         return (int)array_shift($ids);
+    }
+    /**
+     * Records that a provider's subject is a FOG account.
+     *
+     * The caller has proof: the password of the account, the approval of an
+     * administrator, or an account that this plugin just created. The request
+     * that asked for the link is answered, so it goes.
+     *
+     * @param int    $providerId the provider the subject came from
+     * @param string $subject    the sub claim
+     * @param string $name       the username claim, for the list
+     * @param int    $userId     the FOG account
+     *
+     * @throws Exception when the subject is linked to another account, or
+     *                   the link is not stored
+     * @return void
+     */
+    public static function link($providerId, $subject, $name, $userId)
+    {
+        $linkedId = self::userIdFor($providerId, $subject);
+        if ($linkedId > 0 && $linkedId !== (int)$userId) {
+            throw new \Exception(
+                _('This identity is linked to a different FOG account')
+            );
+        }
+        if ($linkedId < 1) {
+            $stored = (new self())
+                ->set('name', $name)
+                ->set('providerId', (int)$providerId)
+                ->set('subject', $subject)
+                ->set('userId', (int)$userId)
+                ->save();
+            if (!$stored) {
+                throw new \Exception(_('The link could not be stored'));
+            }
+        }
+        OIDCLinkRequest::forget($providerId, $subject);
     }
 }

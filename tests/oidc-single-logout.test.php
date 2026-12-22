@@ -19,7 +19,7 @@
  *      Discovery is a network request; on the sign-out path it turns a
  *      provider that has gone away into a Log out button that hangs and
  *      then fails, at the moment somebody is trying to leave.
- *   2. It is recorded AFTER establishSession(). The callback empties
+ *   2. It is recorded AFTER establishSession(). The sign-in empties
  *      $_SESSION wholesale just before that call, so anything written
  *      earlier is thrown away -- and the feature is then simply dead, with
  *      no error anywhere.
@@ -185,41 +185,42 @@ if (false !== strpos($mgr, "ENUM('0','1')NOTNULLDEFAULT'0'\"")) {
 
 echo "\n2. the material is recorded at sign-in, not fetched at logout\n";
 
-if (false !== strpos($flow, 'privatestaticfunction_rememberLogout(')) {
-    ok('_rememberLogout() is defined');
+if (false !== strpos($flow, 'privatestaticfunction_logoutMaterial(')) {
+    ok('_logoutMaterial() is defined');
 } else {
-    bad('_rememberLogout() is gone');
+    bad('_logoutMaterial() is gone');
 }
 
 $callbackBody = methodBody($flow, 'publicstaticfunctioncallback(');
-if ('' === $callbackBody) {
-    bad('could not isolate callback()');
+$signInBody = methodBody($flow, 'privatestaticfunction_signIn(');
+if ('' === $callbackBody || '' === $signInBody) {
+    bad('could not isolate callback() and _signIn()');
 } else {
-    if (false !== strpos($callbackBody, 'self::_rememberLogout(')) {
-        ok('callback() records the logout material');
+    if (false !== strpos($callbackBody, '$logout=self::_logoutMaterial(')) {
+        ok('callback() collects the logout material');
     } else {
-        bad('callback() no longer records the logout material; single'
+        bad('callback() no longer collects the logout material; single'
             . ' logout is dead with nothing to show for it');
     }
     /*
-     * Ordering, and it is the whole of property 2. callback() does
+     * Ordering, and it is the whole of property 2. _signIn() does
      * `$_SESSION = []` immediately before establishSession(), to stop an
      * identity already in the session deciding the new one. Anything stored
      * before that point is wiped by it.
      */
-    $wipeAt = strpos($callbackBody, '$_SESSION=[];');
-    $rememberAt = strpos($callbackBody, 'self::_rememberLogout(');
-    if (false !== $wipeAt && false !== $rememberAt && $rememberAt > $wipeAt) {
-        ok('it records AFTER the session wipe');
+    $wipeAt = strpos($signInBody, '$_SESSION=[];');
+    $storeAt = strpos($signInBody, '$_SESSION[self::LOGOUT_KEY]=$logout;');
+    if (false !== $wipeAt && false !== $storeAt && $storeAt > $wipeAt) {
+        ok('_signIn() stores it AFTER the session wipe');
     } else {
-        bad('_rememberLogout() runs before callback() empties $_SESSION, so'
-            . ' everything it stores is thrown away');
+        bad('_signIn() does not store the logout material after it empties'
+            . ' $_SESSION, so single logout never has it');
     }
 }
 
-$remember = methodBody($flow, 'privatestaticfunction_rememberLogout(');
+$remember = methodBody($flow, 'privatestaticfunction_logoutMaterial(');
 if ('' === $remember) {
-    bad('could not isolate _rememberLogout()');
+    bad('could not isolate _logoutMaterial()');
 } else {
     /*
      * Gated on the column, and gated with an early return rather than by
@@ -229,21 +230,21 @@ if ('' === $remember) {
     if (false !== strpos($remember, "get('singleLogout')")) {
         ok('it is gated on the provider column');
     } else {
-        bad('_rememberLogout() no longer reads singleLogout; every OIDC'
+        bad('_logoutMaterial() no longer reads singleLogout; every OIDC'
             . ' session would end its provider session, including on an'
             . ' install sharing that provider with other applications');
     }
     if (false !== strpos($remember, "stripos(\$endpoint,'https://')")) {
         ok('the end_session_endpoint must be https');
     } else {
-        bad('_rememberLogout() no longer requires an https'
+        bad('_logoutMaterial() no longer requires an https'
             . ' end_session_endpoint; it comes from a fetched document and'
             . ' ends up in a Location header carrying an ID token');
     }
     if (false !== strpos($remember, "\$config['end_session_endpoint']")) {
         ok('it reads the endpoint from the discovery document');
     } else {
-        bad('_rememberLogout() no longer reads end_session_endpoint');
+        bad('_logoutMaterial() no longer reads end_session_endpoint');
     }
     /*
      * No network call in here. The reason the material is stored at all is
@@ -254,7 +255,7 @@ if ('' === $remember) {
      */
     foreach (['_getJson(', '_post(', '_http(', '_discover('] as $call) {
         if (false !== strpos($remember, $call)) {
-            bad('_rememberLogout() calls ' . $call . '; everything it needs'
+            bad('_logoutMaterial() calls ' . $call . '; everything it needs'
                 . ' is already in hand');
         }
     }

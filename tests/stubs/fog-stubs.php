@@ -120,6 +120,35 @@ namespace FOG\Base {
             return self::$settings[$key] ?? '';
         }
         /**
+         * Core's clock.
+         *
+         * @return \DateTime
+         */
+        public static function niceDate()
+        {
+            return new \DateTime();
+        }
+        /**
+         * Core's random text of a length.
+         *
+         * @param int $length the length
+         *
+         * @return string
+         */
+        public static function getToken($length)
+        {
+            return substr(bin2hex(random_bytes($length)), 0, $length);
+        }
+        /**
+         * Core's random API token.
+         *
+         * @return string
+         */
+        public static function createSecToken()
+        {
+            return bin2hex(random_bytes(64));
+        }
+        /**
          * FOGBase::aesdecrypt() returns its input when it holds no "|", which
          * is every plain key. That is the one behavior the stub keeps.
          *
@@ -132,12 +161,20 @@ namespace FOG\Base {
             return $encdata;
         }
         /**
-         * Never reached: a test asserting on save() asserts on what it refuses.
+         * Every save() that reached core, as [class, values].
+         *
+         * @var array
+         */
+        public static $saved = [];
+        /**
+         * Records the row. Nothing is stored: a test asserts on what save()
+         * refuses, or on what was recorded.
          *
          * @return bool
          */
         public function save()
         {
+            self::$saved[] = [static::class, $this->data];
             return true;
         }
         /**
@@ -550,6 +587,23 @@ namespace FOG\Router {
          * @var array
          */
         public static $deleted = [];
+        /**
+         * What queryParam() reads.
+         *
+         * @var array
+         */
+        public static $query = [];
+        /**
+         * Reads a query parameter of the routed request.
+         *
+         * @param string $name the parameter
+         *
+         * @return string|null
+         */
+        public static function queryParam($name)
+        {
+            return self::$query[$name] ?? null;
+        }
         /**
          * Records the delete.
          *

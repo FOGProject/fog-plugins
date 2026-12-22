@@ -64,14 +64,15 @@ class AddOIDCRoutes extends \FOG\Base\Hook
         ]);
     }
     /**
-     * Declares the two flow endpoints.
+     * Declares the three flow endpoints.
      *
-     * Both are 'public', which is the accurate declaration rather than a
+     * All are 'public', which is the accurate declaration rather than a
      * convenient one: they exist to be used by somebody who has no session
      * yet, so there is no permission they could be gated on. What stands in
-     * for one is that neither does anything on its own -- start() only mints
-     * unguessable values and redirects, and callback() refuses everything
-     * that does not match the state and nonce it minted.
+     * for one is that none does anything on its own -- start() only mints
+     * unguessable values and redirects, callback() refuses everything that
+     * does not match the state and nonce it minted, and link() answers only
+     * the session in which callback() left a proven identity.
      *
      * @param mixed $arguments The routes to add to.
      *
@@ -91,6 +92,13 @@ class AddOIDCRoutes extends \FOG\Base\Hook
             'method' => 'GET',
             'path' => '/ext/oidc/callback',
             'handler' => ['OIDCFlow', 'callback'],
+            'auth' => 'public'
+        ];
+        $arguments['routes'][] = [
+            'name' => 'oidcLink',
+            'method' => 'GET|POST',
+            'path' => '/ext/oidc/link',
+            'handler' => ['OIDCFlow', 'link'],
             'auth' => 'public'
         ];
     }

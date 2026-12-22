@@ -85,6 +85,8 @@ class AddOIDCJS extends \FOG\Base\Hook
             'oidcgroup' => ['fallback' => true],
             'role' => ['secondary' => true],
             'usergroup' => ['secondary' => true],
+            // The user edit page carries the injected link requests tab.
+            'user' => ['secondary' => true],
         ]);
     }
 }

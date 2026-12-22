@@ -329,6 +329,14 @@ class OIDCManager extends \FOG\Base\FOGManagerController
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('oidc');
             },
+            // 10 - the first sign-ins that wait for proof of the FOG account.
+            // Core creates the foreign keys of this table when its map names
+            // them: every update run ends with an unfiltered reconcile. Until
+            // then OIDCDeleteMassItems and the joins in OIDCLinkRequest keep
+            // a request without its user or provider out of use.
+            function () {
+                return (new \FOG\Plugins\OIDC\Managers\OIDCLinkRequestManager())->install();
+            },
         ];
     }
     /**
@@ -361,6 +369,7 @@ class OIDCManager extends \FOG\Base\FOGManagerController
     public function uninstall()
     {
         (new \FOG\Plugins\OIDC\Managers\OIDCIdentityManager())->uninstall();
+        (new \FOG\Plugins\OIDC\Managers\OIDCLinkRequestManager())->uninstall();
         (new \FOG\Plugins\OIDC\Managers\OIDCGroupRoleAssociationManager())->uninstall();
         (new \FOG\Plugins\OIDC\Managers\OIDCGroupUserGroupAssociationManager())->uninstall();
         (new \FOG\Plugins\OIDC\Managers\OIDCGroupManager())->uninstall();
