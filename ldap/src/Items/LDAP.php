@@ -167,6 +167,12 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_passwordProved = false;
     /**
+     * Why the last sign-in was refused for its name alone, or ''.
+     *
+     * @var string
+     */
+    private $_nameRefusal = '';
+    /**
      * The kind of this directory, once the root entry was asked.
      *
      * @var string|null
@@ -220,6 +226,10 @@ class LDAP extends \FOG\Base\FOGController
      * @var array
      */
     const NOT_PERMITTED = [1, 8, 32, 48, 49, 50, 53];
+    /**
+     * The LDAP result when a server has more entries than it may give.
+     */
+    const SIZE_LIMIT = 4;
     /**
      * The fields core stores sealed.
      *
@@ -1102,43 +1112,19 @@ class LDAP extends \FOG\Base\FOGController
                 return false;
             }
             /**
-             * Set our filter to return our object
-             */
-            $filter = sprintf(
-                '(&(|(objectcategory=person)(objectclass=person))(%s=%s))',
-                $usrNamAttr,
-                $user
-            );
-            /**
-             * Setup bind DN attribute
-             */
-            $attr = ['dn'];
-            /**
              * Get our results
              */
-            $result = $this->_result($searchDN, $filter, $attr);
+            $entries = $this->_findUser(
+                $user,
+                ['dn'],
+                _('Search results returned false')
+            );
             /**
-             * Return immediately if the result is false
+             * Return immediately if there is not exactly one entry
              */
-            if ($result === false) {
-                error_log(
-                    sprintf(
-                        '%s %s() %s. %s: %s; %s: %s',
-                        _('Plugin'),
-                        __METHOD__,
-                        _('Search results returned false'),
-                        _('Search DN'),
-                        $searchDN,
-                        _('Filter'),
-                        $filter
-                    )
-                );
+            if (false === $entries) {
                 return false;
             }
-            /**
-             * Only one entry
-             */
-            $entries = $this->get_entries($result);
             /**
              * Pull out the user dn
              */
@@ -1213,33 +1199,15 @@ class LDAP extends \FOG\Base\FOGController
                 return false;
             }
         }
-        $attr = [$displayNameAttr];
-        $filter = sprintf(
-            '(&(|(objectcategory=person)(objectclass=person))(%s=%s))',
-            $usrNamAttr,
-            $user
+        $entries = $this->_findUser(
+            $user,
+            [$displayNameAttr],
+            _('Search DN did not return any results')
         );
-        $result = $this->_result($searchDN, $filter, $attr);
-        if (false === $result) {
-            error_log(
-                sprintf(
-                    '%s %s() %s. %s: %s; %s: %s',
-                    _('Plugin'),
-                    __METHOD__,
-                    _('Search DN did not return any results'),
-                    _('Search DN'),
-                    $searchDN,
-                    _('Filter'),
-                    $filter
-                )
-            );
+        if (false === $entries) {
             @$this->unbind();
             return false;
         }
-        /**
-         * Only one entry
-         */
-        $entries = $this->get_entries($result);
         return $entries[0][$displayNameAttr][0];
     }
     /**
@@ -1315,6 +1283,7 @@ class LDAP extends \FOG\Base\FOGController
         $this->_signedInDN = null;
         $this->_signedInID = '';
         $this->_passwordProved = false;
+        $this->_nameRefusal = '';
         /**
          * Ensure any trailing bindings are removed
          */
@@ -1472,21 +1441,17 @@ class LDAP extends \FOG\Base\FOGController
             /**
              * Get our results: the user's DN, read with the bind account
              */
-            $result = $this->_findUser(
+            $entries = $this->_findUser(
                 $user,
                 ['dn', $this->_idAttribute()],
                 _('Search results returned false')
             );
             /**
-             * Return immediately if the result is false
+             * Return immediately if there is not exactly one entry
              */
-            if ($result === false) {
+            if (false === $entries) {
                 return false;
             }
-            /**
-             * Only one entry
-             */
-            $entries = $this->get_entries($result);
             /**
              * Pull out the user dn
              */
@@ -1610,19 +1575,15 @@ class LDAP extends \FOG\Base\FOGController
          * answer back from the directory; see $userDNFromSearch.
          */
         if (!$userDNFromSearch) {
-            $result = $this->_findUser(
+            $entries = $this->_findUser(
                 $user,
                 ['dn', $this->_idAttribute()],
                 _('Search DN did not return any results')
             );
-            if (false === $result) {
+            if (false === $entries) {
                 @$this->unbind();
                 return false;
             }
-            /**
-             * Only one entry
-             */
-            $entries = $this->get_entries($result);
             /**
              * Pull out the user dn
              */
@@ -1650,11 +1611,7 @@ class LDAP extends \FOG\Base\FOGController
                 return false;
             }
         }
-        // Several entries: it is not known which one is the person.
-        if (1 === (int)($entries['count'] ?? 0)) {
-            $this->_signedInDN = $userDN;
-        }
-        // The password of this entry is proved, also when there are several.
+        $this->_signedInDN = $userDN;
         $this->_signedInID = $this->_externalID($entries[0]);
         $this->_passwordProved = true;
         /**
@@ -1722,13 +1679,14 @@ class LDAP extends \FOG\Base\FOGController
      * Searches this server's user base for one person by name.
      *
      * Uses whichever bind the connection currently holds. Logs and returns
-     * false when nothing matched, with the message the caller names.
+     * false when there is not exactly one entry. When nothing matched, the
+     * caller names the message.
      *
      * @param string $user        the (already validated) user name
      * @param array  $attr        the attributes to read
      * @param string $failMessage what to log when nothing matched
      *
-     * @return resource|false
+     * @return array|false the one entry, as get_entries() gives it
      */
     private function _findUser($user, array $attr, $failMessage)
     {
@@ -1751,8 +1709,45 @@ class LDAP extends \FOG\Base\FOGController
                     $filter
                 )
             );
+            return false;
         }
-        return $result;
+        // At a size limit the server has more entries than it gave.
+        $more = self::SIZE_LIMIT === $this->errno();
+        $entries = $this->get_entries($result);
+        if ($more || 1 !== (int)($entries['count'] ?? 0)) {
+            $this->_nameRefusal = $this->severalEntries($user);
+            error_log(
+                sprintf('%s %s() %s', _('Plugin'), __METHOD__, $this->_nameRefusal)
+            );
+            return false;
+        }
+        return $entries;
+    }
+    /**
+     * The reason when a name has more than one entry here. Then it is not
+     * known which entry is the person.
+     *
+     * @param string $name the name
+     *
+     * @return string
+     */
+    public function severalEntries($name)
+    {
+        return sprintf(
+            '%s: the directory has more than one entry for the name %s',
+            $this->get('name'),
+            $name
+        );
+    }
+    /**
+     * Why the last sign-in was refused for its name alone. No other server
+     * can answer for the person then.
+     *
+     * @return string '' when the name was not the reason
+     */
+    public function nameRefusal()
+    {
+        return $this->_nameRefusal;
     }
     /**
      * The filter that finds one person by name.
@@ -1782,7 +1777,7 @@ class LDAP extends \FOG\Base\FOGController
     /**
      * The DN of the entry that the last sign-in was for.
      *
-     * @return string '' when there is not exactly one
+     * @return string '' when it was refused
      */
     public function signedInDN()
     {
@@ -2087,9 +2082,6 @@ class LDAP extends \FOG\Base\FOGController
      */
     public function otherNameRefusal($name, $pass = '')
     {
-        if (null === $this->_signedInDN) {
-            return 'the directory has more than one entry for the name';
-        }
         $failed = 'the directory could not look up the name of the FOG account';
         if (!$this->_bindToSearch($pass)) {
             return $failed;
@@ -2107,7 +2099,7 @@ class LDAP extends \FOG\Base\FOGController
         }
         if (1 !== (int)$entries['count']) {
             return $entries['count'] > 1
-                ? 'the directory has more than one entry for the name of the FOG account'
+                ? $this->severalEntries($name)
                 : 'the directory has no entry for the name of the FOG account';
         }
         // Both DNs come from a search on this server, so one entry has one
@@ -2276,6 +2268,7 @@ class LDAP extends \FOG\Base\FOGController
         $this->_signedInDN = null;
         $this->_signedInID = '';
         $this->_passwordProved = false;
+        $this->_nameRefusal = '';
         $user = trim((string)$user);
         if ('' === $user || !preg_match(\FOG\Items\User::PATTERN, $user)) {
             return false;
@@ -2320,26 +2313,12 @@ class LDAP extends \FOG\Base\FOGController
         if ($this->get('displayNameOn') && '' !== $displayAttr) {
             $attr[] = $displayAttr;
         }
-        $result = $this->_findUser(
+        $entries = $this->_findUser(
             $user,
             $attr,
             _('Search results returned false')
         );
-        if (false === $result) {
-            @$this->unbind();
-            return false;
-        }
-        $entries = $this->get_entries($result);
-        if (1 !== (int)($entries['count'] ?? 0)) {
-            error_log(
-                sprintf(
-                    '%s %s() %s: %s',
-                    _('Plugin'),
-                    __METHOD__,
-                    _('The user search did not match exactly one entry'),
-                    $user
-                )
-            );
+        if (false === $entries) {
             @$this->unbind();
             return false;
         }
