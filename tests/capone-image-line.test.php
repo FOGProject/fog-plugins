@@ -25,6 +25,9 @@ $root = dirname(__DIR__);
 
 require $root . '/tests/stubs/fog-stubs.php';
 require $root . '/capone/src/Util/CaponeTasking.php';
+// Keep optional classes absent until this test explicitly installs the fixture.
+$autoloaders = spl_autoload_functions();
+spl_autoload_unregister(end($autoloaders));
 
 /**
  * Image with the data accessors Capone reads, plus getOSFamily().
@@ -168,6 +171,36 @@ check(
     count(explode('|', $without)) === 8,
     'the line has eight fields even when the family is empty'
 );
+
+$resolverImage = new CaponeLineImageWithFamily();
+class CaponeLineStoragePaths
+{
+    public static $failure = false;
+    public static $selection;
+
+    public static function resolve($image, $node)
+    {
+        self::$selection = [$image, $node];
+        if (self::$failure) {
+            throw new \RuntimeException('assigned path unavailable');
+        }
+        return ['path' => '/secondary', 'ftppath' => '/server-alias'];
+    }
+}
+class_alias(CaponeLineStoragePaths::class, 'FOG\Util\StoragePaths');
+$explicit = \FOG\Plugins\Capone\Util\CaponeTasking::imageLine($resolverImage, $node, $types);
+check(
+    $explicit === 'win11|10|n|7|1|10.0.0.5:/secondary|10.0.0.5|windows'
+    && [$resolverImage, $node] === CaponeLineStoragePaths::$selection,
+    'the selected image and node use the resolver filesystem path in the existing FOS field'
+);
+CaponeLineStoragePaths::$failure = true;
+try {
+    \FOG\Plugins\Capone\Util\CaponeTasking::imageLine($resolverImage, $node, $types);
+    check(false, 'an unavailable explicit assignment does not use the legacy path');
+} catch (\RuntimeException $e) {
+    check('assigned path unavailable' === $e->getMessage(), 'an unavailable explicit assignment does not use the legacy path');
+}
 
 if ($failures) {
     foreach ($failures as $f) {

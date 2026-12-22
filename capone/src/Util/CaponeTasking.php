@@ -68,6 +68,10 @@ class CaponeTasking extends \FOG\Base\FOGBase
         $family = method_exists($Image, 'getOSFamily') ?
             $Image->getOSFamily() :
             '';
+        $resolver = 'FOG\Util\StoragePaths';
+        $root = method_exists($resolver, 'resolve') ?
+            $resolver::resolve($Image, $StorageNode)['path'] :
+            $StorageNode->get('path');
         return sprintf(
             $strSetup,
             $Image->get('path'),
@@ -78,7 +82,7 @@ class CaponeTasking extends \FOG\Base\FOGBase
             sprintf(
                 '%s:%s',
                 $StorageNode->get('ip'),
-                $StorageNode->get('path')
+                $root
             ),
             $StorageNode->get('ip'),
             $family
@@ -161,16 +165,14 @@ class CaponeTasking extends \FOG\Base\FOGBase
                         ) {
                             continue;
                         }
-                        printf(
-                            "%s\n",
-                            base64_encode(
-                                self::imageLine(
-                                    $Image,
-                                    $StorageNode,
-                                    $this->imgTypes
-                                )
-                            )
-                        );
+                        try {
+                            $line = self::imageLine($Image, $StorageNode, $this->imgTypes);
+                        } catch (\RuntimeException $e) {
+                            // FOS expects only encoded image lines on this endpoint.
+                            error_log('FOG Capone: ' . $e->getMessage());
+                            continue;
+                        }
+                        printf("%s\n", base64_encode($line));
                         unset($Capone);
                     }
                     throw new \Exception(
