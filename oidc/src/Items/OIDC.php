@@ -137,6 +137,77 @@ class OIDC extends \FOG\Base\FOGController
         'clientId'
     ];
     /**
+     * Refuses an edit that hands the mapped roles to other people.
+     *
+     * Every setting but the name and the description decides who can sign in
+     * and which groups they are in. So a change to one is a new grant of all
+     * the roles that the groups of this provider map to, as a rename of a group
+     * is (OIDCGroup::assertAssignable()).
+     *
+     * The core bulk edit asks this before its transaction.
+     *
+     * @throws \Exception code 403 when the caller may not assign the roles
+     *
+     * @return void
+     */
+    public function assertAssignable()
+    {
+        $stored = new self((int)$this->get('id'));
+        if (!$stored->isValid()) {
+            return;
+        }
+        $changed = false;
+        foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
+            // Off is stored as '0', '' or null.
+            if (((string)$stored->get($key) ?: '') !== ((string)$this->get($key) ?: '')) {
+                $changed = true;
+                break;
+            }
+        }
+        if (!$changed) {
+            return;
+        }
+        $roles = self::_mappedTargets(
+            'SELECT `ograRoleID` AS `target` FROM `oidcGroupRoleAssoc` '
+            . 'INNER JOIN `OIDCGroups` ON `ogID` = `ograGroupID` WHERE `ogProviderID` = :owner',
+            $this->get('id')
+        );
+        OIDCGroup::assertMayGrant(
+            $roles,
+            self::_mappedTargets(
+                'SELECT `ogugUserGroupID` AS `target` FROM `oidcGroupUserGroupAssoc` '
+                . 'INNER JOIN `OIDCGroups` ON `ogID` = `ogugGroupID` WHERE `ogProviderID` = :owner',
+                $this->get('id')
+            )
+        );
+    }
+    /**
+     * The roles or user groups that the groups of one provider map to.
+     *
+     * Not Route::getIds(): the caller's own scope can narrow that read, and a
+     * hidden mapping would pass the check. A failed read throws for the same
+     * reason.
+     *
+     * @param string $sql   the query, with the id bound as :owner
+     * @param mixed  $owner the provider id
+     *
+     * @throws \Exception when the mappings cannot be read
+     *
+     * @return array
+     */
+    private static function _mappedTargets($sql, $owner)
+    {
+        $rows = self::$DB
+            ->query($sql, [], ['owner' => (int)$owner])
+            ->fetch('', 'fetch_all')
+            ->get();
+        // PDODB reports a failed query as false.
+        if (!is_array($rows)) {
+            throw new \Exception(_('Could not read the group mappings'));
+        }
+        return array_column($rows, 'target');
+    }
+    /**
      * Validate before storing.
      *
      * Every rule here is enforced in the model rather than on the management
@@ -182,6 +253,7 @@ class OIDC extends \FOG\Base\FOGController
             );
         }
 
+        $this->assertAssignable();
         return parent::save();
     }
     /**

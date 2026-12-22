@@ -14,6 +14,8 @@
  *   - save(), insertBatch() and assertAssignable() of each mapping;
  *   - a mapping saved again unchanged is not asked about;
  *   - a rename or a move of a group is a new grant of all its roles;
+ *   - an edit of a server or provider, other than its name or description,
+ *     is a new grant of all the roles its groups map to;
  *   - a core without the check stores the mapping as before.
  *
  * Usage: php tests/group-mapping-needs-the-role.test.php
@@ -24,6 +26,7 @@ namespace {
     $root = dirname(__DIR__);
     require $root . '/tests/stubs/fog-stubs.php';
     foreach (['LDAP' => 'ldap', 'OIDC' => 'oidc'] as $ns => $dir) {
+        require "$root/$dir/src/Items/$ns.php";
         require "$root/$dir/src/Items/{$ns}Group.php";
         foreach (['Role', 'UserGroup'] as $kind) {
             require "$root/$dir/src/Items/{$ns}Group{$kind}Association.php";
@@ -138,6 +141,91 @@ namespace {
         $check("$group: a new role is asked about before the row is stored", 403 === $edit(5, 'added', [1]));
         $check("$group: saved unchanged, it grants nothing new", 0 === $edit(3, 'name', 'admins'));
     }
+
+    // --- the server or provider behind the groups ----------------------------
+    // Answers the mapping query for the rows of owner 1, 2 and 3.
+    \FOG\Base\FOGController::$DB = new class {
+        public $fail = false;
+        private $_rows;
+        public function query($sql, $fields, $binds)
+        {
+            $maps = false !== strpos($sql, 'RoleAssoc`')
+                ? [1 => [1], 2 => [2], 3 => [2]]
+                : [1 => [], 2 => [2], 3 => [9]];
+            $this->_rows = $this->fail ? false : array_map(static function ($id) {
+                return ['target' => (string)$id];
+            }, $maps[$binds['owner']] ?? []);
+            return $this;
+        }
+        public function fetch()
+        {
+            return $this;
+        }
+        public function get()
+        {
+            return $this->_rows;
+        }
+    };
+    $servers = [
+        'LDAP' => [
+            ['address' => 'dc1', 'useGroupMatch' => '1', 'tlsVerify' => 'inherit', 'tlsCaCert' => null],
+            ['address' => 'evil', 'port' => '390', 'grpNamAttr' => 'x', 'grpMemberAttr' => 'x', 'searchDN' => 'dc=x', 'useGroupMatch' => '0', 'bindPwd' => 'x', 'kerberosRealms' => 'X', 'tlsVerify' => 'never'],
+        ],
+        'OIDC' => [
+            ['issuer' => 'https://idp', 'clientId' => 'fog', 'scopes' => 'openid', 'userClaim' => 'email', 'groupClaim' => 'groups', 'enabled' => '1'],
+            ['issuer' => 'https://evil', 'clientId' => 'x', 'userClaim' => 'sub', 'groupClaim' => 'x', 'enabled' => '0', 'jitProvision' => '1'],
+        ],
+    ];
+    foreach ($servers as $ns => list($row, $edits)) {
+        $item = "FOG\\Plugins\\$ns\\Items\\$ns";
+        \FOG\Base\FOGController::$stored[$item] = [
+            1 => ['id' => 1, 'name' => 'a'] + $row,
+            2 => ['id' => 2, 'name' => 'b'] + $row,
+            3 => ['id' => 3, 'name' => 'c'] + $row,
+            4 => ['id' => 4, 'name' => 'd'] + $row,
+        ];
+        $save = static function ($id, array $set) use ($item, $code) {
+            return $code(static function () use ($item, $id, $set) {
+                $server = new $item($id);
+                foreach ($set as $key => $value) {
+                    $server->set($key, $value);
+                }
+                $server->save();
+            });
+        };
+        foreach ($edits as $key => $value) {
+            $check("$item: $key, with a role the caller lacks", 403 === $save(1, [$key => $value]));
+            $check("$item: $key, with a user group the caller lacks", 403 === $save(3, [$key => $value]));
+            $check("$item: $key, with held roles only", 0 === $save(2, [$key => $value]));
+            $check("$item: $key, with no groups", 0 === $save(4, [$key => $value]));
+        }
+        $check("$item: the name and the description stay free", 0 === $save(1, ['name' => 'z', 'description' => 'z']));
+        $check("$item: off as 0 is what was stored as nothing", 0 === $save(1, ['allowapi' => '0']));
+        $check("$item: saved unchanged", 0 === $save(1, []));
+        \FOG\Base\FOGController::$DB->fail = true;
+        $e = null;
+        try {
+            (new $item(2))->set('allowapi', '1')->save();
+        } catch (\Exception $e) {
+            // Checked below.
+        }
+        $check("$item: mappings that cannot be read refuse the edit", null !== $e);
+        \FOG\Base\FOGController::$DB->fail = false;
+    }
+    // Matching off gives everyone the no-match role.
+    \FOG\Base\FOGController::$settings['FOG_PLUGIN_LDAP_NOMATCH_ROLE'] = '1';
+    $ldap = 'FOG\Plugins\LDAP\Items\LDAP';
+    $edit = static function (array $set) use ($ldap, $code) {
+        return $code(static function () use ($ldap, $set) {
+            $server = new $ldap(4);
+            foreach ($set as $key => $value) {
+                $server->set($key, $value);
+            }
+            $server->save();
+        });
+    };
+    $check('LDAP: matching off, with a no-match role the caller lacks', 403 === $edit(['useGroupMatch' => '0']));
+    $check('LDAP: matching on does not use the no-match role', 0 === $edit(['address' => 'dc2']));
 
     // The settings page needs a request to run, so its order is read here:
     // the check comes before the first role setting is stored.

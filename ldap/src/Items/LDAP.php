@@ -390,6 +390,81 @@ class LDAP extends \FOG\Base\FOGController
         @ldap_set_option(null, LDAP_OPT_X_TLS_CACERTFILE, $caCert);
     }
     /**
+     * Refuses an edit that hands the mapped roles to other people.
+     *
+     * Every setting but the name and the description decides who can sign in
+     * and which groups they are in. So a change to one is a new grant of all
+     * the roles that the groups of this server map to, as a rename of a group
+     * is (LDAPGroup::assertAssignable()).
+     *
+     * The core bulk edit asks this before its transaction.
+     *
+     * @throws \Exception code 403 when the caller may not assign the roles
+     *
+     * @return void
+     */
+    public function assertAssignable()
+    {
+        $stored = new self((int)$this->get('id'));
+        if (!$stored->isValid()) {
+            return;
+        }
+        $changed = false;
+        foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
+            // Off is stored as '0', '' or null.
+            if (((string)$stored->get($key) ?: '') !== ((string)$this->get($key) ?: '')) {
+                $changed = true;
+                break;
+            }
+        }
+        if (!$changed) {
+            return;
+        }
+        $roles = self::_mappedTargets(
+            'SELECT `lgraRoleID` AS `target` FROM `ldapGroupRoleAssoc` '
+            . 'INNER JOIN `LDAPGroups` ON `lgID` = `lgraGroupID` WHERE `lgServerID` = :owner',
+            $this->get('id')
+        );
+        // With group matching off, everyone who signs in gets this role.
+        if (!$this->get('useGroupMatch')) {
+            $roles[] = self::getSetting('FOG_PLUGIN_LDAP_NOMATCH_ROLE');
+        }
+        LDAPGroup::assertMayGrant(
+            $roles,
+            self::_mappedTargets(
+                'SELECT `lgugUserGroupID` AS `target` FROM `ldapGroupUserGroupAssoc` '
+                . 'INNER JOIN `LDAPGroups` ON `lgID` = `lgugGroupID` WHERE `lgServerID` = :owner',
+                $this->get('id')
+            )
+        );
+    }
+    /**
+     * The roles or user groups that the groups of one server map to.
+     *
+     * Not Route::getIds(): the caller's own scope can narrow that read, and a
+     * hidden mapping would pass the check. A failed read throws for the same
+     * reason.
+     *
+     * @param string $sql   the query, with the id bound as :owner
+     * @param mixed  $owner the server id
+     *
+     * @throws \Exception when the mappings cannot be read
+     *
+     * @return array
+     */
+    private static function _mappedTargets($sql, $owner)
+    {
+        $rows = self::$DB
+            ->query($sql, [], ['owner' => (int)$owner])
+            ->fetch('', 'fetch_all')
+            ->get();
+        // PDODB reports a failed query as false.
+        if (!is_array($rows)) {
+            throw new \Exception(_('Could not read the group mappings'));
+        }
+        return array_column($rows, 'target');
+    }
+    /**
      * Stores the server, refusing a chain strategy the directory cannot do.
      *
      * The guard lives here rather than in the add/edit post handlers because
@@ -425,6 +500,8 @@ class LDAP extends \FOG\Base\FOGController
         // offline (see assertValidCaCertPath()).
         $this->set('tlsCaCert', trim((string)$this->get('tlsCaCert')));
         self::assertValidCaCertPath($this->get('tlsCaCert'));
+        // Before the probe: a refused edit must not connect anywhere.
+        $this->assertAssignable();
         $this->_assertChainSupported();
         return parent::save();
     }
