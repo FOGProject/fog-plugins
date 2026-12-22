@@ -152,7 +152,8 @@ class AddOIDCUserTab extends \FOG\Base\Hook
             '<p>' . _('This identity can no longer sign in to this account. A session that is open now stays open.') . '</p>'
             . '<p>' . _('It does not come back by itself: FOG refuses the next sign-in of this identity while a FOG account has its username.') . '</p>'
             . '<p class="mb-0">' . _('If the account signs in only with an identity provider, nobody can sign in to it after its last identity is unlinked.')
-            . ' ' . _('To give the account a FOG password again, use Return To Local Login on the General tab and then set a new password.') . '</p>',
+            . ' ' . _('To give the account a FOG password again, use Return To Local Login on the General tab and then set a new password.')
+            . ' ' . _('To link an identity to it again, use the REST API class oidcidentity.') . '</p>',
             \FOG\Base\FOGPage::makeButton(
                 'oidcLinkUnlinkCancel',
                 _('Cancel'),

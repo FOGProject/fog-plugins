@@ -186,6 +186,67 @@ class OIDCIdentity extends \FOG\Base\FOGController
         }
     }
     /**
+     * Refuses a link that gives an account a second owner.
+     *
+     * Only an account that OIDC owns can be linked, and not an API-only one,
+     * which never signs in here. A link that keeps its account, provider and
+     * subject passes, so a link that an older release made to a local account
+     * can still get another name. The core bulk edit asks this before its
+     * transaction.
+     *
+     * @throws \Exception code 409 when the account cannot have the link
+     *
+     * @return void
+     */
+    public function assertAssignable()
+    {
+        $stored = new self((int)$this->get('id'));
+        if ($stored->isValid()
+            && (int)$stored->get('userId') === (int)$this->get('userId')
+            && (int)$stored->get('providerId') === (int)$this->get('providerId')
+            && (string)$stored->get('subject') === (string)$this->get('subject')
+        ) {
+            return;
+        }
+        self::assertOwned([$this->get('userId')]);
+    }
+    /**
+     * Refuses accounts that OIDC does not own, and API-only accounts.
+     *
+     * @param array $userIds the FOG accounts
+     *
+     * @throws \Exception code 409
+     *
+     * @return void
+     */
+    public static function assertOwned(array $userIds)
+    {
+        foreach ($userIds as $userId) {
+            $user = new \FOG\Items\User((int)$userId);
+            if (OIDC::AUTH_SOURCE !== trim((string)$user->get('authsource'))
+                || $user->isAPIOnly()
+            ) {
+                throw new \Exception(
+                    _('Only an account that signs in with an identity provider can be linked to an identity.'),
+                    409
+                );
+            }
+        }
+    }
+    /**
+     * Stores the link. The check is here, and in the manager's
+     * insertBatch(), because every writer passes one of the two.
+     *
+     * @throws \Exception code 409 when the account cannot have the link
+     *
+     * @return bool|object
+     */
+    public function save()
+    {
+        $this->assertAssignable();
+        return parent::save();
+    }
+    /**
      * The identities that are linked to one FOG account.
      *
      * @param int $userId the FOG account

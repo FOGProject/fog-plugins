@@ -775,7 +775,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
         if ('' === $source) {
             $owner = 'a local FOG account';
         } elseif (OIDC::AUTH_SOURCE === $source) {
-            $owner = 'an account of an identity provider and is not linked to this identity';
+            $owner = 'an account of an identity provider and is not linked to this identity (a user with full access can link it with the REST API class oidcidentity)';
         } else {
             $owner = "an account of the sign-in source $source";
         }

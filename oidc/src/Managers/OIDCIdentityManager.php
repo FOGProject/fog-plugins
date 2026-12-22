@@ -120,4 +120,23 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
             $this->createSql(),
         ];
     }
+    /**
+     * Stores links in bulk, with the check OIDCIdentity::save() makes.
+     *
+     * @param array  $fields the fields to insert into
+     * @param array  $values the values to insert
+     * @param string $table  optional table override
+     *
+     * @throws \Exception code 409 when an account cannot have the link
+     *
+     * @return array
+     */
+    public function insertBatch($fields, $values, $table = null)
+    {
+        $col = array_search('userId', (array)$fields, true);
+        \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOwned(
+            false === $col ? [0] : array_column((array)$values, $col)
+        );
+        return parent::insertBatch($fields, $values, $table);
+    }
 }

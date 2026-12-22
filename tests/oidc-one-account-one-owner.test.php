@@ -11,6 +11,7 @@
  *     allows it, and is refused when it does not;
  *   - the person sees one text, and the log and the audit row have the reason;
  *   - a link that exists signs in, however an older release made it;
+ *   - nothing links an account that OIDC does not own, also not the REST API;
  *   - a user with full access can unlink an identity, but nothing takes away
  *     the one that the last administrator signs in with;
  *   - the database update and the uninstall drop the table of release 1.6.42;
@@ -178,6 +179,10 @@ namespace {
                 return rtrim(strtr(mb_strtolower($name), ["\u{E9}" => 'e', "\u{F6}" => 'o', "\u{F4}" => 'o']), ' ');
             };
             return $plain($one) === $plain($two);
+        }
+        public function isAPIOnly()
+        {
+            return '1' === (string)$this->get('apionly');
         }
         public function load($key = 'id')
         {
@@ -520,6 +525,13 @@ namespace {
         }
         return 'nothing';
     };
+    $link = static function ($subject, $userId) {
+        // As an older release left it: also for a local account.
+        FOGController::$saved[] = [OIDCIdentity::class, ['name' => 'name-' . $subject, 'providerId' => 1, 'subject' => $subject, 'userId' => $userId]];
+        $id = count(FOGController::$saved);
+        FOGController::$stored[OIDCIdentity::class][$id] = ['id' => $id] + FOGController::$saved[$id - 1][1];
+        return $id;
+    };
     $links = static function () {
         $out = [];
         foreach (FOGController::$saved as $saved) {
@@ -591,7 +603,7 @@ namespace {
         // Another person at the same provider has the account.
         $reset(['jitProvision' => $jit]);
         ProofUser::$rows[5]['authsource'] = 'oidc';
-        OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
+        $link('sub-bob', 5);
         $check(
             "an account that is linked to a different identity is refused (jitProvision $jit)",
             $login === $callback('sub-new', 'bob') && $neutral === FOGBase::$message
@@ -685,7 +697,7 @@ namespace {
         foreach (['', '1'] as $jit) {
             $reset(['jitProvision' => $jit]);
             ProofUser::$rows[5]['authsource'] = $source;
-            OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
+            $link('sub-bob', 5);
             $rows = ProofUser::$rows;
             $check("$label that was linked by name signs in (jitProvision '$jit')", $home === $callback() && [['bob', 'oidc']] === ProofUser::$sessions);
             $check("$label: the account stays what it is (jitProvision '$jit')", $rows == ProofUser::$rows && ['sub-bob=5'] === $links() && [] === ProofAudit::$rows);
@@ -697,11 +709,11 @@ namespace {
     unset(ProofUser::$rows[5]);
     $check('a link to a deleted account signs nobody in', $login === $callback('sub-bob', 'robert') && 2 === count(ProofUser::$sessions));
     $reset();
-    OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
+    $link('sub-bob', 5);
     $callback('sub-bob', 'bob', ['name' => 'Bob B']);
     $check('the display name follows the provider', 'Bob B' === ProofUser::$rows[5]['display']);
     $reset(['singleLogout' => '1']);
-    OIDCIdentity::link(1, 'sub-bob', 'bob', 5);
+    $link('sub-bob', 5);
     $callback();
     $check('single logout has what it needs', 'signed-token' === ($_SESSION[OIDCFlow::LOGOUT_KEY]['idToken'] ?? ''));
     foreach ([$long . 'x', "sub-bob\u{1F600}", 'sub-bob '] as $subject) {
@@ -739,12 +751,6 @@ namespace {
     /*
      * 5. Unlinking, from the user page.
      */
-    $link = static function ($subject, $userId) {
-        OIDCIdentity::link(1, $subject, 'name-' . $subject, $userId);
-        $id = count(FOGController::$saved);
-        FOGController::$stored[OIDCIdentity::class][$id] = ['id' => $id] + FOGController::$saved[$id - 1][1];
-        return $id;
-    };
     $reset();
     $id = $link('one', 5);
     $check('full access unlinks', 202 === $answer('unlinkidentity', 5, $id) && [] === $links());
@@ -904,7 +910,64 @@ namespace {
     $check('a POST with no answer changes nothing', 400 === $answer('approvelink', 5, 1));
 
     /*
-     * 7. The tab.
+     * 7. The link class over REST. The body of a create or an edit is set on
+     * the object, and the bulk edit asks assertAssignable() first.
+     */
+    $write = static function ($id, array $values, $how = 'save') {
+        $identity = new OIDCIdentity($id);
+        foreach ($values as $key => $value) {
+            $identity->set($key, $value);
+        }
+        try {
+            if ('batch' === $how) {
+                (new \FOG\Plugins\OIDC\Managers\OIDCIdentityManager())->insertBatch(array_keys($values), [array_values($values)]);
+            } else {
+                $identity->$how();
+            }
+        } catch (\Exception $e) {
+            return $e->getCode();
+        }
+        return 0;
+    };
+    $new = ['name' => 'x', 'providerId' => '1', 'subject' => 'S', 'userId' => '6'];
+    $eve = static function (array $row) use ($reset) {
+        $reset();
+        ProofUser::$rows[6] = $row + ProofUser::$rows[6];
+    };
+    foreach (['save', 'assertAssignable', 'batch'] as $how) {
+        foreach (
+            [
+                'a local account' => [[], 409],
+                'an LDAP account' => [['authsource' => 'ldap'], 409],
+                'an account of OIDC' => [['authsource' => 'oidc'], 0],
+                'an API-only account of OIDC' => [['authsource' => 'oidc', 'apionly' => '1'], 409]
+            ] as $label => $case
+        ) {
+            $eve($case[0]);
+            $check("a link to $label, $how", $case[1] === $write(0, $new, $how) && (0 === $case[1] && 'save' === $how ? ['S=6'] : []) === $links());
+        }
+        $eve(['authsource' => 'oidc']);
+        $check("a link to no account, $how", 409 === $write(0, ['userId' => '99'] + $new, $how) && [] === $links());
+    }
+    $check('a batch without the account', 409 === $write(0, ['name' => 'x', 'subject' => 'S'], 'batch'));
+    foreach (['save', 'assertAssignable'] as $how) {
+        $reset();
+        $id = $link('one', 5);
+        $check("a link to a local account gets another name, $how", 0 === $write($id, ['name' => 'other', 'userId' => '5', 'providerId' => '1', 'subject' => 'one'], $how));
+        foreach (['userId' => '6', 'providerId' => '2', 'subject' => 'ONE'] as $key => $value) {
+            $check("but not another $key, $how", 409 === $write($id, [$key => $value], $how));
+        }
+        ProofUser::$rows[6]['authsource'] = 'oidc';
+        $check("it can move to an account of OIDC, $how", 0 === $write($id, ['userId' => '6'], $how));
+        ProofUser::$rows[5]['authsource'] = 'oidc';
+        $check("a link of OIDC gets another subject, $how", 0 === $write($id, ['subject' => 'two'], $how));
+    }
+    // The way back after an unlink, or after the provider was deleted.
+    $eve(['authsource' => 'oidc']);
+    $check('a repaired link signs in', $login === $callback('sub-eve', 'eve') && 0 === $write(0, ['subject' => 'sub-eve', 'providerId' => 1, 'userId' => 6] + $new) && $home === $callback('sub-eve', 'eve') && [['eve', 'oidc']] === ProofUser::$sessions);
+
+    /*
+     * 8. The tab.
      */
     $tabOf = static function () {
         $tabs = [];
@@ -932,7 +995,7 @@ namespace {
     $check('nobody else sees it', '' === $tabOf());
 
     /*
-     * 8. The update from release 1.6.42, with a request that waits.
+     * 9. The update from release 1.6.42, with a request that waits.
      */
     $names = static function () {
         return preg_grep('/oidcLinkRequest/', FOGBase::$DB->log);
@@ -978,7 +1041,7 @@ namespace {
     }
 
     /*
-     * 9. The uninstall, with the old table and without it.
+     * 10. The uninstall, with the old table and without it.
      */
     foreach ([true, false] as $there) {
         $reset();
