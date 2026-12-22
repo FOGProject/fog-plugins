@@ -409,6 +409,18 @@ namespace {
                 }
             } elseif ($has('DELETE FROM `oidcIdentity`')) {
                 unset(FOGController::$saved[$bind['id'] - 1]);
+            } elseif ($has('AND `oiUserID` <> :user AND `oiID` <> :id')) {
+                // The other accounts that have the subject.
+                foreach (FOGController::$saved as $i => $saved) {
+                    if (OIDCIdentity::class === $saved[0]
+                        && (int)$saved[1]['providerId'] === $bind['provider']
+                        && 0 === strcasecmp($saved[1]['subject'], $bind['subject'])
+                        && (int)$saved[1]['userId'] !== $bind['user']
+                        && $i + 1 !== $bind['id']
+                    ) {
+                        $this->_rows[] = ['subject' => $saved[1]['subject']];
+                    }
+                }
             } elseif ($has('FROM `oidcIdentity`') && $has('`oiSubject` = :subject')) {
                 foreach (FOGController::$saved as $saved) {
                     if (OIDCIdentity::class === $saved[0]
@@ -1000,11 +1012,49 @@ namespace {
         $eve(['authsource' => 'oidc']);
         $check("a link to no account, $how", 409 === $write(0, ['userId' => '99'] + $new, $how) && [] === $links());
     }
+    // A subject that two accounts have signs in nobody.
+    foreach (['save', 'assertAssignable', 'batch'] as $how) {
+        $eve(['authsource' => 'oidc']);
+        ProofUser::$rows[5]['authsource'] = 'oidc';
+        $first = $link('S', 5);
+        $check("a subject of another account, $how", 409 === $write(0, $new, $how) && ['S=5'] === $links());
+        $check("the same account again, $how", 0 === $write(0, ['userId' => '5'] + $new, $how));
+        $eve(['authsource' => 'oidc']);
+        $first = $link('S', 5);
+        $check("the subject at another provider, $how", 0 === $write(0, ['providerId' => '2'] + $new, $how));
+        $eve(['authsource' => 'oidc']);
+        $first = $link('S', 5);
+        $check("the subject in another case, $how", 0 === $write(0, ['subject' => 's'] + $new, $how));
+        $eve(['authsource' => 'oidc']);
+        $check("a subject that the column would cut, $how", 409 === $write(0, ['subject' => str_repeat('S', 256)] + $new, $how));
+        if ('batch' !== $how) {
+            $first = $link('S', 6);
+            ProofUser::$rows[5]['authsource'] = 'oidc';
+            $second = $link('T', 5);
+            $check("an edit to a subject of another account, $how", 409 === $write($second, ['subject' => 'S'], $how));
+            $check("the link itself can move, $how", 0 === $write($first, ['userId' => '5'], $how));
+        }
+    }
+    $eve(['authsource' => 'oidc']);
+    ProofUser::$rows[5]['authsource'] = 'oidc';
+    $batch = static function (array ...$rows) {
+        try {
+            (new \FOG\Plugins\OIDC\Managers\OIDCIdentityManager())->insertBatch(['name', 'providerId', 'subject', 'userId'], $rows);
+        } catch (\Exception $e) {
+            return $e->getCode();
+        }
+        return 0;
+    };
+    $check('one subject for two accounts in one batch', 409 === $batch(['x', 1, 'S', 5], ['y', '1', 'S', '6']));
+    $check('two subjects in one batch', 0 === $batch(['x', 1, 'S', 5], ['y', '1', 's', '6'], ['z', 2, 'S', 6], ['x', 1, 'S', '5']));
+    $check('a batch without the subject', 409 === $write(0, ['name' => 'x', 'providerId' => 1, 'userId' => 6], 'batch'));
     $check('a batch without the account', 409 === $write(0, ['name' => 'x', 'subject' => 'S'], 'batch'));
     foreach (['save', 'assertAssignable'] as $how) {
         $reset();
         $id = $link('one', 5);
         $check("a link to a local account gets another name, $how", 0 === $write($id, ['name' => 'other', 'userId' => '5', 'providerId' => '1', 'subject' => 'one'], $how));
+        // The stand-in adds a row, and core changes the row that is there.
+        FOGController::$saved = array_slice(FOGController::$saved, 0, $id);
         foreach (['userId' => '6', 'providerId' => '2', 'subject' => 'ONE'] as $key => $value) {
             $check("but not another $key, $how", 409 === $write($id, [$key => $value], $how));
         }

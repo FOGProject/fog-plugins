@@ -214,7 +214,54 @@ class OIDCIdentity extends \FOG\Base\FOGController
             return;
         }
         self::assertOwned([$this->get('userId')]);
+        self::assertOneAccount(
+            $this->get('providerId'),
+            $this->get('subject'),
+            $this->get('userId'),
+            $this->get('id')
+        );
         self::assertAdminRemains('oiID', [$this->get('id')]);
+    }
+    /**
+     * Refuses a subject that is linked to another account.
+     *
+     * userIdFor() signs nobody in with a subject that two accounts have, so
+     * a second link would shut out the owner of the first one.
+     *
+     * @param int    $providerId the provider
+     * @param string $subject    the sub claim
+     * @param int    $userId     the FOG account that gets the link
+     * @param int    $id         the link that is written, or 0
+     *
+     * @throws \Exception code 409
+     * @return void
+     */
+    public static function assertOneAccount($providerId, $subject, $userId, $id)
+    {
+        if (!self::isStorable($subject)) {
+            throw new \Exception(_('FOG cannot store this subject.'), 409);
+        }
+        if (self::$FOGUser && self::$FOGUser->isValid()) {
+            // Two administrators cannot link it at the same time.
+            OIDCDatabase::holdAdminLock();
+        }
+        $rows = OIDCDatabase::readRows(
+            'SELECT `oiSubject` AS `subject` FROM `oidcIdentity` '
+            . 'WHERE `oiProviderID` = :provider AND `oiSubject` = :subject '
+            . 'AND `oiUserID` <> :user AND `oiID` <> :id',
+            [
+                'provider' => (int)$providerId,
+                'subject' => (string)$subject,
+                'user' => (int)$userId,
+                'id' => (int)$id
+            ]
+        );
+        if (in_array((string)$subject, array_column($rows, 'subject'), true)) {
+            throw new \Exception(
+                _('This identity is linked to a different FOG account'),
+                409
+            );
+        }
     }
     /**
      * Whether the stored link has this account, provider and subject.

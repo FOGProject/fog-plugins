@@ -138,6 +138,24 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
         \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOwned(
             false === $col ? [0] : array_column((array)$values, $col)
         );
+        $owners = [];
+        foreach ((array)$values as $row) {
+            $link = [];
+            foreach (['providerId', 'subject', 'userId', 'id'] as $field) {
+                $at = array_search($field, (array)$fields, true);
+                $link[] = false === $at ? '' : $row[$at];
+            }
+            \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOneAccount(...$link);
+            // The rows before this one are not stored yet.
+            $key = (int)$link[0] . ':' . $link[1];
+            if ((int)$link[2] !== ($owners[$key] ?? (int)$link[2])) {
+                throw new \Exception(
+                    _('This identity is linked to a different FOG account'),
+                    409
+                );
+            }
+            $owners[$key] = (int)$link[2];
+        }
         // A row with the id of a link replaces that link.
         $col = array_search('id', (array)$fields, true);
         \FOG\Plugins\OIDC\Items\OIDCIdentity::assertAdminRemains(
