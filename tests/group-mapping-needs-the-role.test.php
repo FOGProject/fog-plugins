@@ -47,8 +47,8 @@ namespace {
     $code = static function (callable $work) {
         try {
             $work();
-        } catch (\Exception $e) {
-            return (int)$e->getCode();
+        } catch (\Throwable $e) {
+            return (int)$e->getCode() ?: 1;
         }
         return 0;
     };
@@ -60,6 +60,10 @@ namespace {
         exit($code(static function () {
             (new \FOG\Plugins\LDAP\Items\LDAPGroupRoleAssociation())->set('roleID', 1)->save();
             (new \FOG\Plugins\OIDC\Items\OIDCGroupRoleAssociation())->set('roleID', 1)->save();
+            // No $DB here: an edit that reads the mappings would fail.
+            (new \FOG\Plugins\LDAP\Items\LDAP())->set('id', 1)->set('address', 'x')->save();
+            (new \FOG\Plugins\OIDC\Items\OIDC())->set('id', 1)->set('issuer', 'https://x')
+                ->set('clientId', 'x')->set('scopes', 'openid')->set('userClaim', 'sub')->save();
         }) ? 1 : 0);
     }
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);
@@ -212,21 +216,32 @@ namespace {
         $check("$item: mappings that cannot be read refuse the edit", null !== $e);
         \FOG\Base\FOGController::$DB->fail = false;
     }
-    // Matching off gives everyone the no-match role.
-    \FOG\Base\FOGController::$settings['FOG_PLUGIN_LDAP_NOMATCH_ROLE'] = '1';
     $ldap = 'FOG\Plugins\LDAP\Items\LDAP';
-    $edit = static function (array $set) use ($ldap, $code) {
-        return $code(static function () use ($ldap, $set) {
-            $server = new $ldap(4);
+    \FOG\Base\FOGController::$stored[$ldap][1]['tlsVerify'] = '';
+    \FOG\Base\FOGController::$stored[$ldap][1]['kerberosRealms'] = 'a.example, b.example';
+    $page = ['name' => 'z', 'tlsVerify' => 'inherit', 'kerberosRealms' => 'A.EXAMPLE,B.EXAMPLE'];
+    $edit = static function ($id, array $set) use ($ldap, $code) {
+        return $code(static function () use ($ldap, $id, $set) {
+            $server = new $ldap($id);
             foreach ($set as $key => $value) {
                 $server->set($key, $value);
             }
             $server->save();
         });
     };
-    $check('LDAP: matching off, with a no-match role the caller lacks', 403 === $edit(['useGroupMatch' => '0']));
-    $check('LDAP: matching on does not use the no-match role', 0 === $edit(['address' => 'dc2']));
+    $check('LDAP: the spelling the page posts is not a change', 0 === $edit(1, $page));
+    $check('LDAP: another realm is a change', 403 === $edit(1, ['kerberosRealms' => 'C.EXAMPLE'] + $page));
+    // Matching off gives everyone the no-match role.
+    \FOG\Base\FOGController::$settings['FOG_PLUGIN_LDAP_NOMATCH_ROLE'] = '1';
+    $check('LDAP: matching off, with a no-match role the caller lacks', 403 === $edit(4, ['useGroupMatch' => '0']));
+    $check('LDAP: matching on does not use the no-match role', 0 === $edit(4, ['address' => 'dc2']));
 
+    // The add page needs a request too. The name is unique, so an upsert there
+    // could change the server that has it.
+    $check(
+        'the add page inserts, and does not overwrite',
+        false !== strpos(file_get_contents($root . '/ldap/src/Pages/LDAPManagement.php'), 'self::savePlainInsert($LDAP')
+    );
     // The settings page needs a request to run, so its order is read here:
     // the check comes before the first role setting is stored.
     $src = file_get_contents($root . '/ldap/src/Pages/LDAPManagement.php');

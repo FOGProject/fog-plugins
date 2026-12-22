@@ -830,7 +830,13 @@ class LDAPManagement extends \FOG\Base\FOGPage
                     ->set('kerberos', $kerberos['on'])
                     ->set('kerberosRealms', $kerberos['realms'])
                     ->set('displayNameAttr', $displayNameAttr);
-                if (!$LDAP->save()) {
+                // The name is unique, and a plain save() would overwrite the
+                // server that took it after the check above. An older core
+                // has no other save.
+                $saved = method_exists($this, 'savePlainInsert')
+                    ? self::savePlainInsert($LDAP, _('Add LDAP server failed!'))
+                    : $LDAP->save();
+                if (!$saved) {
                     $serverFault = true;
                     throw new \Exception(_('Add LDAP server failed!'));
                 }

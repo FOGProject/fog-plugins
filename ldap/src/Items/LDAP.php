@@ -406,9 +406,24 @@ class LDAP extends \FOG\Base\FOGController
      */
     public function assertAssignable()
     {
-        $stored = new self((int)$this->get('id'));
-        if (!$stored->isValid()) {
+        // A new row has no groups. An older core has no rule to ask.
+        if ((int)$this->get('id') < 1
+            || !method_exists('\FOG\Auth\Authorization', 'assertCanAssignRoles')
+        ) {
             return;
+        }
+        // Not isValid(): a row with an empty required field still signs
+        // people in. A row that cannot be read compares as changed.
+        $stored = new self((int)$this->get('id'));
+        // Two spellings of one value: save() stores a blank level as
+        // 'inherit', and the page stores the realms in upper case.
+        $stored->set('tlsVerify', trim((string)$stored->get('tlsVerify')) ?: 'inherit');
+        $realms = $this->get('kerberosRealms');
+        $spelling = static function ($list) {
+            return strtoupper(str_replace(' ', '', (string)$list));
+        };
+        if ($spelling($realms) === $spelling($stored->get('kerberosRealms'))) {
+            $stored->set('kerberosRealms', $realms);
         }
         $changed = false;
         foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
@@ -501,7 +516,7 @@ class LDAP extends \FOG\Base\FOGController
         // offline (see assertValidCaCertPath()).
         $this->set('tlsCaCert', trim((string)$this->get('tlsCaCert')));
         self::assertValidCaCertPath($this->get('tlsCaCert'));
-        // Before the probe: a refused edit must not connect anywhere.
+        // Before the probe below, which connects to the new address.
         $this->assertAssignable();
         $this->_assertChainSupported();
         return parent::save();

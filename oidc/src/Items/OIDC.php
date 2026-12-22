@@ -153,10 +153,15 @@ class OIDC extends \FOG\Base\FOGController
      */
     public function assertAssignable()
     {
-        $stored = new self((int)$this->get('id'));
-        if (!$stored->isValid()) {
+        // A new row has no groups. An older core has no rule to ask.
+        if ((int)$this->get('id') < 1
+            || !method_exists('\FOG\Auth\Authorization', 'assertCanAssignRoles')
+        ) {
             return;
         }
+        // Not isValid(): a row with an empty required field still signs
+        // people in. A row that cannot be read compares as changed.
+        $stored = new self((int)$this->get('id'));
         $changed = false;
         foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
             // Off is stored as '0', '' or null.
