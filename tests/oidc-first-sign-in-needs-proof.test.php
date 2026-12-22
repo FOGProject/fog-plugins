@@ -1119,6 +1119,10 @@ namespace {
     $html = $tabOf();
     $check('a request shows in the same tab', false !== strpos($html, 'oidc-link-approve') && false !== strpos($html, 'oidc-link-unlink'));
     $check('the dialog counts the other identities', false !== strpos($html, 'sign in to this account: 1.'));
+    $reset();
+    $callback();
+    $check('and does not count to 0', false === strpos($tabOf(), 'Other identities'));
+    $html = $tabOf();
     $check('and names the way back', false !== strpos($html, 'Return To Local Login'));
     ProofOldAuthorization::$full = false;
     $check('nobody else sees it', '' === $tabOf());

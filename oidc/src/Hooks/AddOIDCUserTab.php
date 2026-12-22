@@ -207,10 +207,12 @@ class AddOIDCUserTab extends \FOG\Base\Hook
             );
         }
         $sentences[] = _('The approval removes the remembered sign-ins, API tokens and OAuth clients of the account.');
-        $sentences[] = sprintf(
-            _('Other identities that can sign in to this account: %d. The approval does not remove them.'),
-            $count
-        );
+        if ($count > 0) {
+            $sentences[] = sprintf(
+                _('Other identities that can sign in to this account: %d. The approval does not remove them.'),
+                $count
+            );
+        }
         return '<p>' . implode('</p><p>', $sentences) . '</p>';
     }
     /**
