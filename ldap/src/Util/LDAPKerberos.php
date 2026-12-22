@@ -153,6 +153,9 @@ class LDAPKerberos extends \FOG\Base\FOGBase
                         },
                         'refusal' => static function ($otherName) use ($LDAP) {
                             return $LDAP->otherNameRefusal($otherName);
+                        },
+                        'lists' => static function ($address) use ($LDAP) {
+                            return $LDAP->listsController($address);
                         }
                     ];
                 },

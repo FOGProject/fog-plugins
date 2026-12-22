@@ -15,6 +15,7 @@ namespace FOG\Base {
     class FOGBase
     {
         public static $DB;
+        public static $FOGUser;
     }
     /** Stand-in for core's hook, with what the plugin reads. */
     class Hook extends FOGBase
@@ -107,6 +108,17 @@ namespace FOG\Router {
 }
 
 namespace FOG\Auth {
+    /** The administrators are the account ids in $GLOBALS['admins']. */
+    class Authorization
+    {
+        public static function adminExistsGiven(array $changes)
+        {
+            return [] !== array_diff($GLOBALS['admins'] ?? [], $changes['excludeUsers']);
+        }
+        public static function assertPermission($permission, $refusal)
+        {
+        }
+    }
     class SiteScope
     {
         public static $joined = [];
@@ -123,12 +135,12 @@ namespace FOG\Auth {
 
 namespace FOG\Plugins\LDAP\Items {
     // The ldap_* constants, for a PHP that has no ldap.
-    foreach (['LDAP_OPT_PROTOCOL_VERSION' => 17, 'LDAP_OPT_REFERRALS' => 8, 'LDAP_ESCAPE_FILTER' => 1] as $name => $value) {
+    foreach (['LDAP_OPT_PROTOCOL_VERSION' => 17, 'LDAP_OPT_REFERRALS' => 8, 'LDAP_ESCAPE_FILTER' => 1, 'LDAP_OPT_NETWORK_TIMEOUT' => 20485, 'LDAP_OPT_TIMEOUT' => 20482] as $name => $value) {
         defined($name) || define($name, $value);
     }
     function pfsockopen(...$args)
     {
-        return fopen('php://memory', 'r');
+        return in_array($args[0], $GLOBALS['down'] ?? [], true) ? false : fopen('php://memory', 'r');
     }
     function ldap_connect($server)
     {
@@ -172,8 +184,20 @@ namespace FOG\Plugins\LDAP\Items {
                     $works = '' === $args[1] || $args[1] === ($server['passwords'][$args[0]] ?? null);
                     $GLOBALS['boundAs'] = $works ? $args[0] : null;
                     $GLOBALS['binds'][] = $args[0];
+                    $GLOBALS['ldapError'] = $works ? 0 : 49;
                     return $works;
+                case 'read':
+                    // The root entry, for everybody.
+                    return empty($server['root']) ? false : new \ArrayObject([$server['root']]);
                 case 'search':
+                    if (preg_match('/\(dNSHostName=(.*)\)\)$/', $args[1], $host)) {
+                        $listed = $GLOBALS['boundAs'] && in_array($host[1], $server['controllers'] ?? [], true);
+                        return new \ArrayObject($listed ? ['cn=dc'] : []);
+                    }
+                    if ('' === $GLOBALS['boundAs'] && isset($server['anonymous'])) {
+                        $GLOBALS['ldapError'] = $server['anonymous'];
+                        return false;
+                    }
                     $name = preg_replace('/^.*\(uid=(.*)\)\)$/', '$1', $args[1]);
                     $GLOBALS['searched'][] = [$this->get('id'), $name, $GLOBALS['boundAs']];
                     $dns = $server['names'][$name] ?? [];
@@ -181,12 +205,12 @@ namespace FOG\Plugins\LDAP\Items {
                     $GLOBALS['attributes'] = array_flip(array_map('strtolower', $args[2]));
                     return false === $dns ? false : new \ArrayObject($dns);
                 case 'errno':
-                    return $server['errno'] ?? 0;
+                    return $server['errno'] ?? $GLOBALS['ldapError'];
                 case 'count_entries':
                     return count($args[0]);
                 case 'get_entries':
                     return ['count' => count($args[0])] + array_map(static function ($dn) use ($server) {
-                        return ['dn' => $dn] + array_intersect_key(
+                        return is_array($dn) ? $dn : ['dn' => $dn] + array_intersect_key(
                             $server['ids'][$dn] ?? [],
                             $GLOBALS['attributes']
                         );
@@ -385,6 +409,29 @@ namespace {
                         $this->_rows[] = ['user' => isset(TableUser::$rows[$row['user']]) ? $row['user'] : null] + $row;
                     }
                 }
+            } elseif (false !== strpos($sql, 'SUBSTRING_INDEX(')) {
+                foreach (self::$links as $row) {
+                    $this->_rows[] = ['server' => $row['server'], 'kind' => strstr($row['external'], ':', true)];
+                }
+            } elseif (false !== strpos($sql, 'INNER JOIN `ldapIdentity` `b`')) {
+                foreach (self::$links as $a) {
+                    foreach (self::$links as $b) {
+                        if ([$bind['one'], $bind['two'], $a['external'], $a['user']] === [$a['server'], $b['server'], $b['external'], $b['user']]) {
+                            $this->_rows[] = ['liID' => $a['id']];
+                        }
+                    }
+                }
+            } elseif (preg_match('/^SELECT `liID` AS `id`, `liUserID` AS `user`, `(\w+)` IN \(([\d,]+)\) AS `goes` FROM `ldapIdentity`$/', $sql, $part)) {
+                $key = ['liID' => 'id', 'liServerID' => 'server', 'liUserID' => 'user'][$part[1]];
+                foreach (self::$links as $row) {
+                    $goes = in_array((string)$row[$key], explode(',', $part[2]), true);
+                    $this->_rows[] = ['id' => $row['id'], 'user' => $row['user'], 'goes' => $goes ? '1' : '0'];
+                }
+            } elseif (0 === strpos($sql, 'SELECT `lsID` FROM `LDAPServers`')) {
+                if (null === $this->_saved || false === strpos($sql, 'LOCK IN SHARE MODE')) {
+                    throw new \Exception('the server row is not locked');
+                }
+                $this->_rows = isset($GLOBALS['servers'][$bind['id']]) ? [['lsID' => $bind['id']]] : [];
             } elseif (false !== strpos($sql, 'information_schema')) {
                 $this->_rows = [['n' => empty($GLOBALS['noTable']) ? 1 : 0]];
             } elseif (false !== strpos($sql, 'FOR UPDATE')) {

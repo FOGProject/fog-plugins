@@ -25,6 +25,33 @@ namespace FOG\Plugins\LDAP\Util;
 class LDAPDatabase extends \FOG\Base\FOGBase
 {
     /**
+     * Whether holdAdminLock() has the lock.
+     *
+     * @var bool
+     */
+    private static $_held = false;
+    /**
+     * Keeps the administrator lock until the request ends.
+     *
+     * For a check that comes before a write of core: the write runs after
+     * the check returned, so there is no place to unlock. FOG 1.6 has no
+     * such lock.
+     *
+     * @throws \Exception code 409 when another request keeps the lock
+     * @return void
+     */
+    public static function holdAdminLock()
+    {
+        if (self::$_held
+            || !method_exists(\FOG\Auth\Authorization::class, 'lockAdminGuard')
+        ) {
+            return;
+        }
+        \FOG\Auth\Authorization::lockAdminGuard();
+        self::$_held = true;
+        register_shutdown_function([\FOG\Auth\Authorization::class, 'unlockAdminGuard']);
+    }
+    /**
      * Runs a read and returns its rows.
      *
      * @param string $sql   the query

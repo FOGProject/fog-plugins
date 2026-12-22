@@ -148,7 +148,7 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         echo '<div class="card-footer">' . \FOG\Base\FOGPage::makeModal(
             'ldapLinkRemoveModal',
             '<h4 class="modal-title">' . _('Remove Directory Link') . '</h4>',
-            '<p>' . _('The next person who signs in with this username at this LDAP server gets linked to this account, with its roles.') . '</p>'
+            '<p>' . _('The next person who signs in with this username at this LDAP server gets this account, with its roles. The API tokens of the account stay valid.') . '</p>'
             . '<p>' . _('If the account has a link to another LDAP server, that server must accept the same sign-in. To let a new directory entry use the account, remove every link that belongs to the old one.') . '</p>'
             . '<p class="mb-0">' . _('Remove a link only when the username still belongs to the person who owns this account. If somebody else has the username now, delete the account.') . '</p>',
             \FOG\Base\FOGPage::makeButton(
@@ -205,8 +205,8 @@ class AddLDAPUserTab extends \FOG\Base\Hook
             );
         } catch (\Exception $e) {
             // Nothing above this hook catches, and the page must show why.
-            $arguments['code'] = \FOG\Router\HTTPResponseCodes::HTTP_FORBIDDEN === (int)$e->getCode()
-                ? \FOG\Router\HTTPResponseCodes::HTTP_FORBIDDEN
+            $arguments['code'] = in_array((int)$e->getCode(), [403, 409], true)
+                ? (int)$e->getCode()
                 : \FOG\Router\HTTPResponseCodes::HTTP_BAD_REQUEST;
             $arguments['msg'] = json_encode(
                 [

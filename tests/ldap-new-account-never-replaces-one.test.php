@@ -199,7 +199,9 @@ namespace {
     $no = $has('renee', "ren\u{E9}e", ['uid=p2,dc=x']);
     $stored("ren\u{E9}e");
     $servers = [1 => $server, 2 => $yes];
-    $check('a server that does not know the person has no say', null !== $typed('renee') && [2] === array_values(array_unique(array_column($searched, 0))));
+    $check('a server that does not know the person has no say', null !== $typed('renee') && ['renee'] === array_values(array_unique(array_column(array_filter($searched, static function ($row) {
+        return 1 === $row[0];
+    }), 1))));
     $before = $stored("ren\u{E9}e");
     $servers = [1 => $server, 2 => $no];
     $check('the one that accepts the person refuses', null === $typed('renee') && $before === TableUser::$rows && $logged($differs));

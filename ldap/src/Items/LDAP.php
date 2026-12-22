@@ -161,16 +161,59 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_signedInID = '';
     /**
-     * The attributes that can hold the external ID of an entry, in order.
+     * Whether the person proved the password of an entry of this server.
      *
-     * Active Directory, eDirectory, FreeIPA, 389 Directory Server, and
-     * RFC 4530 (OpenLDAP and others). entryUUID is last, because an update
-     * of a directory can add it to the entries. Most are operational, so a
-     * search returns them only when it names them.
+     * @var bool
+     */
+    private $_passwordProved = false;
+    /**
+     * The kind of this directory, once the root entry was asked.
+     *
+     * @var string|null
+     */
+    private $_idKind = null;
+    /**
+     * The attribute that holds the external ID, by the kind of directory.
+     *
+     * One attribute for each kind, because a directory can also have the
+     * attribute of another kind and let a user write it. These ones only the
+     * server writes: objectGUID is systemOnly in Active Directory, GUID is
+     * DS_READ_ONLY_ATTR in eDirectory, and nsUniqueId in 389 Directory Server
+     * (FreeIPA too) and entryUUID (RFC 4530) are NO-USER-MODIFICATION.
+     *
+     * The kind is also the prefix of a stored ID, so IDs of two kinds are
+     * never the same.
      *
      * @var array
      */
-    const ID_ATTRIBUTES = ['objectGUID', 'GUID', 'ipaUniqueID', 'nsUniqueId', 'entryUUID'];
+    const ID_ATTRIBUTES = [
+        'ad' => 'objectGUID',
+        'edir' => 'GUID',
+        'ds' => 'nsUniqueId',
+        'uuid' => 'entryUUID'
+    ];
+    /**
+     * supportedCapabilities of Active Directory and of its LDS.
+     *
+     * @var array
+     */
+    const AD_CAPABILITIES = [self::CHAIN_CAPABILITY, '1.2.840.113556.1.4.1851'];
+    /**
+     * How long, in seconds, to wait for a server that did not accept the
+     * person. The same as the connect timeout.
+     *
+     * @var int
+     */
+    const LOOKUP_TIMEOUT = 3;
+    /**
+     * The answers to an anonymous request that say that a server does not
+     * permit it: operationsError (Active Directory), strongerAuthRequired,
+     * noSuchObject, inappropriateAuthentication, invalidCredentials,
+     * insufficientAccessRights, unwillingToPerform.
+     *
+     * @var array
+     */
+    const NOT_PERMITTED = [1, 8, 32, 48, 49, 50, 53];
     /**
      * The fields core stores sealed.
      *
@@ -1226,6 +1269,10 @@ class LDAP extends \FOG\Base\FOGController
         }
         $id = (int)$this->get('id');
         if ($id > 0) {
+            // Before the groups go, because a refusal must change nothing.
+            if (LDAPIdentity::isInstalled()) {
+                LDAPIdentity::assertAdminRemains('liServerID', [$id]);
+            }
             /**
              * Destroyed one at a time rather than with a mass delete, so
              * each group also takes its role and user group associations
@@ -1261,6 +1308,7 @@ class LDAP extends \FOG\Base\FOGController
     {
         $this->_signedInDN = null;
         $this->_signedInID = '';
+        $this->_passwordProved = false;
         /**
          * Ensure any trailing bindings are removed
          */
@@ -1420,7 +1468,7 @@ class LDAP extends \FOG\Base\FOGController
              */
             $result = $this->_findUser(
                 $user,
-                array_merge(['dn'], self::ID_ATTRIBUTES),
+                ['dn', $this->_idAttribute()],
                 _('Search results returned false')
             );
             /**
@@ -1558,7 +1606,7 @@ class LDAP extends \FOG\Base\FOGController
         if (!$userDNFromSearch) {
             $result = $this->_findUser(
                 $user,
-                array_merge(['dn'], self::ID_ATTRIBUTES),
+                ['dn', $this->_idAttribute()],
                 _('Search DN did not return any results')
             );
             if (false === $result) {
@@ -1601,7 +1649,8 @@ class LDAP extends \FOG\Base\FOGController
             $this->_signedInDN = $userDN;
         }
         // The password of this entry is proved, also when there are several.
-        $this->_signedInID = self::_externalID($entries[0]);
+        $this->_signedInID = $this->_externalID($entries[0]);
+        $this->_passwordProved = true;
         /**
          * The bind above already proved the identity. What is left is the
          * group question, which both sign-in paths answer the same way.
@@ -1725,43 +1774,224 @@ class LDAP extends \FOG\Base\FOGController
         return $this->_signedInID;
     }
     /**
-     * Reads the external ID of an entry, in one spelling per attribute.
+     * The DN of the entry that the last sign-in was for.
      *
-     * The first attribute that the entry has decides. A value that is not an
-     * ID gives '', and never the next attribute, so that the choice stays the
-     * same for one entry.
+     * @return string '' when there is not exactly one
+     */
+    public function signedInDN()
+    {
+        return (string)$this->_signedInDN;
+    }
+    /**
+     * Whether authLDAP() proved the password of an entry here. It can still
+     * return false, when no mapped group matches.
      *
-     * @param array $entry one entry of ldap_get_entries()
+     * @return bool
+     */
+    public function passwordProved()
+    {
+        return $this->_passwordProved;
+    }
+    /**
+     * The attribute that holds the external ID on this server.
+     *
+     * The root entry says what kind of directory it is. A server that does
+     * not say it gets entryUUID, which no user can write on any server.
      *
      * @return string
      */
-    private static function _externalID(array $entry)
+    private function _idAttribute()
     {
-        foreach (self::ID_ATTRIBUTES as $attribute) {
-            $values = $entry[strtolower($attribute)] ?? null;
-            if (!is_array($values)) {
-                continue;
+        if (null === $this->_idKind) {
+            $this->_idKind = 'uuid';
+            $result = @$this->read(
+                '',
+                '(objectClass=*)',
+                ['supportedCapabilities', 'vendorVersion'],
+                0,
+                0,
+                self::LOOKUP_TIMEOUT
+            );
+            $root = $result ? ($this->get_entries($result)[0] ?? []) : [];
+            $version = (string)($root['vendorversion'][0] ?? '');
+            if (array_intersect(self::AD_CAPABILITIES, $root['supportedcapabilities'] ?? [])) {
+                $this->_idKind = 'ad';
+            } elseif (false !== stripos($version, 'eDirectory')) {
+                $this->_idKind = 'edir';
+            } elseif (preg_match('/^(389|Red Hat)-Directory\//', $version)) {
+                $this->_idKind = 'ds';
             }
-            $id = 1 === (int)($values['count'] ?? 0) ? (string)$values[0] : '';
-            if (in_array($attribute, ['objectGUID', 'GUID'], true)) {
-                if (16 !== strlen($id)) {
-                    return '';
-                }
-                if ('objectGUID' === $attribute) {
-                    // Active Directory stores the first three parts with the
-                    // last byte first.
-                    $id = strrev(substr($id, 0, 4)) . strrev(substr($id, 4, 2))
-                        . strrev(substr($id, 6, 2)) . substr($id, 8);
-                }
-                $id = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($id), 4));
-            }
-            $id = strtolower($id);
-            // A UUID, or the four parts of nsUniqueId. Not all zeros.
-            return 1 === preg_match('/^(?![0-]+$)[0-9a-f]{8}-[0-9a-f-]{26,27}$/D', $id)
-                ? $id
-                : '';
         }
-        return '';
+        return self::ID_ATTRIBUTES[$this->_idKind];
+    }
+    /**
+     * Reads the external ID of an entry, in one spelling, with its kind.
+     *
+     * @param array $entry one entry of ldap_get_entries()
+     *
+     * @return string '' when the entry has no value that is an ID
+     */
+    private function _externalID(array $entry)
+    {
+        $values = $entry[strtolower($this->_idAttribute())] ?? null;
+        $id = is_array($values) && 1 === (int)($values['count'] ?? 0) ? (string)$values[0] : '';
+        if (in_array($this->_idKind, ['ad', 'edir'], true)) {
+            if (16 !== strlen($id)) {
+                return '';
+            }
+            if ('ad' === $this->_idKind) {
+                // Active Directory stores the first three parts with the
+                // last byte first.
+                $id = strrev(substr($id, 0, 4)) . strrev(substr($id, 4, 2))
+                    . strrev(substr($id, 6, 2)) . substr($id, 8);
+            }
+            $id = vsprintf('%s%s-%s-%s-%s-%s%s%s', str_split(bin2hex($id), 4));
+        }
+        $id = strtolower($id);
+        // A UUID, or the four parts of nsUniqueId. Not all zeros.
+        return 1 === preg_match('/^(?![0-]+$)[0-9a-f]{8}-[0-9a-f-]{26,27}$/D', $id)
+            ? $this->_idKind . ':' . $id
+            : '';
+    }
+    /**
+     * The entries that have a username here, for a person whom another server
+     * accepted.
+     *
+     * With the bind account, or anonymously when it has no name or password.
+     *
+     * @param string $name the username
+     *
+     * @throws \Exception with the reason when the server did not answer
+     * @return array|null rows of dn and external. null when the server does
+     *                    not say it to FOG, and never will without a bind
+     *                    account
+     */
+    public function entriesFor($name)
+    {
+        $bindDN = '' === (string)$this->get('bindPwd') ? '' : (string)$this->get('bindDN');
+        $bindPass = '' === $bindDN
+            ? ''
+            : \FOG\Agent\DirectoryPlacement::decodeStored($this->get('bindPwd'));
+        @$this->unbind();
+        try {
+            // Without a password a server can accept the bind as anonymous.
+            if ('' !== $bindDN && empty($bindPass)) {
+                throw new \Exception('the password of the bind account cannot be read');
+            }
+            if (!($server = $this->_ldapUp(self::LOOKUP_TIMEOUT)) || !$this->_openConnection($server)) {
+                throw new \Exception('the server is down');
+            }
+            $this->set_option(LDAP_OPT_NETWORK_TIMEOUT, self::LOOKUP_TIMEOUT);
+            $this->set_option(LDAP_OPT_TIMEOUT, self::LOOKUP_TIMEOUT);
+            $entries = false;
+            if (@$this->bind($bindDN, $bindPass)) {
+                $method = $this->_searchMethod();
+                $result = @$this->{$method}(
+                    $this->get('searchDN'),
+                    $this->_userFilter($name),
+                    ['dn', $this->_idAttribute()],
+                    0,
+                    0,
+                    self::LOOKUP_TIMEOUT
+                );
+                // A search that stopped early also gives entries.
+                $entries = $result && 0 === $this->errno() ? $this->get_entries($result) : false;
+            }
+            if (!is_array($entries)) {
+                $code = $this->errno();
+                if ('' === $bindDN && in_array($code, self::NOT_PERMITTED, true)) {
+                    return null;
+                }
+                throw new \Exception('the search failed with LDAP error ' . $code);
+            }
+            unset($entries['count']);
+            if (!$entries && '' === $bindDN) {
+                // Nobody has the name, or the server hides the entry.
+                return null;
+            }
+            $rows = [];
+            foreach ($entries as $entry) {
+                $rows[] = ['dn' => (string)$entry['dn'], 'external' => $this->_externalID($entry)];
+            }
+            return $rows;
+        } finally {
+            @$this->unbind();
+        }
+    }
+    /**
+     * Whether this Active Directory lists another server as one of its domain
+     * controllers. It says so also when the other one is down.
+     *
+     * Only an administrator of the domain can put a computer in the groups
+     * Domain Controllers (516) and Read-only Domain Controllers (521).
+     *
+     * @param string $address the address of the other server, a host name
+     * @param string $pass    the password of the person, when there is one
+     *
+     * @return bool
+     */
+    public function listsController($address, $pass = '')
+    {
+        $domain = $this->domain();
+        if ('ad' !== $this->_idKind || '' === $domain || !$this->_bindToSearch($pass)) {
+            return false;
+        }
+        $result = @$this->search(
+            $domain,
+            sprintf(
+                '(&(objectClass=computer)(|(primaryGroupID=516)(primaryGroupID=521))(dNSHostName=%s))',
+                $this->escape((string)$address, '', LDAP_ESCAPE_FILTER)
+            ),
+            ['dn'],
+            0,
+            0,
+            self::LOOKUP_TIMEOUT
+        );
+        $entries = $result && 0 === $this->errno() ? $this->get_entries($result) : [];
+        @$this->unbind();
+        return 1 === (int)($entries['count'] ?? 0);
+    }
+    /**
+     * The domain part of the search base: its last dc= parts.
+     *
+     * @return string '' when it has none
+     */
+    public function domain()
+    {
+        return 1 === preg_match('/(?:^|,)\s*(dc=[^,]+(?:,\s*dc=[^,]+)*)$/Di', (string)$this->get('searchDN'), $match)
+            ? strtolower(preg_replace('/\s*,\s*/', ',', $match[1]))
+            : '';
+    }
+    /**
+     * Connects and binds for a search about the person who just signed in:
+     * with the bind account, or as the person when there is none.
+     *
+     * @param string $pass the password of the person, when there is one
+     *
+     * @return bool
+     */
+    private function _bindToSearch($pass)
+    {
+        $bindDN = $this->get('bindDN');
+        $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored(
+            $this->get('bindPwd')
+        );
+        if (empty($bindDN)) {
+            $bindDN = $this->_signedInDN;
+            $bindPass = trim($pass);
+        }
+        @$this->unbind();
+        // Without a password a server can accept the bind as anonymous.
+        if (empty($bindDN)
+            || empty($bindPass)
+            || !($server = $this->_ldapUp())
+            || !$this->_openConnection($server)
+            || !@$this->bind($bindDN, $bindPass)
+        ) {
+            @$this->unbind();
+            return false;
+        }
+        return true;
     }
     /**
      * Why another name is not a name of the person who just signed in here.
@@ -1781,23 +2011,8 @@ class LDAP extends \FOG\Base\FOGController
         if (null === $this->_signedInDN) {
             return 'the directory has more than one entry for the name';
         }
-        $bindDN = $this->get('bindDN');
-        $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored(
-            $this->get('bindPwd')
-        );
-        if (empty($bindDN)) {
-            $bindDN = $this->_signedInDN;
-            $bindPass = trim($pass);
-        }
         $failed = 'the directory could not look up the name of the FOG account';
-        @$this->unbind();
-        // Without a password a server can accept the bind as anonymous.
-        if (empty($bindPass)
-            || !($server = $this->_ldapUp())
-            || !$this->_openConnection($server)
-            || !@$this->bind($bindDN, $bindPass)
-        ) {
-            @$this->unbind();
+        if (!$this->_bindToSearch($pass)) {
             return $failed;
         }
         $result = @$this->_rawSearch(
@@ -1981,6 +2196,7 @@ class LDAP extends \FOG\Base\FOGController
         $this->_kerberosDisplay = null;
         $this->_signedInDN = null;
         $this->_signedInID = '';
+        $this->_passwordProved = false;
         $user = trim((string)$user);
         if ('' === $user || !preg_match(\FOG\Items\User::PATTERN, $user)) {
             return false;
@@ -2021,7 +2237,7 @@ class LDAP extends \FOG\Base\FOGController
             return false;
         }
         $displayAttr = strtolower(trim((string)$this->get('displayNameAttr')));
-        $attr = array_merge(['dn'], self::ID_ATTRIBUTES);
+        $attr = ['dn', $this->_idAttribute()];
         if ($this->get('displayNameOn') && '' !== $displayAttr) {
             $attr[] = $displayAttr;
         }
@@ -2049,7 +2265,7 @@ class LDAP extends \FOG\Base\FOGController
             return false;
         }
         $this->_signedInDN = $entries[0]['dn'];
-        $this->_signedInID = self::_externalID($entries[0]);
+        $this->_signedInID = $this->_externalID($entries[0]);
         $this->_kerberosDisplay = (
             isset($entries[0][$displayAttr][0])
             ? (string)$entries[0][$displayAttr][0]

@@ -76,6 +76,12 @@ class LDAPIdentity extends \FOG\Base\FOGController
      */
     private static $_installed = null;
     /**
+     * The links that go with a server or an account that can be deleted.
+     *
+     * @var array
+     */
+    private static $_judged = [];
+    /**
      * Whether the table exists.
      *
      * The files of a new release arrive before an administrator runs the
@@ -137,6 +143,55 @@ class LDAPIdentity extends \FOG\Base\FOGController
                 ];
             },
             $rows
+        );
+    }
+    /**
+     * The kind of an external ID: a key of LDAP::ID_ATTRIBUTES.
+     *
+     * @param string $externalId the external ID
+     *
+     * @return string '' for no ID
+     */
+    public static function kindOf($externalId)
+    {
+        return (string)strstr($externalId, ':', true);
+    }
+    /**
+     * The kinds of the stored external IDs, by server.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array lists of kinds
+     */
+    public static function kinds()
+    {
+        $kinds = [];
+        $rows = !self::isInstalled() ? [] : LDAPDatabase::readRows(
+            'SELECT DISTINCT `liServerID` AS `server`, '
+            . "SUBSTRING_INDEX(`liExternalID`, ':', 1) AS `kind` FROM `ldapIdentity`",
+            []
+        );
+        foreach ($rows as $row) {
+            $kinds[(int)$row['server']][] = (string)$row['kind'];
+        }
+        return $kinds;
+    }
+    /**
+     * Whether two servers gave the same external ID for one account.
+     *
+     * @param int $one one LDAP server
+     * @param int $two the other LDAP server
+     *
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    public static function shareEntry($one, $two)
+    {
+        return (bool)LDAPDatabase::readRows(
+            'SELECT `a`.`liID` FROM `ldapIdentity` `a` '
+            . 'INNER JOIN `ldapIdentity` `b` ON `b`.`liExternalID` = `a`.`liExternalID` '
+            . 'AND `b`.`liUserID` = `a`.`liUserID` '
+            . 'WHERE `a`.`liServerID` = :one AND `b`.`liServerID` = :two LIMIT 1',
+            ['one' => (int)$one, 'two' => (int)$two]
         );
     }
     /**
@@ -208,9 +263,8 @@ class LDAPIdentity extends \FOG\Base\FOGController
     /**
      * Deletes the link, on the word of an administrator.
      *
-     * The account can still sign in: with no link left, the next sign-in
-     * with its name makes a new one. So this has no check for the last
-     * administrator.
+     * With no link left, the next sign-in with the FOG name makes a new one.
+     * That can be nobody: the person can have another username by now.
      *
      * @throws \Exception with the reason when it is refused
      * @return void
@@ -218,6 +272,7 @@ class LDAPIdentity extends \FOG\Base\FOGController
     public function removeLink()
     {
         self::assertFullAccess();
+        self::assertAdminRemains('liID', [$this->get('id')]);
         self::$DB->query(
             'DELETE FROM `ldapIdentity` WHERE `liID` = :id',
             [],
@@ -235,6 +290,64 @@ class LDAPIdentity extends \FOG\Base\FOGController
                 'id' => (string)$this->get('externalID')
             ]
         );
+    }
+    /**
+     * Refuses to take away a link that the last administrator can need.
+     *
+     * An account without a link can be signed in to by its name only, and the
+     * person can have another username by now. When one link of two goes, FOG
+     * cannot know that the server of the other one still works. So that
+     * account does not count, except when its server is deleted: then the
+     * other link is enough, or no server could be deleted.
+     *
+     * Call it before the delete. The administrator lock stays until the
+     * request ends, so the delete is under it too. An install that has no
+     * administrator who can sign in has nothing left to protect. A run with
+     * no signed-in user, such as a service, is not judged.
+     *
+     * @param string $column what the ids are: liID, liServerID or liUserID.
+     *                       With liUserID the accounts go too
+     * @param array  $ids    the ids
+     *
+     * @throws \Exception code 409 when no administrator could sign in afterward
+     * @return void
+     */
+    public static function assertAdminRemains($column, array $ids)
+    {
+        $ids = array_filter(array_map('intval', $ids));
+        if (!$ids || !self::$FOGUser || !self::$FOGUser->isValid()) {
+            return;
+        }
+        LDAPDatabase::holdAdminLock();
+        $in = '`' . $column . '` IN (' . implode(',', $ids) . ')';
+        $rows = LDAPDatabase::readRows(
+            'SELECT `liID` AS `id`, `liUserID` AS `user`, ' . $in . ' AS `goes` FROM `ldapIdentity`',
+            []
+        );
+        $lose = $keep = [];
+        foreach ($rows as $row) {
+            if (!$row['goes']) {
+                $keep[] = $row['user'];
+            } elseif (!isset(self::$_judged[$row['id']])) {
+                $lose[$row['id']] = $row['user'];
+            }
+        }
+        $users = 'liServerID' === $column ? array_diff($lose, $keep) : $lose;
+        $remains = static function (array $without) {
+            return \FOG\Auth\Authorization::adminExistsGiven(
+                ['interactiveOnly' => true, 'excludeUsers' => $without]
+            );
+        };
+        if ($users && $remains([]) && !$remains($users)) {
+            throw new \Exception(
+                _('This would leave no administrator who can sign in to FOG. Make sure that another administrator can sign in first.'),
+                409
+            );
+        }
+        if ('liID' !== $column) {
+            // Core deletes these links next, and asks about each of them.
+            self::$_judged += $lose;
+        }
     }
     /**
      * Refuses a caller who does not hold full access.

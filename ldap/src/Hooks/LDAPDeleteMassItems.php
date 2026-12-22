@@ -111,10 +111,14 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
                     'serverID' => $arguments['itemIDs']
                 ];
                 if (LDAPIdentity::isInstalled()) {
+                    LDAPIdentity::assertAdminRemains('liServerID', (array)$arguments['itemIDs']);
                     $arguments['removeItems']['ldapidentity'] = [
                         'serverID' => $arguments['itemIDs']
                     ];
                 }
+                break;
+            case 'ldapidentity':
+                LDAPIdentity::assertAdminRemains('liID', (array)$arguments['itemIDs']);
                 break;
             case 'ldapgroup':
                 $arguments['removeItems']['ldapgrouproleassociation'] = [
@@ -130,6 +134,7 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
                 ];
                 // The next person with the username must not find a link.
                 if (LDAPIdentity::isInstalled()) {
+                    LDAPIdentity::assertAdminRemains('liUserID', (array)$arguments['itemIDs']);
                     $arguments['removeItems']['ldapidentity'] = [
                         'userID' => $arguments['itemIDs']
                     ];
