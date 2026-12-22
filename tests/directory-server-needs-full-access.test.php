@@ -53,7 +53,7 @@ namespace {
         }
     };
     $rows = [
-        'LDAP' => ['address' => 'dc1', 'port' => '389', 'searchDN' => 'dc=a', 'searchScope' => '2', 'useGroupMatch' => '1', 'tlsVerify' => 'hard'],
+        'LDAP' => ['address' => 'dc1', 'port' => '389', 'searchDN' => 'dc=a', 'searchScope' => '2', 'useGroupMatch' => '1', 'tlsVerify' => 'hard', 'nestedGroups' => 'expand'],
         'OIDC' => ['issuer' => 'https://idp', 'clientId' => 'fog', 'scopes' => 'openid', 'userClaim' => 'email', 'groupClaim' => 'groups', 'enabled' => '1'],
     ];
     // Values that save() accepts, for the fields that it validates.
@@ -105,10 +105,16 @@ namespace {
         }
         return 0;
     };
-    $blank = ['tlsVerify' => '', 'kerberosRealms' => 'a.example, b.example'];
-    $page = ['tlsVerify' => 'inherit', 'kerberosRealms' => 'A.EXAMPLE,B.EXAMPLE'];
+    $blank = ['tlsVerify' => '', 'nestedGroups' => '', 'kerberosRealms' => 'a.example, b.example,'];
+    $page = ['tlsVerify' => 'inherit', 'nestedGroups' => 'off', 'kerberosRealms' => 'A.EXAMPLE,B.EXAMPLE'];
     $check('LDAP: the spelling the page posts is not a change', 0 === $save($blank, $page));
     $check('LDAP: another realm is a change', 403 === $save($blank, ['kerberosRealms' => 'C.EXAMPLE'] + $page));
+
+    $check('LDAP: a space inside a realm is a change', 403 === $save($blank, ['kerberosRealms' => 'A. EXAMPLE,B.EXAMPLE'] + $page));
+    $check(
+        'the LDAP page connects to a posted address only with full access',
+        false !== strpos(file_get_contents($root . '/ldap/src/Pages/LDAPManagement.php'), "if ('chain' === \$strategy && \\FOG\\Auth\\Authorization::can('*')) {")
+    );
 
     // The add page needs a request to run. The name is unique, so an upsert
     // there could change the server that has it.

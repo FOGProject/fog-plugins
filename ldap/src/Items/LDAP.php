@@ -409,12 +409,13 @@ class LDAP extends \FOG\Base\FOGController
         // Not isValid(): a row with an empty required field is still used at
         // sign-in. A row that cannot be read compares as changed.
         $stored = new self($id);
-        // Two spellings of one value: save() stores a blank level as
-        // 'inherit', and the page stores the realms in upper case.
+        // Two spellings of one value: a blank level or strategy is the
+        // default, and the page stores the realms trimmed, in upper case.
         $stored->set('tlsVerify', trim((string)$stored->get('tlsVerify')) ?: 'inherit');
+        $stored->set('nestedGroups', trim((string)$stored->get('nestedGroups')) ?: 'off');
         $realms = $this->get('kerberosRealms');
         $spelling = static function ($list) {
-            return strtoupper(str_replace(' ', '', (string)$list));
+            return array_values(array_filter(array_map('trim', explode(',', strtoupper((string)$list))), 'strlen'));
         };
         if ($spelling($realms) === $spelling($stored->get('kerberosRealms'))) {
             $stored->set('kerberosRealms', $realms);

@@ -258,8 +258,11 @@ class LDAPManagement extends \FOG\Base\FOGPage
          * whose certificate only validates under this server's own settings
          * answers "undeterminable" and its chain setting goes in unverified
          * (#893).
+         *
+         * Only with full access: save() refuses anyone else, and a refused
+         * edit must not make the server connect to the posted address.
          */
-        if ('chain' === $strategy) {
+        if ('chain' === $strategy && \FOG\Auth\Authorization::can('*')) {
             $supported = LDAP::supportsChain(
                 trim((string)filter_input(INPUT_POST, 'address')),
                 trim((string)filter_input(INPUT_POST, 'port')),
