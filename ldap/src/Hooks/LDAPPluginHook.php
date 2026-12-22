@@ -229,8 +229,17 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         /**
-         * Create our new user (initially at least)
+         * Core clears sql_mode, so MySQL cuts a name that the column cannot
+         * hold and does not say so: at 255 characters, or at the first
+         * 4-byte character. The cut name can be the name of a different
+         * account, so such a name never gets an account.
          */
+        if (!$tmpUser->isValid()
+            && (trim((string)$user) !== (string)$user
+            || 1 !== preg_match('/^[\x{0}-\x{FFFF}]{1,255}$/Du', (string)$user))
+        ) {
+            return null;
+        }
         $items = \FOG\Router\Route::getList('ldap');
         /**
          * Authenticate against every configured LDAP server and union what
@@ -294,15 +303,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if (!$authenticated) {
             return null;
         }
-        // Rows this plugin created before it stopped storing directory
-        // passwords still hold a bcrypt hash of the user's real password.
-        // Overwrite uPass once, on the first login after the upgrade, and
-        // leave it alone thereafter -- hashing a fresh token on every login
-        // would burn a bcrypt round per sign-in for no benefit.
-        $needsPassword = (
-            !$tmpUser->isValid()
-            || self::AUTH_SOURCE !== $tmpUser->get('authsource')
-        );
+        // The stored password of an account that exists stays: core refuses
+        // it for an account of a directory.
+        if (!$tmpUser->isValid()) {
+            $tmpUser = self::_createUser($user);
+            if (null === $tmpUser) {
+                return null;
+            }
+        }
         // uType is no longer written. It carried two meanings at once --
         // "this plugin owns the row" and "this account is an admin" -- and
         // both have moved: provenance is authsource, authorization is the
@@ -314,17 +322,65 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ->set('display', $displayName)
             ->set('api', $ldapAPI)
             ->set('authsource', self::AUTH_SOURCE);
-        if ($needsPassword) {
-            // Never the directory password. The account is authenticated by
-            // the vouch below, so uPass only has to be something no typed
-            // password can ever match.
-            $tmpUser->set('password', self::getToken(64));
-        }
         self::_syncTargets($tmpUser, $roleIds, $groupIds);
         $tmpUser->save();
-        // After the save: a first-time user has no id until then.
         self::_recordGrants($tmpUser, $roleIds, $groupIds);
         return $tmpUser;
+    }
+    /**
+     * Creates the account of a directory user who has none.
+     *
+     * The directory servers were asked since the name was looked up, and an
+     * account can take the name in that time. The normal save() of a new
+     * object updates the row that has the name, so this inserts and fails
+     * when the name exists. The next sign-in then finds that account, and
+     * provisionFromDirectory() decides about it.
+     *
+     * @param string $name the username
+     *
+     * @return \FOG\Items\User|null the stored account, or null
+     */
+    private static function _createUser($name)
+    {
+        $new = (new \FOG\Items\User())
+            ->set('name', $name)
+            ->set('authsource', self::AUTH_SOURCE)
+            // Never the directory password: only something that no typed
+            // password can match.
+            ->set('password', self::getToken(64));
+        if (method_exists($new, 'plainInsert')) {
+            try {
+                $new->plainInsert()->save();
+            } catch (\FOG\Exception\DuplicateKey $e) {
+                return null;
+            }
+        } else {
+            // FOG 1.6: insert the name first, then save() by the id.
+            self::$DB->query(
+                'INSERT INTO `users` (`uName`, `uPass`, `uAuthSource`) '
+                . 'VALUES (:name, :pass, :source)',
+                [],
+                [
+                    'name' => $name,
+                    'pass' => $new->get('password'),
+                    'source' => self::AUTH_SOURCE
+                ]
+            );
+            if (self::$DB->error) {
+                return null;
+            }
+            $new->set('id', self::$DB->insertId())->save();
+            // save() does this for an account that has no id yet.
+            if (!\FOG\Auth\SiteScope::sitesInUse()) {
+                \FOG\Auth\SiteScope::joinCatchAll((int)$new->get('id'));
+            }
+        }
+        $stored = new \FOG\Items\User((int)$new->get('id'));
+        if (!$stored->isValid() || $stored->get('name') !== $name) {
+            error_log('FOG LDAP: the account of a directory user could not be created');
+            return null;
+        }
+        return $stored;
     }
     /**
      * The roles and user groups a set of matched groups grants.
