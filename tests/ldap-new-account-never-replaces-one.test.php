@@ -9,6 +9,8 @@
  *   - an account that takes the name while the directory answers stays what
  *     it is, and the sign-in is refused;
  *   - a name that the column would cut gets no account;
+ *   - a name that differs in more than case is a different account;
+ *   - each refusal logs one line with the reason;
  *   - the first and the later sign-ins of a directory user still work;
  *   - FOG 1.6, which has no plainInsert(), behaves the same.
  *
@@ -85,6 +87,7 @@ namespace FOG\Plugins\LDAP\Items {
 namespace FOG\Plugins\LDAP\Hooks {
     function error_log($line)
     {
+        $GLOBALS['errorLog'][] = $line;
     }
 }
 
@@ -121,10 +124,18 @@ namespace {
         {
             return (int)$this->get('id') > 0;
         }
+        /** The collation of the column: no case and no accents. */
+        public static function same($one, $two)
+        {
+            $plain = static function ($text) {
+                return strtr(mb_strtolower($text, 'UTF-8'), ["\u{E9}" => 'e']);
+            };
+            return $plain($one) === $plain($two);
+        }
         public function load($key)
         {
             foreach (self::$rows as $row) {
-                if (0 === strcasecmp($row[$key], $this->data[$key])) {
+                if (self::same($row[$key], $this->data[$key])) {
                     $this->data = $row;
                 }
             }
@@ -132,6 +143,9 @@ namespace {
         }
         public function save()
         {
+            if (!empty($GLOBALS['broken'])) {
+                return false;
+            }
             if (!$this->isValid()) {
                 $this->data['id'] = self::insert($this->data, $this->plain);
             }
@@ -145,7 +159,7 @@ namespace {
         public static function insert(array $data, $plain)
         {
             foreach (self::$rows as $id => $row) {
-                if (0 === strcasecmp($row['name'], self::cut($data['name']))) {
+                if (self::same($row['name'], self::cut($data['name']))) {
                     if ($plain) {
                         throw new \FOG\Exception\DuplicateKey();
                     }
@@ -172,11 +186,15 @@ namespace {
     class TableDb
     {
         public $error = false;
+        public $errorCode = 0;
         private $_id = 0;
         public function query($sql, $data = [], $bind = [])
         {
             $this->error = false;
-            if (0 === strpos($sql, 'INSERT INTO `users`')) {
+            if (!empty($GLOBALS['broken'])) {
+                $this->error = 'gone away';
+                $this->errorCode = 2006;
+            } elseif (0 === strpos($sql, 'INSERT INTO `users`')) {
                 try {
                     $this->_id = TableUser::insert(
                         ['name' => $bind['name'], 'password' => $bind['pass'], 'authsource' => $bind['source']],
@@ -184,6 +202,7 @@ namespace {
                     );
                 } catch (\FOG\Exception\DuplicateKey $e) {
                     $this->error = 'duplicate';
+                    $this->errorCode = 1062;
                 }
             }
             return $this;
@@ -216,8 +235,10 @@ namespace {
     $local = ['id' => 3, 'name' => 'anna', 'password' => 'theirs', 'authsource' => '', 'display' => 'Anna'];
     // Signs in with the directory. $meanwhile runs while a server answers.
     $asked = 0;
-    $signIn = static function ($name, ?callable $meanwhile = null) use (&$asked) {
+    $foreign = false;
+    $signIn = static function ($name, ?callable $meanwhile = null) use (&$asked, &$foreign) {
         $asked = 0;
+        $GLOBALS['errorLog'] = [];
         return \FOG\Plugins\LDAP\Hooks\LDAPPluginHook::provisionFromDirectory(
             $name,
             static function () use ($meanwhile, &$asked) {
@@ -226,8 +247,13 @@ namespace {
                     $meanwhile();
                 }
                 return ['matched' => ['group'], 'display' => 'From the directory'];
-            }
+            },
+            $foreign
         );
+    };
+    // Whether the last sign-in logged one line, with this reason.
+    $logged = static function ($reason) {
+        return ['FOG LDAP: a directory user was refused: ' . $reason] === $GLOBALS['errorLog'];
     };
 
     TableUser::$rows = [3 => $local];
@@ -240,12 +266,27 @@ namespace {
             TableUser::$rows = [3 => $local];
         }) && [3 => $local] === TableUser::$rows
     );
+    $check('and the log says why', $logged('another account took the name'));
+
+    TableUser::$rows = [];
+    $GLOBALS['broken'] = true;
+    $check('a database error makes no account', null === $signIn('ben') && [] === TableUser::$rows);
+    $check('and the log says so', $logged('database error'));
+    $GLOBALS['broken'] = false;
+
+    // The column cannot tell these two names apart.
+    TableUser::$rows = $before = [3 => ['name' => "Ren\u{E9}", 'authsource' => 'ldap'] + $local];
+    $check('a name without the accent is a different account', null === $signIn('rene') && $foreign && 0 === $asked && $before === TableUser::$rows);
+    $check('and the log says that', $logged('a different account has a name that the database cannot tell apart'));
+    $same = $signIn("REN\u{C9}");
+    $check('a name in other case is the same account', null !== $same && 3 === $same->get('id') && !$foreign && [] === $GLOBALS['errorLog']);
 
     $long = str_repeat('a', 255);
     foreach (["anna\u{1F600}" => 'anna', $long . 'x' => $long, 'anna ' => 'other'] as $name => $existing) {
         TableUser::$rows = $before = [3 => ['name' => $existing] + $local];
         $check('a name that the column would change gets no account', null === $signIn($name) && $before === TableUser::$rows);
         $check('and no server is asked', 0 === $asked);
+        $check('and the log says that the name does not fit', $logged('the database cannot store the name'));
     }
 
     TableUser::$rows = [3 => $local];

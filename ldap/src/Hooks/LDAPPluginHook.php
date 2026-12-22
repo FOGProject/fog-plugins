@@ -229,15 +229,29 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         /**
-         * Core clears sql_mode, so MySQL cuts a name that the column cannot
-         * hold and does not say so: at 255 characters, or at the first
-         * 4-byte character. The cut name can be the name of a different
-         * account, so such a name never gets an account.
+         * The column compares names without accents, so the row can be the
+         * account of somebody else. Only a difference in case is the same
+         * name.
+         */
+        if ($tmpUser->isValid()
+            && mb_strtolower((string)$tmpUser->get('name'), 'UTF-8') !== mb_strtolower((string)$user, 'UTF-8')
+        ) {
+            self::_logRefusal('a different account has a name that the database cannot tell apart');
+            $foreign = true;
+            return null;
+        }
+        /**
+         * The sql_mode of the server applies. Without a strict mode MySQL
+         * cuts a name that the column cannot hold and does not say so: at
+         * 255 characters, or at the first 4-byte character. The cut name can
+         * be the name of a different account, so such a name never gets an
+         * account.
          */
         if (!$tmpUser->isValid()
             && (trim((string)$user) !== (string)$user
             || 1 !== preg_match('/^[\x{0}-\x{FFFF}]{1,255}$/Du', (string)$user))
         ) {
+            self::_logRefusal('the database cannot store the name');
             return null;
         }
         $items = \FOG\Router\Route::getList('ldap');
@@ -350,8 +364,13 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ->set('password', self::getToken(64));
         if (method_exists($new, 'plainInsert')) {
             try {
-                $new->plainInsert()->save();
+                $saved = $new->plainInsert()->save();
             } catch (\FOG\Exception\DuplicateKey $e) {
+                self::_logRefusal('another account took the name');
+                return null;
+            }
+            if (!$saved) {
+                self::_logRefusal('database error');
                 return null;
             }
         } else {
@@ -367,6 +386,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 ]
             );
             if (self::$DB->error) {
+                self::_logRefusal(
+                    1062 === (int)self::$DB->errorCode
+                    ? 'another account took the name'
+                    : 'database error'
+                );
                 return null;
             }
             $new->set('id', self::$DB->insertId())->save();
@@ -377,10 +401,23 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         $stored = new \FOG\Items\User((int)$new->get('id'));
         if (!$stored->isValid() || $stored->get('name') !== $name) {
-            error_log('FOG LDAP: the account of a directory user could not be created');
+            self::_logRefusal('the database stored a different name');
             return null;
         }
         return $stored;
+    }
+    /**
+     * Logs why a directory user gets no account.
+     *
+     * Without the name: a person can type a password in its place.
+     *
+     * @param string $reason the reason
+     *
+     * @return void
+     */
+    private static function _logRefusal($reason)
+    {
+        error_log('FOG LDAP: a directory user was refused: ' . $reason);
     }
     /**
      * The roles and user groups a set of matched groups grants.

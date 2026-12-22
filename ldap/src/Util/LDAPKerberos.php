@@ -184,6 +184,8 @@ class LDAPKerberos extends \FOG\Base\FOGBase
              */
             self::_session();
             $_SESSION = [];
+            // A new id: whoever knew the old one must not get this session.
+            session_regenerate_id(true);
             self::$FOGUser = new \FOG\Items\User(0);
 
             // Provenance, not decoration: an audit has to be able to tell
