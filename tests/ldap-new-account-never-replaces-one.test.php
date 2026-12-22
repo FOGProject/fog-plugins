@@ -452,7 +452,7 @@ namespace {
             $in = 'with Kerberos' === $how ? $kerberos : $typed;
             $label2 = "$label, $how";
             $stored($old3);
-            $servers = [1 => $has($name, $old3, ['UID=P1,DC=X'], $row)];
+            $servers = [1 => $has($name, $old3, ['uid=p1,dc=x'], $row)];
             $user = $in($name);
             $check("$label2: the same entry signs in", null !== $user && 3 === $user->get('id') && [] === $GLOBALS['errorLog']);
             $check("$label2: and the name is stored as typed", $name === TableUser::$rows[3]['name'] && 1 === count(TableUser::$rows));
@@ -468,6 +468,11 @@ namespace {
             }
         }
     }
+
+    // Some naming attributes are case-sensitive, so this is another entry.
+    $before = $stored("ren\u{E9}e");
+    $servers = [1 => $has('renee', "ren\u{E9}e", ['uid=P1,dc=x'])];
+    $check('a DN in other case is another entry', null === $typed('renee') && $before === TableUser::$rows && $logged($differs));
 
     // The search after the sign-in cannot bind any more, or finds two people.
     $before = $stored("ren\u{E9}e");

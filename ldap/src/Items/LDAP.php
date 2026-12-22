@@ -1719,25 +1719,11 @@ class LDAP extends \FOG\Base\FOGController
                 ? 'the directory has more than one entry for the name of the FOG account'
                 : 'the directory has no entry for the name of the FOG account';
         }
-        return $this->_isSameDN($this->_signedInDN, $entries[0]['dn'])
+        // Both DNs come from a search on this server, so one entry has one
+        // spelling. Some naming attributes are case-sensitive.
+        return $this->_signedInDN === $entries[0]['dn']
             ? ''
             : 'the FOG account belongs to a different entry in the directory';
-    }
-    /**
-     * Whether two DNs from one server name the same entry.
-     *
-     * @param string $one a DN
-     * @param string $two a DN
-     *
-     * @return bool false also when a DN cannot be read
-     */
-    private function _isSameDN($one, $two)
-    {
-        $one = $this->explode_dn($one, 0);
-        $two = $this->explode_dn($two, 0);
-        return is_array($one)
-            && is_array($two)
-            && array_map('strtolower', $one) === array_map('strtolower', $two);
     }
     /**
      * Answers "which of this server's mapped groups is this user in?".
