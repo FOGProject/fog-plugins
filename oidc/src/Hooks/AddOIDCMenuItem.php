@@ -86,12 +86,16 @@ class AddOIDCMenuItem extends \FOG\Base\Hook
         // msgid: a translated verb glued to a translated noun cannot be
         // translated in a language that inflects or reorders.
         if ($arguments['node'] == self::GROUP_NODE) {
+            $arguments['menu']['list'] = _('List All Provider Groups');
+            $arguments['menu']['add'] = _('Create New Provider Group');
             $arguments['menu']['export'] = _('Export Groups');
             return;
         }
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All OpenID Connect Providers');
+        $arguments['menu']['add'] = _('Create New OpenID Connect Provider');
         $arguments['menu']['export'] = _('Export Providers');
     }
     /**

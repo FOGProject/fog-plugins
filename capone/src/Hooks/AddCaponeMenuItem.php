@@ -76,6 +76,8 @@ class AddCaponeMenuItem extends \FOG\Base\Hook
         if ($arguments['node'] != $this->node) {
             return;
         }
+        $arguments['menu']['list'] = _('List All Capones');
+        $arguments['menu']['add'] = _('Create New Capone');
         $arguments['menu']['globalsettings'] = _('Global Options');
         $arguments['menu']['export'] = _('Export Capones');
         $arguments['menu']['import'] = _('Import Capones');
