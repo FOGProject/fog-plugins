@@ -66,7 +66,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     const NAME_TAKEN = 1062;
     /**
-     * The code of _insertUser() for a deadlock with another sign-in.
+     * The database error for a deadlock with another sign-in.
      *
      * @var int
      */
@@ -705,11 +705,12 @@ class OIDCFlow extends \FOG\Base\FOGBase
      *
      * @param OIDC  $provider the provider
      * @param array $claims   the verified claims
+     * @param int   $tries    how often to try to make an account
      *
      * @throws Exception
      * @return User
      */
-    private static function _resolveUser($provider, array $claims)
+    private static function _resolveUser($provider, array $claims, $tries = 3)
     {
         $subject = (string)$claims['sub'];
         $username = self::_claimedName($provider, $claims, $subject);
@@ -774,9 +775,10 @@ class OIDCFlow extends \FOG\Base\FOGBase
         try {
             return self::_provisionUser($provider, $claims, $username);
         } catch (\Exception $e) {
-            if (self::DEADLOCK === $e->getCode()) {
-                // The other sign-in goes on, so start again after it.
-                return self::_resolveUser($provider, $claims);
+            // FOG 1.6 makes an account in several statements, and each one can
+            // deadlock. The other sign-in goes on, so start again after it.
+            if ($tries > 1 && self::DEADLOCK === (int)self::$DB->errorCode) {
+                return self::_resolveUser($provider, $claims, $tries - 1);
             }
             if (self::NAME_TAKEN !== $e->getCode()) {
                 throw $e;
@@ -1041,9 +1043,6 @@ class OIDCFlow extends \FOG\Base\FOGBase
             } catch (\PDOException $e) {
                 if (1062 === (int)self::$DB->errorCode) {
                     throw $taken;
-                }
-                if (self::DEADLOCK === (int)self::$DB->errorCode) {
-                    throw new \Exception('Another sign-in locked the users table', self::DEADLOCK);
                 }
                 throw new \Exception(_('The FOG account could not be created. Ask your FOG administrator.'));
             }

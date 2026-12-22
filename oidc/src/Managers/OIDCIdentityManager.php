@@ -127,7 +127,8 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
      * @param array  $values the values to insert
      * @param string $table  optional table override
      *
-     * @throws \Exception code 409 when an account cannot have the link
+     * @throws \Exception code 409 when an account cannot have the link, or
+     *                    no administrator could sign in afterward
      *
      * @return array
      */
@@ -136,6 +137,12 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
         $col = array_search('userId', (array)$fields, true);
         \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOwned(
             false === $col ? [0] : array_column((array)$values, $col)
+        );
+        // A row with the id of a link replaces that link.
+        $col = array_search('id', (array)$fields, true);
+        \FOG\Plugins\OIDC\Items\OIDCIdentity::assertAdminRemains(
+            'oiID',
+            false === $col ? [] : array_column((array)$values, $col)
         );
         return parent::insertBatch($fields, $values, $table);
     }

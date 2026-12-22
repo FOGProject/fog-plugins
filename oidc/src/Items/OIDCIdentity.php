@@ -75,6 +75,12 @@ class OIDCIdentity extends \FOG\Base\FOGController
         'userId'
     ];
     /**
+     * The links that this request gave another account, provider or subject.
+     *
+     * @var array
+     */
+    private static $_changed = [];
+    /**
      * Whether a VARCHAR(255) utf8 column holds this text unchanged.
      *
      * The sql_mode of the server applies. Without a strict mode MySQL cuts a
@@ -194,21 +200,34 @@ class OIDCIdentity extends \FOG\Base\FOGController
      * can still get another name. The core bulk edit asks this before its
      * transaction.
      *
-     * @throws \Exception code 409 when the account cannot have the link
+     * Any other change takes a sign-in away, as unlink() does, so it has the
+     * same check for the last administrator.
+     *
+     * @throws \Exception code 409 when the account cannot have the link, or
+     *                    no administrator could sign in afterward
      *
      * @return void
      */
     public function assertAssignable()
     {
-        $stored = new self((int)$this->get('id'));
-        if ($stored->isValid()
-            && (int)$stored->get('userId') === (int)$this->get('userId')
-            && (int)$stored->get('providerId') === (int)$this->get('providerId')
-            && (string)$stored->get('subject') === (string)$this->get('subject')
-        ) {
+        if ($this->_isSameLink()) {
             return;
         }
         self::assertOwned([$this->get('userId')]);
+        self::assertAdminRemains('oiID', [$this->get('id')]);
+    }
+    /**
+     * Whether the stored link has this account, provider and subject.
+     *
+     * @return bool
+     */
+    private function _isSameLink()
+    {
+        $stored = new self((int)$this->get('id'));
+        return $stored->isValid()
+            && (int)$stored->get('userId') === (int)$this->get('userId')
+            && (int)$stored->get('providerId') === (int)$this->get('providerId')
+            && (string)$stored->get('subject') === (string)$this->get('subject');
     }
     /**
      * Refuses accounts that OIDC does not own, and API-only accounts.
@@ -244,6 +263,10 @@ class OIDCIdentity extends \FOG\Base\FOGController
     public function save()
     {
         $this->assertAssignable();
+        if (!$this->_isSameLink()) {
+            // The next link of a bulk edit must not count on this one.
+            self::$_changed[] = (int)$this->get('id');
+        }
         return parent::save();
     }
     /**
@@ -393,6 +416,7 @@ class OIDCIdentity extends \FOG\Base\FOGController
         if (!$links) {
             return;
         }
+        $links = array_merge($links, self::$_changed);
         $remains = static function (array $links, array $users) {
             return \FOG\Auth\Authorization::adminExistsGiven(
                 [

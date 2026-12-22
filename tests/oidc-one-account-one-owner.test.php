@@ -345,8 +345,8 @@ namespace {
         public static $throwOnQueryError = false;
         public $error = false;
         public $errorCode = 0;
-        /** Whether the next raw insert is the victim of a deadlock. */
-        public $deadlock = false;
+        /** How many of the next raw inserts are the victim of a deadlock. */
+        public $deadlock = 0;
         /** The rows that a ROLLBACK puts back. */
         public $before = [];
         private $_inserted = 0;
@@ -368,7 +368,7 @@ namespace {
                 $this->droppedAfter = \FOG\Base\FOGManagerController::$uninstalled;
             } elseif ($has('INSERT INTO `users`')) {
                 if ($this->deadlock) {
-                    $this->deadlock = false;
+                    $this->deadlock--;
                     $this->errorCode = 1213;
                     throw new \PDOException('deadlock');
                 }
@@ -508,6 +508,9 @@ namespace {
         $held = new ReflectionProperty(\FOG\Plugins\OIDC\Util\OIDCDatabase::class, '_held');
         $held->setAccessible(true);
         $held->setValue(null, false);
+        $changed = new ReflectionProperty(OIDCIdentity::class, '_changed');
+        $changed->setAccessible(true);
+        $changed->setValue(null, []);
         FOGBase::$message = '';
         $_SESSION = [];
     };
@@ -670,9 +673,11 @@ namespace {
     };
     $check('two sign-ins of one person at once both work', $home === $both('sub-new', 1) && [['new', 'oidc']] === ProofUser::$sessions && [] === ProofAudit::$rows && 1 === count($links()) && 3 === count(ProofUser::$rows));
     // Core inserts in one statement. The two of FOG 1.6 can deadlock.
-    $reset(['jitProvision' => '1']);
-    FOGBase::$DB->deadlock = true;
-    $check('a deadlock with another sign-in starts again', $home === $callback('sub-new', 'new') && 1 === count($links()) && $old !== FOGBase::$DB->deadlock);
+    foreach ([1 => $home, 2 => $home, 3 => $old ? $login : $home] as $times => $goes) {
+        $reset(['jitProvision' => '1']);
+        FOGBase::$DB->deadlock = $times;
+        $check("$times deadlocks with other sign-ins", $goes === $callback('sub-new', 'new') && ($goes === $home ? 1 : 0) === count($links()) && $old === (0 === FOGBase::$DB->deadlock));
+    }
     $check('but not of two subjects', $login === $both('sub-other', 1) && [] === ProofUser::$sessions && $neutral === FOGBase::$message);
     $check('nor of two providers', $login === $both('sub-new', 2) && [] === ProofUser::$sessions && $neutral === FOGBase::$message);
 
@@ -1006,8 +1011,44 @@ namespace {
         ProofUser::$rows[6]['authsource'] = 'oidc';
         $check("it can move to an account of OIDC, $how", 0 === $write($id, ['userId' => '6'], $how));
         ProofUser::$rows[5]['authsource'] = 'oidc';
+        ProofOldAuthorization::$admins = [];
         $check("a link of OIDC gets another subject, $how", 0 === $write($id, ['subject' => 'two'], $how));
     }
+    // A changed link takes a sign-in away, as an unlink does. bob is the only
+    // administrator, eve and bob are accounts of OIDC.
+    $lone = static function ($admins = [5]) use ($only) {
+        $id = $only();
+        ProofUser::$rows[6]['authsource'] = 'oidc';
+        ProofOldAuthorization::$admins = $admins;
+        return $id;
+    };
+    foreach (['userId' => 6, 'providerId' => 2, 'subject' => 'two'] as $key => $value) {
+        foreach (['save', 'assertAssignable'] as $how) {
+            $id = $lone();
+            $check("the last administrator keeps the $key of the link, $how", 409 === $write($id, [$key => $value], $how) && ['one=5'] === $links() && ($old || ['lock'] === ProofOldAuthorization::$locks));
+            $check("another name is free, $how", 0 === $write($id, ['name' => 'x'], $how));
+            $id = $lone();
+            $link('two', 5);
+            $check("a second link lets the $key go, $how", 0 === $write($id, [$key => $value], $how));
+        }
+        // The bulk edit saves one after the other.
+        $id = $lone();
+        $second = $link('two', 5);
+        $first = $write($id, [$key => $value]);
+        // The stand-in adds a row, and core changes the row that is there.
+        array_pop(FOGController::$saved);
+        $check("both links in one bulk edit of the $key", 0 === $first && 409 === $write($second, [$key => 'subject' === $key ? 'three' : $value]));
+    }
+    $id = $lone();
+    $second = $link('two', 5);
+    $first = $write($id, ['subject' => 'one']);
+    array_pop(FOGController::$saved);
+    $check('a link that a bulk edit leaves as it was still counts', 0 === $first && 0 === $write($second, ['subject' => 'one']));
+    $id = $lone();
+    $check('an import over the link', 409 === $write(0, ['id' => $id, 'userId' => 6] + $new, 'batch'));
+    $link('two', 5);
+    $check('an import over one of two', 0 === $write(0, ['id' => $id, 'userId' => 6] + $new, 'batch'));
+
     // The way back after an unlink, or after the provider was deleted.
     $eve(['authsource' => 'oidc']);
     $check('a repaired link signs in', $login === $callback('sub-eve', 'eve') && 0 === $write(0, ['subject' => 'sub-eve', 'providerId' => 1, 'userId' => 6] + $new) && $home === $callback('sub-eve', 'eve') && [['eve', 'oidc']] === ProofUser::$sessions);
