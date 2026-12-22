@@ -91,11 +91,12 @@ class OIDCLinkRequestManager extends \FOG\Base\FOGManagerController
     /**
      * Installs the database non-destructively.
      *
-     * @return bool
+     * @return bool|string true, or the error. A schema step that returns a
+     *                     text is not marked as done, so it runs again.
      */
     public function install()
     {
         $res = \FOG\Items\Schema::applyUpdates([$this->createSql()], 0);
-        return $res['error'] === null;
+        return null === $res['error'] ? true : (string)$res['error'];
     }
 }

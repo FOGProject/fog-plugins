@@ -362,7 +362,8 @@ class OIDCManager extends \FOG\Base\FOGManagerController
      * account is an ordinary FOG user an admin created and gave roles to;
      * removing the way somebody signs in is not a reason to delete them.
      * They fall back to local password login, which is exactly the
-     * break-glass position.
+     * break-glass position. An account that this plugin created, or that an
+     * approval gave to it, needs "Return To Local Login" first.
      *
      * @return bool
      */

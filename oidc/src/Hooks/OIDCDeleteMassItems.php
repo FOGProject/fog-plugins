@@ -99,9 +99,11 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
                 $arguments['removeItems']['oidcidentity'] = [
                     'providerId' => $arguments['itemIDs']
                 ];
-                $arguments['removeItems']['oidclinkrequest'] = [
-                    'providerId' => $arguments['itemIDs']
-                ];
+                if (OIDCLinkRequest::hasTable()) {
+                    $arguments['removeItems']['oidclinkrequest'] = [
+                        'providerId' => $arguments['itemIDs']
+                    ];
+                }
                 // The provider's groups. deletemass() runs each removeItems
                 // entry back through itself, so this re-enters as classname
                 // 'oidcgroup' below and each group still takes its own
@@ -125,9 +127,11 @@ class OIDCDeleteMassItems extends \FOG\Base\Hook
                 $arguments['removeItems']['oidcidentity'] = [
                     'userId' => $arguments['itemIDs']
                 ];
-                $arguments['removeItems']['oidclinkrequest'] = [
-                    'userId' => $arguments['itemIDs']
-                ];
+                if (OIDCLinkRequest::hasTable()) {
+                    $arguments['removeItems']['oidclinkrequest'] = [
+                        'userId' => $arguments['itemIDs']
+                    ];
+                }
                 $arguments['removeItems']['oidcusergrant'] = [
                     'userID' => $arguments['itemIDs']
                 ];

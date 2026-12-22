@@ -1,6 +1,6 @@
 <?php
 /**
- * Approves first sign-ins from the user edit page.
+ * Shows and changes the identities of an account on the user edit page.
  *
  * PHP version 7.4+
  *
@@ -13,14 +13,17 @@
 
 namespace FOG\Plugins\OIDC\Hooks;
 
+use FOG\Plugins\OIDC\Items\OIDC;
+use FOG\Plugins\OIDC\Items\OIDCIdentity;
 use FOG\Plugins\OIDC\Items\OIDCLinkRequest;
 
 /**
- * Approves first sign-ins from the user edit page.
+ * Shows and changes the identities of an account on the user edit page.
  *
- * Lists the identities that ask to be linked to this account. The core page
- * ignores a tab it does not know, so the POST arrives at USER_EDIT_SUCCESS
- * and has changed nothing. OIDCLinkRequest holds the rules.
+ * Lists the identities that ask to be linked to this account and the ones
+ * that are linked. The core page ignores a tab it does not know, so the POST
+ * arrives at USER_EDIT_SUCCESS and has changed nothing. OIDCLinkRequest and
+ * OIDCIdentity hold the rules.
  *
  * @category AddOIDCUserTab
  * @package  FOGProject
@@ -47,7 +50,7 @@ class AddOIDCUserTab extends \FOG\Base\Hook
      *
      * @var string
      */
-    public $description = 'Approve a first sign-in from the user page';
+    public $description = 'Approve and unlink identities from the user page';
     /**
      * The active flag.
      *
@@ -74,7 +77,7 @@ class AddOIDCUserTab extends \FOG\Base\Hook
         ]);
     }
     /**
-     * Adds the tab when a sign-in waits for this account.
+     * Adds the tab when the account has a request or a linked identity.
      *
      * @param mixed $arguments The arguments to change.
      *
@@ -86,100 +89,203 @@ class AddOIDCUserTab extends \FOG\Base\Hook
         if ('user' !== $node || !\FOG\Auth\Authorization::can('*')) {
             return;
         }
-        $userId = (int)$arguments['obj']->get('id');
-        $requests = OIDCLinkRequest::forUser($userId);
-        if (count($requests) < 1) {
+        $user = $arguments['obj'];
+        $requests = OIDCLinkRequest::forUser($user->get('id'));
+        $identities = OIDCIdentity::forUser($user->get('id'));
+        if (count($requests) + count($identities) < 1) {
             return;
         }
         $arguments['pluginsTabData'][] = [
-            'name' => _('Sign-in Link Requests'),
+            'name' => _('Identity Provider Links'),
             'id' => self::TAB,
-            'generator' => function () use ($userId, $requests) {
-                $this->renderTab($userId, $requests);
+            'generator' => function () use ($user, $requests, $identities) {
+                $this->renderTab($user, $requests, $identities);
             }
         ];
     }
     /**
-     * Renders the open requests.
+     * Renders the open requests and the linked identities.
      *
-     * @param int   $userId   the user being edited
-     * @param array $requests rows from OIDCLinkRequest::forUser()
+     * @param User  $user       the user being edited
+     * @param array $requests   rows from OIDCLinkRequest::forUser()
+     * @param array $identities rows from OIDCIdentity::forUser()
      *
      * @return void
      */
-    public function renderTab($userId, array $requests)
+    public function renderTab($user, array $requests, array $identities)
     {
         $props = 'type="button" method="post" action="'
-            . \FOG\Base\FOGPage::makeTabUpdateURL(self::TAB, $userId) . '"';
+            . \FOG\Base\FOGPage::makeTabUpdateURL(self::TAB, $user->get('id')) . '"';
 
+        if (count($requests) > 0) {
+            $this->_renderCard(
+                'request',
+                _('Sign-in Link Requests'),
+                _('These identities signed in at an identity provider with the name of this FOG account. Approve a request only when you know that the person owns this account.'),
+                _('Requested'),
+                $requests,
+                static function ($id) use ($props) {
+                    return \FOG\Base\FOGPage::makeButton(
+                        self::TAB . '-approve-' . $id,
+                        _('Approve'),
+                        'btn btn-primary float-end oidc-link-approve',
+                        'type="button" data-linkid="' . $id . '"'
+                    )
+                    . \FOG\Base\FOGPage::makeButton(
+                        self::TAB . '-dismiss-' . $id,
+                        _('Dismiss'),
+                        'btn btn-danger float-start oidc-link-dismiss',
+                        $props . ' data-linkid="' . $id . '"'
+                    );
+                },
+                $this->_modal(
+                    'Approve',
+                    _('Approve Sign-in Link'),
+                    $this->_approveText($user, count($identities)),
+                    _('Approve'),
+                    'btn btn-primary float-end',
+                    $props
+                )
+            );
+        }
+        if (count($identities) > 0) {
+            $this->_renderCard(
+                'identity',
+                _('Linked Identities'),
+                _('These identities can sign in to this FOG account.'),
+                _('Linked On'),
+                $identities,
+                static function ($id) {
+                    return \FOG\Base\FOGPage::makeButton(
+                        self::TAB . '-unlink-' . $id,
+                        _('Unlink'),
+                        'btn btn-danger float-start oidc-link-unlink',
+                        'type="button" data-linkid="' . $id . '"'
+                    );
+                },
+                $this->_modal(
+                    'Unlink',
+                    _('Unlink Identity'),
+                    '<p>' . _('This identity can no longer sign in to this account. A session that is open now stays open.') . '</p>'
+                    . '<p class="mb-0">' . _('If the account signs in only with an identity provider, nobody can sign in to it after its last identity is unlinked. To give it a FOG password again, use Return To Local Login on the General tab and then set a new password. That needs full access.') . '</p>',
+                    _('Unlink'),
+                    'btn btn-danger float-end',
+                    $props
+                )
+            );
+        }
+    }
+    /**
+     * What an approval does to this account.
+     *
+     * @param User $user  the user being edited
+     * @param int  $count how many identities are linked to it now
+     *
+     * @return string
+     */
+    private function _approveText($user, $count)
+    {
+        $source = trim((string)$user->get('authsource'));
+        $sentences = [_('This links the identity to the account.')];
+        if ('' === $source) {
+            $sentences[] = _('From then on the account signs in only with an identity provider: its FOG password is replaced and stops working.');
+            $sentences[] = _('To give the account a FOG password again, use Return To Local Login on the General tab and then set a new password. That needs full access.');
+        } elseif (OIDC::AUTH_SOURCE !== $source) {
+            $sentences[] = sprintf(
+                _('The account also keeps its sign-in through %s.'),
+                \Initiator::e($source)
+            );
+        }
+        $sentences[] = _('The approval removes the remembered sign-ins, API tokens and OAuth clients of the account.');
+        $sentences[] = sprintf(
+            _('Other identities that can sign in to this account: %d. The approval does not remove them.'),
+            $count
+        );
+        return '<p>' . implode('</p><p>', $sentences) . '</p>';
+    }
+    /**
+     * Renders one table of identities with its dialog.
+     *
+     * @param string   $what    the second part of the table id
+     * @param string   $title   the title
+     * @param string   $help    the sentence below the title
+     * @param string   $when    the heading of the date
+     * @param array    $rows    the identities
+     * @param callable $buttons gives the buttons for a row id
+     * @param string   $modal   the dialog
+     *
+     * @return void
+     */
+    private function _renderCard($what, $title, $help, $when, array $rows, callable $buttons, $modal)
+    {
         echo '<div class="card card-primary card-outline">';
         echo '<div class="card-header">';
-        echo '<h4 class="card-title">' . _('Sign-in Link Requests') . '</h4>';
-        echo '<p class="form-text">';
-        echo _('These identities signed in at an identity provider with the name of this FOG account. Approve a request only when you know that the person owns this account.');
-        echo '</p>';
+        echo '<h4 class="card-title">' . $title . '</h4>';
+        echo '<p class="form-text">' . $help . '</p>';
         echo '</div>';
         echo '<div class="card-body">';
-        echo '<table id="' . self::TAB . '-table" class="table table-bordered table-striped">';
+        echo '<table id="' . self::TAB . '-' . $what . '-table" class="table table-bordered table-striped">';
         echo '<thead><tr class="header">';
         foreach (
             [
                 _('Identity Provider'),
                 _('Claimed Name'),
                 _('Provider Subject'),
-                _('Requested'),
+                $when,
                 _('Action')
             ] as $heading
         ) {
             echo '<th scope="col">' . $heading . '</th>';
         }
         echo '</tr></thead><tbody>';
-        foreach ($requests as $request) {
-            $id = (int)$request['id'];
-            echo '<tr>';
-            foreach (['provider', 'name', 'subject', 'createdTime'] as $column) {
-                echo '<td>' . \Initiator::e($request[$column]) . '</td>';
+        foreach ($rows as $row) {
+            echo '<tr><td>' . \Initiator::e($row['provider'])
+                . '<br><small class="text-body-secondary text-break">'
+                . \Initiator::e($row['issuer']) . '</small></td>';
+            foreach (['name', 'subject', 'createdTime'] as $column) {
+                echo '<td class="text-break">' . \Initiator::e($row[$column]) . '</td>';
             }
-            echo '<td>';
-            echo \FOG\Base\FOGPage::makeButton(
-                self::TAB . '-approve-' . $id,
-                _('Approve'),
-                'btn btn-primary float-end oidc-link-approve',
-                'type="button" data-request="' . $id . '"'
-            );
-            echo \FOG\Base\FOGPage::makeButton(
-                self::TAB . '-dismiss-' . $id,
-                _('Dismiss'),
-                'btn btn-danger float-start oidc-link-dismiss',
-                $props . ' data-request="' . $id . '"'
-            );
-            echo '</td></tr>';
+            echo '<td>' . $buttons((int)$row['id']) . '</td></tr>';
         }
         echo '</tbody></table>';
         echo '</div>';
-        echo '<div class="card-footer">';
-        echo \FOG\Base\FOGPage::makeModal(
-            'oidcLinkApproveModal',
-            '<h4 class="modal-title">' . _('Approve Sign-in Link') . '</h4>',
-            _('This links the identity to the account, replaces the FOG password of the account with a random one that nobody knows (an account that another directory owns keeps its password there), and removes its remembered sign-ins, API tokens and OAuth clients.'),
+        echo '<div class="card-footer">' . $modal . '</div>';
+        echo '</div>';
+    }
+    /**
+     * The dialog that asks before an answer is sent.
+     *
+     * @param string $what    Approve or Unlink, for the ids
+     * @param string $title   the title
+     * @param string $body    the text
+     * @param string $confirm the label of the button that sends
+     * @param string $class   the class of that button
+     * @param string $props   where that button sends to
+     *
+     * @return string
+     */
+    private function _modal($what, $title, $body, $confirm, $class, $props)
+    {
+        return \FOG\Base\FOGPage::makeModal(
+            'oidcLink' . $what . 'Modal',
+            '<h4 class="modal-title">' . $title . '</h4>',
+            $body,
             \FOG\Base\FOGPage::makeButton(
-                'oidcLinkApproveCancel',
+                'oidcLink' . $what . 'Cancel',
                 _('Cancel'),
                 'btn btn-outline-secondary float-start',
                 'type="button" data-bs-dismiss="modal"'
             )
             . \FOG\Base\FOGPage::makeButton(
-                'oidcLinkApproveConfirm',
-                _('Approve'),
-                'btn btn-primary float-end',
+                'oidcLink' . $what . 'Confirm',
+                $confirm,
+                $class,
                 $props
             )
         );
-        echo '</div>';
-        echo '</div>';
     }
     /**
-     * Applies an approval or a dismissal posted from the tab.
+     * Applies an answer posted from the tab.
      *
      * @param mixed $arguments The arguments to change.
      *
@@ -195,30 +301,42 @@ class AddOIDCUserTab extends \FOG\Base\Hook
         self::checkAuthAndCSRF();
         try {
             OIDCLinkRequest::assertFullAccess();
-            $approve = isset($_POST['approvelink']);
-            if (!$approve && !isset($_POST['dismisslink'])) {
+            $answers = [
+                'approvelink' => [
+                    OIDCLinkRequest::class,
+                    'approve',
+                    _('The identity is linked. The person can now sign in with the identity provider.')
+                ],
+                'dismisslink' => [
+                    OIDCLinkRequest::class,
+                    'dismiss',
+                    _('The request is dismissed.')
+                ],
+                'unlinkidentity' => [
+                    OIDCIdentity::class,
+                    'unlink',
+                    _('The identity is unlinked.')
+                ]
+            ];
+            $chosen = array_values(array_intersect_key($answers, $_POST));
+            if (1 !== count($chosen)) {
                 throw new \Exception(_('Nothing was selected'));
             }
-            $request = new OIDCLinkRequest(
-                (int)filter_input(INPUT_POST, 'request', FILTER_VALIDATE_INT)
+            list($class, $method, $msg) = $chosen[0];
+            $item = new $class(
+                (int)filter_input(INPUT_POST, 'linkid', FILTER_VALIDATE_INT)
             );
             // The page of one account must not answer for another.
-            if (!$request->isValid()
-                || (int)$request->get('userId') !== (int)$arguments['User']->get('id')
+            if (!$item->isValid()
+                || (int)$item->get('userId') !== (int)$arguments['User']->get('id')
             ) {
-                throw new \Exception(_('The request no longer exists'));
+                throw new \Exception(_('The request or the link no longer exists'));
             }
-            if ($approve) {
-                $request->approve();
-                $msg = _('The identity is linked. The person can now sign in with the identity provider.');
-            } else {
-                $request->dismiss();
-                $msg = _('The request is dismissed.');
-            }
+            $item->$method();
             $arguments['msg'] = json_encode(
                 [
                     'msg' => $msg,
-                    'title' => _('Sign-in Link Request')
+                    'title' => _('Identity Provider Link')
                 ]
             );
         } catch (\Exception $e) {
@@ -229,7 +347,7 @@ class AddOIDCUserTab extends \FOG\Base\Hook
             $arguments['msg'] = json_encode(
                 [
                     'error' => $e->getMessage(),
-                    'title' => _('Sign-in Link Request Fail')
+                    'title' => _('Identity Provider Link Fail')
                 ]
             );
         }

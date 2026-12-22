@@ -309,6 +309,21 @@ namespace FOG\Items {
          */
         public static $lastCall = [];
         /**
+         * What applyUpdates() reports as the error.
+         *
+         * @var string|null
+         */
+        public static $error = null;
+        /**
+         * Runs nothing and reports $error.
+         *
+         * @return array
+         */
+        public static function applyUpdates(...$args)
+        {
+            return ['applied' => 0, 'error' => self::$error];
+        }
+        /**
          * Records the call and returns a placeholder.
          *
          * @return string

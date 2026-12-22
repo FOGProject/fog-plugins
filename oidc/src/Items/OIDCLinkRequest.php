@@ -31,17 +31,6 @@ namespace FOG\Plugins\OIDC\Items;
 class OIDCLinkRequest extends \FOG\Base\FOGController
 {
     /**
-     * The bcrypt cost of a password that approve() sets.
-     *
-     * A cost slows down guesses, and nobody can guess 64 random characters.
-     * Core stores every typed password with a higher cost, so the cost also
-     * tells the accounts whose password nobody knows from the others. See
-     * _assertLocalAdminRemains().
-     *
-     * @var int
-     */
-    const REPLACED_COST = 4;
-    /**
      * The request table.
      *
      * @var string
@@ -71,6 +60,18 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
         'subject',
         'userId'
     ];
+    /**
+     * Whether the table exists.
+     *
+     * It does not between an update of the plugin files and the database
+     * update. Until then nothing can be recorded, and everything else works.
+     *
+     * @return bool
+     */
+    public static function hasTable()
+    {
+        return \FOG\Db\DatabaseManager::getColumns('oidcLinkRequest', 'olrID') > 0;
+    }
     /**
      * Records a request. A repeat updates the row of the identity.
      *
@@ -116,6 +117,9 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      */
     public static function forget($providerId, $subject)
     {
+        if (!self::hasTable()) {
+            return;
+        }
         self::$DB->query(
             'DELETE FROM `oidcLinkRequest` '
             . 'WHERE `olrProviderID` = :provider AND `olrSubject` = :subject',
@@ -133,7 +137,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
     public static function forgetIdentities(array $identityIds)
     {
         $ids = array_filter(array_map('intval', $identityIds));
-        if (count($ids) < 1) {
+        if (count($ids) < 1 || !self::hasTable()) {
             return;
         }
         self::$DB->query(
@@ -150,12 +154,16 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      *
      * @param int $userId the FOG account
      *
-     * @return array rows of id, provider, name, subject and createdTime
+     * @return array rows of id, provider, issuer, name, subject, createdTime
      */
     public static function forUser($userId)
     {
-        return self::_rows(
+        if (!self::hasTable()) {
+            return [];
+        }
+        return self::readRows(
             'SELECT `olrID` AS `id`, `opName` AS `provider`, '
+            . '`opIssuer` AS `issuer`, '
             . '`olrName` AS `name`, `olrSubject` AS `subject`, '
             . '`olrCreatedTime` AS `createdTime` '
             . 'FROM `oidcLinkRequest` '
@@ -174,9 +182,11 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      * open now. An account that somebody signed in to with its password can
      * have one, so its approval is refused.
      *
-     * An account of a directory (authsource is not empty) has no usable
-     * password in FOG. It keeps the stored value, and the refusal does not
-     * apply to it.
+     * A local account becomes an account of this plugin, like one that the
+     * provider created: core then refuses its FOG password, and the last
+     * administrator guards of core count it as such. "Return To Local Login"
+     * on the user page takes that back. An account that already has an
+     * authsource keeps it, and the refusal above does not apply to it.
      *
      * @throws \Exception with the reason when the link is refused
      * @return void
@@ -207,29 +217,24 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             );
         }
         $isLocal = '' === trim((string)$user->get('authsource'));
-        $locked = $isLocal && method_exists(\FOG\Auth\Authorization::class, 'lockAdminGuard');
-        if ($locked) {
-            \FOG\Auth\Authorization::lockAdminGuard();
-        }
-        try {
-            if ($isLocal) {
-                self::_assertNeverUsedPassword($userId);
-                self::_assertLocalAdminRemains($userId);
-            }
-            self::_transaction(
-                function () use ($user, $isLocal) {
-                    $this->_linkAndEndCredentials($user, $isLocal);
+        self::underAdminLock(
+            function () use ($user, $userId, $isLocal) {
+                if ($isLocal) {
+                    self::_assertNeverUsedPassword($userId);
+                    self::_assertLocalAdminRemains($userId);
                 }
-            );
-        } finally {
-            if ($locked) {
-                \FOG\Auth\Authorization::unlockAdminGuard();
+                self::inTransaction(
+                    function () use ($user, $isLocal) {
+                        $this->_linkAndEndCredentials($user, $isLocal);
+                    }
+                );
             }
-        }
+        );
         self::audit(
             'oidc.link.approved',
             $user,
             $provider,
+            (string)$this->get('name'),
             (string)$this->get('subject')
         );
     }
@@ -247,6 +252,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             'oidc.link.dismissed',
             new \FOG\Items\User((int)$this->get('userId')),
             new OIDC((int)$this->get('providerId')),
+            (string)$this->get('name'),
             (string)$this->get('subject')
         );
     }
@@ -258,7 +264,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      */
     public static function assertFullAccess()
     {
-        $refusal = _('Only a user with full access can approve or dismiss a sign-in link request.');
+        $refusal = _('Only a user with full access can change how an account is linked to an identity provider.');
         if (method_exists(\FOG\Auth\Authorization::class, 'assertPermission')) {
             // Also writes the refusal to the audit log.
             \FOG\Auth\Authorization::assertPermission('*', $refusal);
@@ -273,12 +279,13 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      * @param string $type     the audit type
      * @param User   $user     the FOG account
      * @param OIDC   $provider the provider
+     * @param string $name     the username claim
      * @param string $subject  the sub claim
      * @param string $actor    who did it, when that is not the signed-in user
      *
      * @return void
      */
-    public static function audit($type, $user, $provider, $subject, $actor = '')
+    public static function audit($type, $user, $provider, $name, $subject, $actor = '')
     {
         $row = [
             'type' => $type,
@@ -286,10 +293,15 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             'subjectID' => (int)$user->get('id'),
             'subjectLabel' => (string)$user->get('name'),
             'renderable' => 1,
-            'text' => sprintf(
-                'provider=%s subject=%s',
-                (string)$provider->get('name'),
-                $subject
+            // JSON quotes the values, because the provider chooses two of
+            // them and one could look like the next field.
+            'text' => json_encode(
+                [
+                    'provider' => (string)$provider->get('name'),
+                    'name' => $name,
+                    'subject' => $subject
+                ],
+                JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE
             )
         ];
         if ('' !== $actor) {
@@ -301,7 +313,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      * Writes the link and ends the credentials. Runs in one transaction.
      *
      * @param User $user    the FOG account
-     * @param bool $isLocal whether FOG owns the password of the account
+     * @param bool $isLocal whether the account signs in with a FOG password
      *
      * @throws \Exception when a credential is left
      * @return void
@@ -316,11 +328,11 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             $userId
         );
         if ($isLocal) {
-            $user->set(
-                'password',
-                \FOG\Items\User::generateHash(self::getToken(64), self::REPLACED_COST),
-                true
-            );
+            // The random password matters after "Return To Local Login": the
+            // old one must not work again.
+            $user
+                ->set('authsource', OIDC::AUTH_SOURCE)
+                ->set('password', self::getToken(64));
         }
         // A new value, not an empty one: core finds an account by its token.
         $user->set('token', self::createSecToken());
@@ -328,20 +340,20 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
             throw new \Exception(_('The account could not be updated'));
         }
         $bind = ['user' => $userId];
-        foreach (self::_rows('SELECT `atID` FROM `apiTokens` WHERE `atUserID` = :user', $bind) as $row) {
+        foreach (self::readRows('SELECT `atID` FROM `apiTokens` WHERE `atUserID` = :user', $bind) as $row) {
             (new \FOG\Items\APIToken((int)$row['atID']))->revoke();
         }
         // FOG 1.6 has no OAuth clients.
         $clients = '\FOG\Items\OAuthClient';
         if (class_exists($clients)) {
-            foreach (self::_rows('SELECT `ocID` FROM `oauthClients` WHERE `ocUserID` = :user', $bind) as $row) {
+            foreach (self::readRows('SELECT `ocID` FROM `oauthClients` WHERE `ocUserID` = :user', $bind) as $row) {
                 if (!(new $clients((int)$row['ocID']))->revoke()) {
                     throw new \Exception(_('The credentials of the account could not be removed'));
                 }
             }
         }
         self::$DB->query('DELETE FROM `userAuths` WHERE `uaUserID` = :user', [], $bind);
-        $left = self::_rows(
+        $left = self::readRows(
             'SELECT (SELECT COUNT(*) FROM `apiTokens` WHERE `atUserID` = :user1) '
             . '+ (SELECT COUNT(*) FROM `userAuths` WHERE `uaUserID` = :user2) AS `total`',
             ['user1' => $userId, 'user2' => $userId]
@@ -363,7 +375,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      */
     private static function _assertNeverUsedPassword($userId)
     {
-        $rows = self::_rows(
+        $rows = self::readRows(
             'SELECT (SELECT COUNT(*) FROM `auditLog` '
             . 'WHERE `alType` = :type AND `alSubjectType` = \'user\' '
             . 'AND `alSubjectID` = :user1 '
@@ -380,9 +392,9 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
     /**
      * Refuses to take the password of the last local administrator.
      *
-     * Core counts an administrator as local when authsource is empty. An
-     * account that an earlier approval gave a random password still looks
-     * local, so those accounts are named to core as not local.
+     * An API-only administrator cannot sign in, so it does not count. If no
+     * local administrator can sign in now, that has nothing left to protect,
+     * and the plain rule of core applies.
      *
      * @param int $userId the FOG account
      *
@@ -391,25 +403,34 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      */
     private static function _assertLocalAdminRemains($userId)
     {
-        $replaced = [];
-        $rows = self::_rows(
-            'SELECT `uId` FROM `users` WHERE `uAuthSource` = \'\' '
-            . 'AND `uPass` LIKE :marker',
-            ['marker' => sprintf('$2y$%02d$%%', self::REPLACED_COST)]
-        );
-        foreach ($rows as $row) {
-            $replaced[(int)$row['uId']] = OIDC::AUTH_SOURCE;
+        $change = ['authSources' => [$userId => OIDC::AUTH_SOURCE]];
+        if (\FOG\Auth\Authorization::localAdminExists(['interactiveOnly' => true])) {
+            $change['interactiveOnly'] = true;
         }
-        if (count($replaced) > 0
-            && !\FOG\Auth\Authorization::localAdminExists(['authSources' => $replaced])
-        ) {
-            // No local administrator has a usable password now. There is
-            // nothing left to protect, which is also what core decides.
-            return;
+        \FOG\Auth\Authorization::assertLocalAdminRemains($change);
+    }
+    /**
+     * Runs the work while no other request can change an administrator.
+     *
+     * FOG 1.6 has no such lock.
+     *
+     * @param callable $work the checks and the writes
+     *
+     * @return void
+     */
+    public static function underAdminLock(callable $work)
+    {
+        $locks = method_exists(\FOG\Auth\Authorization::class, 'lockAdminGuard');
+        if ($locks) {
+            \FOG\Auth\Authorization::lockAdminGuard();
         }
-        \FOG\Auth\Authorization::assertLocalAdminRemains(
-            ['authSources' => $replaced + [$userId => OIDC::AUTH_SOURCE]]
-        );
+        try {
+            $work();
+        } finally {
+            if ($locks) {
+                \FOG\Auth\Authorization::unlockAdminGuard();
+            }
+        }
     }
     /**
      * Runs a read and returns its rows.
@@ -420,7 +441,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      * @throws \Exception when the database cannot answer
      * @return array
      */
-    private static function _rows($sql, array $binds)
+    public static function readRows($sql, array $binds)
     {
         $rows = self::$DB->query($sql, [], $binds)->fetch('', 'fetch_all')->get();
         // PDODB reports a failed query as false.
@@ -437,7 +458,7 @@ class OIDCLinkRequest extends \FOG\Base\FOGController
      * @throws \Throwable what the work threw
      * @return void
      */
-    private static function _transaction(callable $work)
+    public static function inTransaction(callable $work)
     {
         if (method_exists(self::$DB, 'transaction')) {
             self::$DB->transaction($work);

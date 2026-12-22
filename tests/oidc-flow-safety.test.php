@@ -411,7 +411,8 @@ $routeSrc = (string)file_get_contents(
     $root . '/oidc/src/Hooks/AddOIDCRoutes.php'
 );
 foreach (['/ext/oidc/start', '/ext/oidc/callback', '/ext/oidc/link'] as $path) {
-    if (false === strpos($routeSrc, "'path' => '$path'")) {
+    $spelled = '/ext/oidc/link' === $path ? "'/' . OIDC::LINK_PATH" : "'$path'";
+    if (false === strpos($routeSrc, "'path' => $spelled")) {
         fail("the route $path is no longer registered");
     }
 }

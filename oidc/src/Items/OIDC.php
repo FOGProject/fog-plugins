@@ -47,6 +47,14 @@ class OIDC extends \FOG\Base\FOGController
      */
     const CALLBACK_PATH = '/ext/oidc/callback';
     /**
+     * The route that asks for the FOG password of an account.
+     *
+     * Without a slash in front, because webrootBase() ends with one.
+     *
+     * @var string
+     */
+    const LINK_PATH = 'ext/oidc/link';
+    /**
      * The scope every provider must be asked for.
      *
      * Without it the provider runs a plain OAuth 2 authorization and returns

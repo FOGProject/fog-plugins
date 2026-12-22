@@ -97,7 +97,7 @@ class AddOIDCRoutes extends \FOG\Base\Hook
         $arguments['routes'][] = [
             'name' => 'oidcLink',
             'method' => 'GET|POST',
-            'path' => '/ext/oidc/link',
+            'path' => '/' . OIDC::LINK_PATH,
             'handler' => ['OIDCFlow', 'link'],
             'auth' => 'public'
         ];

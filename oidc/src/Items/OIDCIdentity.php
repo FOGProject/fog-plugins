@@ -76,6 +76,22 @@ class OIDCIdentity extends \FOG\Base\FOGController
         'userId'
     ];
     /**
+     * Whether a VARCHAR(255) utf8 column holds this text unchanged.
+     *
+     * Core clears sql_mode, so MySQL cuts a text that does not fit and does
+     * not say so: at 255 characters, or at the first 4-byte character. The
+     * cut text can be the name or the subject of somebody else.
+     *
+     * @param string $text the text
+     *
+     * @return bool
+     */
+    public static function isStorable($text)
+    {
+        return trim((string)$text) === (string)$text
+            && 1 === preg_match('/^[\x{0}-\x{FFFF}]{1,255}$/Du', (string)$text);
+    }
+    /**
      * The user a provider's subject is linked to, if any.
      *
      * Raw bound SQL rather than Route::getIds(), and that is deliberate:
@@ -91,15 +107,23 @@ class OIDCIdentity extends \FOG\Base\FOGController
      * no correct guess between them, and picking one would be picking whose
      * account a stranger signs into.
      *
+     * The column compares without case, and two subjects that differ in case
+     * are two people. So PHP compares the stored subject again.
+     *
      * @param int    $providerId the provider the subject came from
      * @param string $subject    the sub claim
      *
-     * @throws Exception
+     * @throws Exception also when the column cannot hold the subject
      * @return int the user id, or 0
      */
     public static function userIdFor($providerId, $subject)
     {
-        $sql = 'SELECT DISTINCT `oiUserID` FROM `oidcIdentity` '
+        if (!self::isStorable($subject)) {
+            throw new \Exception(
+                _('The identity provider sent a subject that FOG cannot store')
+            );
+        }
+        $sql = 'SELECT DISTINCT `oiUserID`, `oiSubject` FROM `oidcIdentity` '
             . 'WHERE `oiProviderID` = :provider AND `oiSubject` = :subject';
         $rows = self::$DB
             ->query(
@@ -111,6 +135,9 @@ class OIDCIdentity extends \FOG\Base\FOGController
             ->get();
         $ids = [];
         foreach ((array)$rows as $row) {
+            if (($row['oiSubject'] ?? null) !== (string)$subject) {
+                continue;
+            }
             $id = (int)($row['oiUserID'] ?? 0);
             if ($id > 0) {
                 $ids[$id] = $id;
@@ -160,5 +187,102 @@ class OIDCIdentity extends \FOG\Base\FOGController
             }
         }
         OIDCLinkRequest::forget($providerId, $subject);
+    }
+    /**
+     * The identities that are linked to one FOG account.
+     *
+     * @param int $userId the FOG account
+     *
+     * @return array rows of id, provider, issuer, name, subject, createdTime
+     */
+    public static function forUser($userId)
+    {
+        return OIDCLinkRequest::readRows(
+            'SELECT `oiID` AS `id`, `opName` AS `provider`, '
+            . '`opIssuer` AS `issuer`, `oiName` AS `name`, '
+            . '`oiSubject` AS `subject`, `oiCreatedTime` AS `createdTime` '
+            . 'FROM `oidcIdentity` '
+            . 'INNER JOIN `OIDCProviders` ON `opID` = `oiProviderID` '
+            . 'WHERE `oiUserID` = :user ORDER BY `oiID`',
+            ['user' => (int)$userId]
+        );
+    }
+    /**
+     * Deletes the link, on the word of an administrator.
+     *
+     * @throws \Exception with the reason when it is refused
+     * @return void
+     */
+    public function unlink()
+    {
+        OIDCLinkRequest::assertFullAccess();
+        OIDCLinkRequest::underAdminLock(
+            function () {
+                self::_assertAdminRemains((int)$this->get('id'));
+                self::$DB->query(
+                    'DELETE FROM `oidcIdentity` WHERE `oiID` = :id',
+                    [],
+                    ['id' => (int)$this->get('id')]
+                );
+                if (self::$DB->error) {
+                    throw new \Exception(_('The link could not be removed'));
+                }
+            }
+        );
+        OIDCLinkRequest::audit(
+            'oidc.link.removed',
+            new \FOG\Items\User((int)$this->get('userId')),
+            new OIDC((int)$this->get('providerId')),
+            (string)$this->get('name'),
+            (string)$this->get('subject')
+        );
+    }
+    /**
+     * Refuses to delete the link that the last administrator signs in with.
+     *
+     * An install that has no administrator who can sign in has nothing left
+     * to protect. Core decides that the same way.
+     *
+     * @param int $identityId the link that goes
+     *
+     * @throws \Exception when no administrator could sign in afterward
+     * @return void
+     */
+    private static function _assertAdminRemains($identityId)
+    {
+        $remains = static function ($without) {
+            return \FOG\Auth\Authorization::adminExistsGiven(
+                [
+                    'interactiveOnly' => true,
+                    'excludeUsers' => self::_usersWithoutLink($without)
+                ]
+            );
+        };
+        if ($remains(0) && !$remains($identityId)) {
+            throw new \Exception(
+                _('This would leave no administrator who can sign in to FOG. Give an administrator a FOG password first.')
+            );
+        }
+    }
+    /**
+     * The accounts that only a provider signs in and that no provider can.
+     *
+     * @param int $without a link to leave out, or 0
+     *
+     * @return array user ids
+     */
+    private static function _usersWithoutLink($without)
+    {
+        return array_column(
+            OIDCLinkRequest::readRows(
+                'SELECT `uId` AS `id` FROM `users` '
+                . 'WHERE `uAuthSource` = :source AND `uId` NOT IN ('
+                . 'SELECT `oiUserID` FROM `oidcIdentity` '
+                . 'INNER JOIN `OIDCProviders` ON `opID` = `oiProviderID` '
+                . "WHERE `opEnabled` = '1' AND `oiID` <> :without)",
+                ['source' => OIDC::AUTH_SOURCE, 'without' => (int)$without]
+            ),
+            'id'
+        );
     }
 }

@@ -11,7 +11,11 @@
  *     links the identity, and it does so once;
  *   - a user with full access can approve the link instead. The approval ends
  *     the credentials of the account, and is refused where it cannot;
- *   - every other sign-in is what it was;
+ *   - an account that the provider creates never touches one that exists;
+ *   - a user with full access can unlink an identity, but not the one that
+ *     the last administrator signs in with;
+ *   - every other sign-in is what it was, also while the new table is
+ *     missing;
  *   - FOG 1.6, which has fewer of the core helpers, behaves the same.
  *
  * Usage: php tests/oidc-first-sign-in-needs-proof.test.php
@@ -25,6 +29,8 @@ namespace FOG\Base {
         public static $DB;
         public static $FOGUser;
         public static $reqmethod = 'GET';
+        public static $EventManager;
+        public static $HookManager;
         public static $message = '';
         public static function setMessage($text, $title = '', $type = '')
         {
@@ -98,6 +104,10 @@ namespace FOG\Plugins\OIDC\Util {
     function session_write_close()
     {
     }
+    function session_regenerate_id($delete)
+    {
+        $GLOBALS['regenerated'][] = [$delete, $_SESSION];
+    }
     function error_log($line)
     {
     }
@@ -121,7 +131,8 @@ namespace {
         [
             'Items/OIDC', 'Items/OIDCIdentity', 'Items/OIDCLinkRequest',
             'Items/OIDCUserGrant', 'Util/OIDCFlow', 'Hooks/AddOIDCUserTab',
-            'Hooks/OIDCDeleteMassItems'
+            'Hooks/OIDCDeleteMassItems', 'Managers/OIDCManager',
+            'Managers/OIDCLinkRequestManager'
         ] as $file
     ) {
         require $root . "/oidc/src/$file.php";
@@ -148,9 +159,19 @@ namespace {
         }
     }
 
-    /** Core's User over an array of rows. */
+    /** Core's refusal of a plain insert. */
+    class ProofDuplicate extends \Exception
+    {
+    }
+    class_alias('ProofDuplicate', 'FOG\Exception\DuplicateKey');
+
+    /** Core's User over an array of rows, with the unique name of MySQL. */
     class ProofUser extends FOGController
     {
+        /** What another request does just before an insert. */
+        public static $before;
+        /** Whether the current save() is a plain insert. */
+        protected $plain = false;
         public static $rows = [];
         public static $sessions = [];
         public static $attempts = [];
@@ -173,10 +194,37 @@ namespace {
         }
         public function save()
         {
-            $id = (int)($this->data['id'] ?? 0) ?: 900 + count(self::$rows);
-            $this->data['id'] = $id;
-            self::$rows[$id] = $this->data;
+            if ((int)($this->data['id'] ?? 0) < 1) {
+                $this->data['id'] = self::insert($this->data, $this->plain);
+            }
+            self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data;
             return true;
+        }
+        /** MySQL without a strict sql_mode. */
+        public static function cut($name)
+        {
+            if (isset($GLOBALS['storesAs'])) {
+                return $GLOBALS['storesAs'];
+            }
+            return mb_substr(preg_replace('/[\x{10000}-\x{10FFFF}].*$/su', '', $name), 0, 255);
+        }
+        /** Returns the id, or 0 for a name that is refused. */
+        public static function insert(array $data, $plain)
+        {
+            if (self::$before) {
+                (self::$before)();
+            }
+            foreach (self::$rows as $id => $row) {
+                if (0 === strcasecmp($row['name'], self::cut($data['name']))) {
+                    if ($plain) {
+                        throw new ProofDuplicate();
+                    }
+                    return $id;
+                }
+            }
+            $id = 900 + count(self::$rows);
+            self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data;
+            return $id;
         }
         public function isAPIOnly()
         {
@@ -202,7 +250,75 @@ namespace {
             $_SESSION['FOG_USER'] = $this->get('id');
         }
     }
-    class_alias('ProofUser', 'FOG\Items\User');
+    /** The current core can also insert only. */
+    class ProofNewUser extends ProofUser
+    {
+        public function plainInsert($on = true)
+        {
+            $this->plain = $on;
+            return $this;
+        }
+    }
+    class_alias($old ? 'ProofUser' : 'ProofNewUser', 'FOG\Items\User');
+
+    /** Core's catch-all site, for FOG 1.6. */
+    class ProofSites
+    {
+        public static $joined = [];
+        public static function sitesInUse()
+        {
+            return false;
+        }
+        public static function joinCatchAll($id)
+        {
+            self::$joined[] = $id;
+        }
+    }
+    class_alias('ProofSites', 'FOG\Auth\SiteScope');
+
+    /** Core's look at the columns: whether the database was updated. */
+    class ProofColumns
+    {
+        public static $exists = 1;
+        public static function getColumns($table, $column)
+        {
+            return 'oidcLinkRequest' === $table && 'olrID' === $column ? self::$exists : 0;
+        }
+    }
+    class_alias('ProofColumns', 'FOG\Db\DatabaseManager');
+
+    /** Core's event and hook managers. */
+    class ProofListeners
+    {
+        public static $heard = [];
+        public function notify($event, $data)
+        {
+            self::$heard[] = ['event', $event, $data['Failure']];
+        }
+        public function processEvent($event, $data)
+        {
+            self::$heard[] = ['hook', $event, $data['username']];
+        }
+    }
+    FOGBase::$EventManager = FOGBase::$HookManager = new ProofListeners();
+
+    /** Core's page helpers. */
+    class ProofPage
+    {
+        public static function makeTabUpdateURL($tab, $id)
+        {
+            return "?tab=$tab&id=$id";
+        }
+        public static function makeButton($id, $text, $class, $props = '')
+        {
+            return "<button id=\"$id\" class=\"$class\" $props>$text</button>";
+        }
+        public static function makeModal($id, $header, $body, $footer)
+        {
+            return "<div id=\"$id\">$header$body$footer</div>";
+        }
+    }
+    class_alias('ProofPage', 'FOG\Base\FOGPage');
 
     /** Core's CSRF check. */
     class ProofCSRF
@@ -223,9 +339,11 @@ namespace {
     {
         const LOGIN = 'auth.login';
         public static $rows = [];
+        public static $texts = [];
         public static function record(array $row)
         {
             self::$rows[] = $row['type'];
+            self::$texts[] = $row['text'];
         }
     }
     class_alias('ProofAudit', 'FOG\Audit\Audit');
@@ -242,10 +360,19 @@ namespace {
         }
         public static function localAdminExists($changes = [])
         {
-            foreach (self::$admins as $id) {
-                if ('' === ($changes['authSources'][$id] ?? '')) {
-                    return true;
+            return self::adminExistsGiven($changes + ['localOnly' => true]);
+        }
+        public static function adminExistsGiven($changes = [])
+        {
+            foreach (array_diff(self::$admins, $changes['excludeUsers'] ?? []) as $id) {
+                $row = ProofUser::$rows[$id];
+                if (!empty($changes['localOnly']) && '' !== ($changes['authSources'][$id] ?? $row['authsource'])) {
+                    continue;
                 }
+                if (!empty($changes['interactiveOnly']) && '1' === $row['apionly']) {
+                    continue;
+                }
+                return true;
             }
             return false;
         }
@@ -317,6 +444,10 @@ namespace {
     {
         public static $throwOnQueryError = false;
         public $error = false;
+        public $errorCode = 0;
+        /** The rows that a ROLLBACK puts back. */
+        public $before = [];
+        private $_inserted = 0;
         public $requests = [];
         public $remembered = [];
         public $tokens = [];
@@ -336,23 +467,63 @@ namespace {
                 $this->requests[$bind['provider'] . '|' . $bind['subject']] = $bind;
             } elseif ($has('DELETE FROM `oidcLinkRequest`')) {
                 unset($this->requests[$bind['provider'] . '|' . $bind['subject']]);
-            } elseif ($has('FROM `oidcIdentity`') && $has('SELECT DISTINCT')) {
+            } elseif ($has('INSERT INTO `users`')) {
+                try {
+                    $this->_inserted = ProofUser::insert(
+                        ['name' => $bind['name'], 'password' => $bind['pass'], 'authsource' => $bind['source']],
+                        true
+                    );
+                } catch (ProofDuplicate $e) {
+                    $this->errorCode = 1062;
+                    throw new \PDOException('duplicate');
+                }
+            } elseif ($has('SELECT `uName`')) {
+                $this->_rows[] = ['name' => ProofUser::$rows[$bind['id']]['name']];
+            } elseif ($has('`uAuthSource` = :source')) {
+                // The accounts of the provider that no other link opens.
+                $open = [];
+                foreach (FOGController::$saved as $i => $saved) {
+                    if (OIDCIdentity::class === $saved[0]
+                        && $i + 1 !== $bind['without']
+                        && '1' === FOGController::$stored[OIDC::class][$saved[1]['providerId']]['enabled']
+                    ) {
+                        $open[] = $saved[1]['userId'];
+                    }
+                }
+                foreach (ProofUser::$rows as $id => $row) {
+                    if ($bind['source'] === $row['authsource'] && !in_array($id, $open, true)) {
+                        $this->_rows[] = ['id' => $id];
+                    }
+                }
+            } elseif ($has('DELETE FROM `oidcIdentity`')) {
+                unset(FOGController::$saved[$bind['id'] - 1]);
+            } elseif ($has('FROM `oidcIdentity`') && $has('`oiSubject` = :subject')) {
                 foreach (FOGController::$saved as $saved) {
                     if (OIDCIdentity::class === $saved[0]
                         && $saved[1]['providerId'] === $bind['provider']
-                        && $saved[1]['subject'] === $bind['subject']
+                        && 0 === strcasecmp($saved[1]['subject'], $bind['subject'])
                     ) {
-                        $this->_rows[] = ['oiUserID' => $saved[1]['userId']];
+                        $this->_rows[] = ['oiUserID' => $saved[1]['userId'], 'oiSubject' => $saved[1]['subject']];
                     }
                 }
+            } elseif ($has('FROM `oidcIdentity`') && $has('AS `issuer`')) {
+                foreach (FOGController::$saved as $i => $saved) {
+                    if (OIDCIdentity::class === $saved[0] && $saved[1]['userId'] === $bind['user']) {
+                        $this->_rows[] = ['id' => $i + 1, 'provider' => 'Acme', 'issuer' => 'https://idp.example', 'createdTime' => 'now'] + $saved[1];
+                    }
+                }
+            } elseif ($has('FROM `oidcLinkRequest`') && $has('AS `issuer`')) {
+                foreach ($this->requests as $request) {
+                    if ($request['user'] === $bind['user']) {
+                        $this->_rows[] = ['id' => 7, 'provider' => 'Acme', 'issuer' => 'https://idp.example', 'createdTime' => 'now'] + $request;
+                    }
+                }
+            } elseif ('START TRANSACTION' === $sql) {
+                $this->before = [ProofUser::$rows, FOGController::$saved];
+            } elseif ('ROLLBACK' === $sql) {
+                list(ProofUser::$rows, FOGController::$saved) = $this->before;
             } elseif ($has('FROM `auditLog`')) {
                 $this->_rows[] = ['total' => count(array_intersect($this->logins, ['', 'password', 'unknown'])) + count($this->remembered)];
-            } elseif ($has('SELECT `uId`')) {
-                foreach (ProofUser::$rows as $row) {
-                    if (0 === strpos($row['password'] ?? '', rtrim($bind['marker'], '%'))) {
-                        $this->_rows[] = ['uId' => $row['id']];
-                    }
-                }
             } elseif ($has('SELECT `atID`')) {
                 foreach (array_keys($this->tokens) as $id) {
                     $this->_rows[] = ['atID' => $id];
@@ -367,6 +538,10 @@ namespace {
                 $this->_rows[] = ['total' => count($this->tokens) + count($this->remembered)];
             }
             return $this;
+        }
+        public function insertId()
+        {
+            return $this->_inserted;
         }
         public function fetch($type = '', $how = '')
         {
@@ -383,14 +558,14 @@ namespace {
     {
         public function transaction(callable $work)
         {
-            $this->log[] = 'START TRANSACTION';
+            $this->query('START TRANSACTION');
             try {
                 $work();
             } catch (\Throwable $e) {
-                $this->log[] = 'ROLLBACK';
+                $this->query('ROLLBACK');
                 throw $e;
             }
-            $this->log[] = 'COMMIT';
+            $this->query('COMMIT');
         }
     }
 
@@ -430,12 +605,15 @@ namespace {
             5 => ['id' => 5, 'name' => 'bob', 'typed' => ' bobs pass ', 'password' => '$2y$11$bob', 'token' => 'old'] + $account,
             6 => ['id' => 6, 'name' => 'eve', 'typed' => 'eves pass', 'password' => '$2y$11$eve', 'token' => 'old'] + $account
         ];
-        ProofUser::$sessions = ProofUser::$attempts = ProofAudit::$rows = [];
+        ProofUser::$sessions = ProofUser::$attempts = ProofAudit::$rows = ProofAudit::$texts = [];
+        ProofUser::$before = null;
+        ProofListeners::$heard = ProofSites::$joined = $GLOBALS['regenerated'] = [];
+        ProofColumns::$exists = 1;
         ProofOldAuthorization::$full = true;
         ProofOldAuthorization::$admins = [5, 6];
         ProofOldAuthorization::$locks = [];
         FOGBase::$DB = FOGController::$DB = $old ? new ProofDb() : new ProofNewDb();
-        FOGBase::$FOGUser = new ProofUser(6);
+        FOGBase::$FOGUser = new \FOG\Items\User(6);
         FOGBase::$message = '';
         $_SESSION = [];
         unset($GLOBALS['authenticatesAs']);
@@ -508,6 +686,10 @@ namespace {
      * 2. The password step.
      */
     $check('a wrong password asks again', $page === $post('wrong') && $untouched());
+    $check(
+        'and tells the listeners, as core does',
+        [['event', 'LoginFail', 'bob'], ['hook', 'LoginFail', 'bob']] === ProofListeners::$heard
+    );
     $check('and says so', '' !== $_SESSION[OIDCFlow::LINK_KEY]['error']);
     $check('the password of a different account is wrong', $page === $post('eves pass') && $untouched());
     $check('only the named account is tried', ['bob', 'bob'] === ProofUser::$attempts);
@@ -521,6 +703,8 @@ namespace {
     $check('as the account, with the source of this plugin', [['bob', 'oidc']] === ProofUser::$sessions);
     $check('the request is gone', [] === FOGBase::$DB->requests);
     $check('the link is audited', ['oidc.link.proved'] === ProofAudit::$rows);
+    $check('with the claimed name', ['{"provider":"Acme","name":"bob","subject":"sub-bob"}'] === ProofAudit::$texts);
+    $check('the session id is new, once, before the session is made', [[true, []]] === $GLOBALS['regenerated']);
     $check('the proof is used up', !isset($_SESSION[OIDCFlow::LINK_KEY]));
     $check('a replay of the POST is refused', $login === $post(' bobs pass ') && 1 === count(ProofUser::$sessions));
 
@@ -579,19 +763,74 @@ namespace {
     $check('with a link', 1 === count($links()));
     $check('jitProvision does not link an existing name', $page === $callback() && 1 === count($links()));
 
+    // Another request takes the name after the lookup and before the insert.
+    $reset(['jitProvision' => '1']);
+    ProofUser::$before = static function () {
+        ProofUser::$rows[8] = ['name' => 'New', 'password' => 'theirs', 'id' => 8] + ProofUser::$rows[5];
+        // The other request committed it.
+        FOGBase::$DB->before[0] = ProofUser::$rows;
+    };
+    $check('a name that was taken meanwhile is refused', $login === $callback('sub-new', 'new') && $untouched());
+    $check('with a reason', false !== strpos(FOGBase::$message, 'please start again'));
+    $check('and that account is unchanged', 'theirs' === ProofUser::$rows[8]['password'] && '' === ProofUser::$rows[8]['authsource'] && 3 === count(ProofUser::$rows));
+
+    $long = str_repeat('n', 255);
+    foreach (
+        [
+            'a 4-byte character' => "bob\u{1F600}",
+            'a name longer than the column' => $long . 'x',
+            'a space in front' => ' new',
+            'a space at the end' => 'new '
+        ] as $label => $claimed
+    ) {
+        $reset(['jitProvision' => '1']);
+        ProofUser::$rows[5]['name'] = false === strpos($claimed, 'n') ? 'bob' : $long;
+        $before = ProofUser::$rows;
+        $check("$label is refused", $login === $callback('sub-new', $claimed) && $untouched() && $before === ProofUser::$rows);
+        $check("$label: with a reason", false !== strpos(FOGBase::$message, 'cannot store'));
+    }
+    $reset(['jitProvision' => '1']);
+    $check('a name that fills the column is provisioned', $home === $callback('sub-new', $long));
+    $check('and joins the catch-all site', !$old || 1 === count(ProofSites::$joined));
+    $check('and is an account of this plugin', 'oidc' === end(ProofUser::$rows)['authsource']);
+
+    // The database stores a different name, for a reason nobody foresaw.
+    $reset(['jitProvision' => '1']);
+    $GLOBALS['storesAs'] = 'other';
+    $check('a different stored name is refused', $login === $callback('sub-new', 'new') && $untouched() && 2 === count(ProofUser::$rows));
+    unset($GLOBALS['storesAs']);
+
+    /*
+     * 3b. A subject is compared by byte.
+     */
+    $reset();
+    $callback();
+    $post(' bobs pass ');
+    $check('a subject that differs in case is a different identity', $page === $callback('SUB-BOB', 'bob') && 1 === count(ProofUser::$sessions));
+    foreach ([$long . 'x', "sub-bob\u{1F600}", 'sub-bob '] as $subject) {
+        $check('a subject that the column would change is refused', $login === $callback($subject, 'bob') && 1 === count(ProofUser::$sessions));
+    }
+    $code = 0;
+    try {
+        OIDCIdentity::link(1, $long . 'x', 'bob', 5);
+    } catch (\Exception $e) {
+        $code = 1;
+    }
+    $check('also where the link is made', 1 === $code && ['sub-bob=5'] === $links());
+
     /*
      * 4. The approval, through the hook that the user page calls.
      */
     global $node, $tab;
     $node = 'user';
     $tab = 'user-oidclinkrequest';
-    $answer = static function ($what, $userId = 5) {
+    $answer = static function ($what, $userId = 5, $id = 7) {
         $code = 202;
         $msg = '';
-        $GLOBALS['rawPost'] = ['request' => 7];
-        $_POST = ['request' => 7, $what => 1];
+        $GLOBALS['rawPost'] = ['linkid' => $id];
+        $_POST = ['linkid' => $id, $what => 1];
         (new \FOG\Plugins\OIDC\Hooks\AddOIDCUserTab())->editSuccess(
-            ['User' => new ProofUser($userId), 'code' => &$code, 'msg' => &$msg]
+            ['User' => new \FOG\Items\User($userId), 'code' => &$code, 'msg' => &$msg]
         );
         return $code;
     };
@@ -612,13 +851,15 @@ namespace {
     FOGBase::$DB->clients = [1 => 1];
     $check('full access approves', 202 === $answer('approvelink'));
     $check('the identity is linked', ['sub-bob=5'] === $links());
-    $check('the password is replaced', !password_verify(' bobs pass ', ProofUser::$rows[5]['password']) && 60 === strlen(ProofUser::$rows[5]['password']));
+    $check('the password is replaced', !in_array(ProofUser::$rows[5]['password'], ['', '$2y$11$bob'], true));
+    $check('the account is one of this plugin now', 'oidc' === ProofUser::$rows[5]['authsource']);
     $check('the token is replaced', !in_array(ProofUser::$rows[5]['token'], ['', 'old'], true));
     $check('the API tokens are gone', [] === FOGBase::$DB->tokens);
     $check('the OAuth clients are gone', $old || [] === FOGBase::$DB->clients);
     $check('the request is gone', [] === FOGBase::$DB->requests);
     $check('it ran in one transaction', in_array('COMMIT', FOGBase::$DB->log, true) && !in_array('ROLLBACK', FOGBase::$DB->log, true));
     $check('it is audited', ['oidc.link.approved'] === ProofAudit::$rows);
+    $check('with the claimed name', false !== strpos(ProofAudit::$texts[0], '"name":"bob"'));
     $check('the guard is unlocked again', $old || ['lock', 'unlock'] === ProofOldAuthorization::$locks);
     $check('the next sign-in goes through', $home === $callback() && [['bob', 'oidc']] === ProofUser::$sessions);
 
@@ -657,6 +898,7 @@ namespace {
     FOGBase::$DB->remembered = [1];
     $check('an account of a directory is approved', 202 === $answer('approvelink') && ['sub-bob=5'] === $links());
     $check('and keeps its stored password', '$2y$11$bob' === ProofUser::$rows[5]['password']);
+    $check('and its source', 'ldap' === ProofUser::$rows[5]['authsource']);
     $check('and loses its remembered sign-ins', [] === FOGBase::$DB->remembered);
 
     $reset();
@@ -664,8 +906,15 @@ namespace {
     $check('the last local administrator is refused', 400 === $answer('approvelink') && $unchanged());
     $reset();
     ProofOldAuthorization::$admins = [5, 6];
-    ProofUser::$rows[6]['password'] = ProofUser::generateHash('x', OIDCLinkRequest::REPLACED_COST);
-    $check('an administrator whose password was replaced does not count', 400 === $answer('approvelink') && $unchanged());
+    ProofUser::$rows[6]['authsource'] = 'oidc';
+    $check('an administrator that was approved before does not count', 400 === $answer('approvelink') && $unchanged());
+    $reset();
+    ProofUser::$rows[6]['apionly'] = '1';
+    $check('an API-only administrator does not count', 400 === $answer('approvelink') && $unchanged());
+    $reset();
+    ProofOldAuthorization::$admins = [6];
+    ProofUser::$rows[6]['apionly'] = '1';
+    $check('nor does it block an account that is no administrator', 202 === $answer('approvelink'));
 
     $reset();
     ProofUser::$rows[5]['name'] = 'robert';
@@ -679,6 +928,118 @@ namespace {
     FOGBase::$DB->remembered = [1];
     FOGBase::$DB->keepRemembered = true;
     $check('a credential that stays rolls the approval back', 400 === $answer('approvelink') && in_array('ROLLBACK', FOGBase::$DB->log, true));
+
+    /*
+     * 4b. Unlinking, from the same tab.
+     */
+    $link = static function ($subject, $userId) {
+        OIDCIdentity::link(1, $subject, 'name-' . $subject, $userId);
+        $id = count(FOGController::$saved);
+        FOGController::$stored[OIDCIdentity::class][$id] = ['id' => $id] + FOGController::$saved[$id - 1][1];
+        return $id;
+    };
+    $reset();
+    $id = $link('one', 5);
+    $check('full access unlinks', 202 === $answer('unlinkidentity', 5, $id) && [] === $links());
+    $check('it is audited', ['oidc.link.removed'] === ProofAudit::$rows && false !== strpos(ProofAudit::$texts[0], '"name":"name-one","subject":"one"'));
+    $check('under the lock', $old || ['lock', 'unlock'] === ProofOldAuthorization::$locks);
+
+    $reset();
+    $id = $link('one', 5);
+    ProofOldAuthorization::$full = false;
+    $check('anyone else is refused', 403 === $answer('unlinkidentity', 5, $id) && 1 === count($links()));
+    $code = 0;
+    try {
+        (new OIDCIdentity($id))->unlink();
+    } catch (\Exception $e) {
+        $code = $e->getCode();
+    }
+    $check('the model refuses too', 403 === $code && 1 === count($links()));
+    ProofOldAuthorization::$full = true;
+    $check('the page of a different account cannot unlink', 400 === $answer('unlinkidentity', 6, $id) && 1 === count($links()));
+
+    // bob is the only administrator, and signs in only with the provider.
+    $only = static function () use ($reset, $link) {
+        $reset();
+        ProofOldAuthorization::$admins = [5];
+        ProofUser::$rows[5]['authsource'] = 'oidc';
+        return $link('one', 5);
+    };
+    $id = $only();
+    $check('the last way in of the last administrator stays', 400 === $answer('unlinkidentity', 5, $id) && 1 === count($links()));
+    $id = $only();
+    $link('two', 5);
+    $check('a second identity lets the first one go', 202 === $answer('unlinkidentity', 5, $id) && ['two=5'] === $links());
+    $id = $only();
+    ProofOldAuthorization::$admins = [5, 6];
+    $check('a second administrator too', 202 === $answer('unlinkidentity', 5, $id));
+    $id = $only();
+    ProofOldAuthorization::$admins = [5, 6];
+    ProofUser::$rows[6]['apionly'] = '1';
+    $check('but not an API-only one', 400 === $answer('unlinkidentity', 5, $id));
+    $id = $only();
+    ProofOldAuthorization::$admins = [5, 6];
+    ProofUser::$rows[6]['authsource'] = 'oidc';
+    $check('nor one that has no identity', 400 === $answer('unlinkidentity', 5, $id));
+    $id = $only();
+    ProofUser::$rows[5]['authsource'] = '';
+    $check('an administrator with a FOG password can lose the link', 202 === $answer('unlinkidentity', 5, $id));
+
+    /*
+     * 4c. The tab.
+     */
+    $tabOf = static function () {
+        $tabs = [];
+        (new \FOG\Plugins\OIDC\Hooks\AddOIDCUserTab())->injectTabData(
+            ['obj' => new \FOG\Items\User(5), 'pluginsTabData' => &$tabs]
+        );
+        if ([] === $tabs) {
+            return '';
+        }
+        ob_start();
+        $tabs[0]['generator']();
+        return ob_get_clean();
+    };
+    $reset();
+    $check('no request and no identity: no tab', '' === $tabOf());
+    $link('<one>', 5);
+    $html = $tabOf();
+    $check('an identity shows the tab', false !== strpos($html, '&lt;one&gt;') && false === strpos($html, 'oidc-link-approve'));
+    $check('with the issuer', false !== strpos($html, 'https://idp.example'));
+    $check('and Unlink', 1 === substr_count($html, 'oidc-link-unlink'));
+    $callback();
+    $html = $tabOf();
+    $check('a request shows in the same tab', false !== strpos($html, 'oidc-link-approve') && false !== strpos($html, 'oidc-link-unlink'));
+    $check('the dialog counts the other identities', false !== strpos($html, 'sign in to this account: 1.'));
+    $check('and names the way back', false !== strpos($html, 'Return To Local Login'));
+    ProofOldAuthorization::$full = false;
+    $check('nobody else sees it', '' === $tabOf());
+
+    /*
+     * 4d. The files are new and the database is not.
+     */
+    $reset(['jitProvision' => '1']);
+    ProofColumns::$exists = 0;
+    $check('the user page has no requests', '' === $tabOf());
+    $link('one', 5);
+    $check('and still shows the identities', '' !== $tabOf());
+    $check('a new account is provisioned', $home === $callback('sub-new', 'new'));
+    $touched = array_filter(
+        FOGBase::$DB->log,
+        static function ($sql) {
+            return false !== strpos($sql, 'oidcLinkRequest');
+        }
+    );
+    $check('nothing reads or writes the missing table', [] === $touched);
+
+    // The last schema step creates the table. Core repeats a step that
+    // returns a text.
+    $steps = (new \FOG\Plugins\OIDC\Managers\OIDCManager())->schema();
+    $step = end($steps);
+    $check('a created table ends the step', !is_string($step()));
+    \FOG\Items\Schema::$error = 'refused';
+    $check('a failure does not', 'refused' === $step());
+    \FOG\Items\Schema::$error = null;
 
     /*
      * 5. Requests go with what they point at.
@@ -697,6 +1058,12 @@ namespace {
     $sql = (string)end(FOGBase::$DB->log);
     $check('with the identity', false !== strpos($sql, 'DELETE `oidcLinkRequest`') && false !== strpos($sql, 'IN (3)'));
 
+    ProofColumns::$exists = 0;
+    FOGBase::$DB->log = [];
+    $check('a missing table is left out of a delete', null === $removed('oidc') && null === $removed('user'));
+    $removed('oidcidentity');
+    $check('also for an identity', [] === FOGBase::$DB->log);
+
     /*
      * 6. The page.
      */
@@ -708,7 +1075,7 @@ namespace {
     $check('it carries the CSRF token', false !== strpos($html, 'name="_csrf" value="csrf"'));
     $check('it says what to do without a password', false !== strpos($html, 'No FOG password?'));
     $check('it escapes the provider name', false !== strpos($html, '&lt;Acme&gt;'));
-    $check('it does not show the subject', false === strpos($html, 'sub-bob'));
+    $check('it shows the subject', false !== strpos($html, 'Provider subject: sub-bob'));
 
     if (!$old) {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);
