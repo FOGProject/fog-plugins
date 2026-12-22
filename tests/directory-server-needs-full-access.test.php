@@ -74,7 +74,9 @@ namespace {
             }
             return 0;
         };
-        $fields = (new \ReflectionClass($item))->getDefaultProperties()['databaseFields'];
+        $defaults = (new \ReflectionClass($item))->getDefaultProperties();
+        $fields = $defaults['databaseFields'];
+        $check($item . ': a restore needs full access', true === ($defaults['restoreNeedsAll'] ?? null));
         unset($fields['id'], $fields['name'], $fields['description']);
         foreach ([false => 403, true => 0] as $full => $code) {
             DirectoryServerAuthorization::$full = (bool)$full;

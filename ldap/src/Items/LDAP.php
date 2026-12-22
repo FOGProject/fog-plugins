@@ -73,6 +73,13 @@ class LDAP extends \FOG\Base\FOGController
      */
     protected $databaseTable = 'LDAPServers';
     /**
+     * Only full access may add a row, so a restore from Recently Deleted
+     * needs it too. FOG 1.9 reads this.
+     *
+     * @var bool
+     */
+    protected $restoreNeedsAll = true;
+    /**
      * The LDAP table fields and common names
      *
      * @var array
