@@ -222,12 +222,26 @@ class WindowsKey extends \FOG\Base\FOGController
     /**
      * Destroy this particular object.
      *
+     * A core with one delete path (fogproject#3158) deletes the key by id
+     * through Route::deletemass(), and WindowsKeyDeleteMassItems removes
+     * the image links inside that delete, so Recently Deleted keeps a copy
+     * of them. An older core deletes the row directly, so this method keeps
+     * doing the cleanup there.
+     *
      * @param string $key the key to destroy for match
      *
      * @return bool
      */
     public function destroy($key = 'id')
     {
+        // key() maps a column name, such as wkID, to 'id', as core does.
+        $deferKey = $key ?: 'id';
+        if ('id' === $this->key($deferKey)
+            && method_exists(\FOG\Base\FOGController::class, 'destroysThroughDeleteMass')
+            && \FOG\Base\FOGController::destroysThroughDeleteMass('windowskey')
+        ) {
+            return parent::destroy($key);
+        }
         \FOG\Router\Route::deletemass(
             'windowskeyassociation',
             ['windowskeyID' => $this->get('id')]

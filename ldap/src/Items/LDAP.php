@@ -1122,12 +1122,27 @@ class LDAP extends \FOG\Base\FOGController
      *
      * Refs https://github.com/FOGProject/fogproject/issues/882
      *
+     * A core with one delete path (fogproject#3158) deletes the server by
+     * id through Route::deletemass(). LDAPDeleteMassItems then removes the
+     * groups and their mappings inside that delete, so Recently Deleted
+     * keeps a copy of them. Removing them here first would delete them
+     * before the copy is made. An older core deletes the row directly, so
+     * this method keeps doing the cleanup there.
+     *
      * @param string $key the key to destroy on
      *
      * @return bool
      */
     public function destroy($key = 'id')
     {
+        // key() maps a column name, such as lsID, to 'id', as core does.
+        $deferKey = $key ?: 'id';
+        if ('id' === $this->key($deferKey)
+            && method_exists(\FOG\Base\FOGController::class, 'destroysThroughDeleteMass')
+            && \FOG\Base\FOGController::destroysThroughDeleteMass('ldap')
+        ) {
+            return parent::destroy($key);
+        }
         $id = (int)$this->get('id');
         if ($id > 0) {
             /**

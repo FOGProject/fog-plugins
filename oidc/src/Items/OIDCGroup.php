@@ -208,12 +208,26 @@ class OIDCGroup extends \FOG\Base\FOGController
      * auto-increment id. The DELETEMASS_API hook covers the REST path, where
      * this method is never constructed at all.
      *
+     * A core with one delete path (fogproject#3158) deletes the group by
+     * id through Route::deletemass() on this path too, and the hook removes
+     * the associations inside that delete, so Recently Deleted keeps a copy
+     * of them. An older core deletes the row directly, so this method keeps
+     * doing the cleanup there.
+     *
      * @param string $key the key to destroy on
      *
      * @return bool
      */
     public function destroy($key = 'id')
     {
+        // key() maps a column name, such as ogID, to 'id', as core does.
+        $deferKey = $key ?: 'id';
+        if ('id' === $this->key($deferKey)
+            && method_exists(\FOG\Base\FOGController::class, 'destroysThroughDeleteMass')
+            && \FOG\Base\FOGController::destroysThroughDeleteMass('oidcgroup')
+        ) {
+            return parent::destroy($key);
+        }
         $id = (int)$this->get('id');
         if ($id > 0) {
             \FOG\Router\Route::deletemass(
