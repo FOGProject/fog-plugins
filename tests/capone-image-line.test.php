@@ -26,6 +26,12 @@ $root = dirname(__DIR__);
 require $root . '/tests/stubs/fog-stubs.php';
 require $root . '/capone/src/Util/CaponeTasking.php';
 
+// The generic test autoloader synthesizes missing Core classes. This test
+// needs StoragePaths to be absent until the resolver fixture is installed.
+foreach (spl_autoload_functions() as $autoload) {
+    spl_autoload_unregister($autoload);
+}
+
 /**
  * Image with the data accessors Capone reads, plus getOSFamily().
  */
@@ -168,6 +174,47 @@ check(
     count(explode('|', $without)) === 8,
     'the line has eight fields even when the family is empty'
 );
+
+// Add the resolver after the legacy assertions to exercise both Core versions.
+class CaponeLineStoragePaths
+{
+    public static $image;
+    public static $node;
+    public static $available = true;
+
+    public static function resolve($image, $node)
+    {
+        self::$image = $image;
+        self::$node = $node;
+        if (!self::$available) {
+            throw new \RuntimeException('The assigned storage pool is unavailable');
+        }
+        return ['path' => '/pool-b', 'ftppath' => '/separate-ftp'];
+    }
+}
+class_alias(CaponeLineStoragePaths::class, 'FOG\Util\StoragePaths');
+
+$image = new CaponeLineImageWithFamily();
+$assigned = \FOG\Plugins\Capone\Util\CaponeTasking::imageLine($image, $node, $types);
+check(
+    $assigned === 'win11|10|n|7|1|10.0.0.5:/pool-b|10.0.0.5|windows',
+    'the NFS handoff uses the selected pool and keeps the image folder relative'
+);
+check(
+    CaponeLineStoragePaths::$image === $image && CaponeLineStoragePaths::$node === $node,
+    'the resolver receives the image and the final storage node'
+);
+
+CaponeLineStoragePaths::$available = false;
+try {
+    \FOG\Plugins\Capone\Util\CaponeTasking::imageLine($image, $node, $types);
+    check(false, 'an unavailable pool refuses the image handoff');
+} catch (\RuntimeException $error) {
+    check(
+        $error->getMessage() === 'The assigned storage pool is unavailable',
+        'the resolver refusal reaches the listing caller'
+    );
+}
 
 if ($failures) {
     foreach ($failures as $f) {

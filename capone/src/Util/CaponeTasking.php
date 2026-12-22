@@ -13,6 +13,8 @@
 
 namespace FOG\Plugins\Capone\Util;
 
+use FOG\Util\StoragePaths;
+
 /**
  * This is only used for capone plugin.
  *
@@ -61,6 +63,7 @@ class CaponeTasking extends \FOG\Base\FOGBase
      * @param array  $imgTypes    image type id => FOS type name
      *
      * @return string
+     * @throws \RuntimeException When the node's image placement is unavailable.
      */
     public static function imageLine($Image, $StorageNode, array $imgTypes)
     {
@@ -68,6 +71,10 @@ class CaponeTasking extends \FOG\Base\FOGBase
         $family = method_exists($Image, 'getOSFamily') ?
             $Image->getOSFamily() :
             '';
+        // Older Core releases only have the storage node's configured root.
+        $root = class_exists(StoragePaths::class)
+            ? StoragePaths::resolve($Image, $StorageNode)['path']
+            : $StorageNode->get('path');
         return sprintf(
             $strSetup,
             $Image->get('path'),
@@ -78,7 +85,7 @@ class CaponeTasking extends \FOG\Base\FOGBase
             sprintf(
                 '%s:%s',
                 $StorageNode->get('ip'),
-                $StorageNode->get('path')
+                $root
             ),
             $StorageNode->get('ip'),
             $family
@@ -161,16 +168,13 @@ class CaponeTasking extends \FOG\Base\FOGBase
                         ) {
                             continue;
                         }
-                        printf(
-                            "%s\n",
-                            base64_encode(
-                                self::imageLine(
-                                    $Image,
-                                    $StorageNode,
-                                    $this->imgTypes
-                                )
-                            )
-                        );
+                        try {
+                            $line = self::imageLine($Image, $StorageNode, $this->imgTypes);
+                        } catch (\RuntimeException $e) {
+                            error_log('FOG Capone: ' . $e->getMessage());
+                            continue;
+                        }
+                        printf("%s\n", base64_encode($line));
                         unset($Capone);
                     }
                     throw new \Exception(
