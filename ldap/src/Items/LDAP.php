@@ -392,10 +392,11 @@ class LDAP extends \FOG\Base\FOGController
     /**
      * Refuses an edit that hands the mapped roles to other people.
      *
-     * Every setting but the name and the description decides who can sign in
-     * and which groups they are in. So a change to one is a new grant of all
-     * the roles that the groups of this server map to, as a rename of a group
-     * is (LDAPGroup::assertAssignable()).
+     * The server decides who can sign in and which groups they are in. So a
+     * change to it is a new grant of all the roles that its groups map to, as
+     * a rename of a group is (LDAPGroup::assertAssignable()). Only the name
+     * and the description are free: a list of the harmless fields would miss
+     * the next field that is not.
      *
      * The core bulk edit asks this before its transaction.
      *

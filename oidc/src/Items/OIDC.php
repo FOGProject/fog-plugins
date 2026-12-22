@@ -139,10 +139,11 @@ class OIDC extends \FOG\Base\FOGController
     /**
      * Refuses an edit that hands the mapped roles to other people.
      *
-     * Every setting but the name and the description decides who can sign in
-     * and which groups they are in. So a change to one is a new grant of all
-     * the roles that the groups of this provider map to, as a rename of a group
-     * is (OIDCGroup::assertAssignable()).
+     * The provider decides who can sign in and which groups they are in. So a
+     * change to it is a new grant of all the roles that its groups map to, as
+     * a rename of a group is (OIDCGroup::assertAssignable()). Only the name
+     * and the description are free: a list of the harmless fields would miss
+     * the next field that is not.
      *
      * The core bulk edit asks this before its transaction.
      *
@@ -253,6 +254,7 @@ class OIDC extends \FOG\Base\FOGController
             );
         }
 
+        // Last, so it compares the values that are stored.
         $this->assertAssignable();
         return parent::save();
     }
