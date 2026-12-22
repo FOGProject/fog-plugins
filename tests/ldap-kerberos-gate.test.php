@@ -441,7 +441,9 @@ if (null === $lookup) {
     if (1 !== substr_count($lookup, '->bind(')) {
         fail('kerberosLookup() binds more than once; only the bind account');
     }
-    if (false === strpos($lookup, "1!==(int)(\$entries['count']??0)")) {
+    if (false === strpos($lookup, '$entries=$this->_findUser(')
+        || false === strpos((string)methodBody($modelSrc, '_findUser'), "1!==(int)(\$entries['count']??0)")
+    ) {
         fail('kerberosLookup() no longer refuses 0 or 2+ matching entries');
     }
     if (false === strpos($lookup, 'User::PATTERN')) {

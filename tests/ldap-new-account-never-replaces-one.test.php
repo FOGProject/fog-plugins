@@ -149,11 +149,11 @@ namespace {
             $check("$label2: the same entry signs in", null !== $user && 3 === $user->get('id') && [] === $GLOBALS['errorLog']);
             $check("$label2: and the name is stored as typed", $name === TableUser::$rows[3]['name'] && 1 === count(TableUser::$rows));
             $check("$label2: one more search, as the sign-in does it", [1, $old3, $row ? 'cn=svc' : 'uid=p1,dc=x'] === end($searched) && 2 === count($searched));
-            foreach ([$differs => ['uid=p2,dc=x'], $none => [], $failed => false, 'the directory has more than one entry for the name of the FOG account' => ['uid=p1,dc=x', 'uid=p2,dc=x']] as $reason => $dns) {
+            foreach ([$differs => ['uid=p2,dc=x'], $none => [], $failed => false, ': the directory has more than one entry for the name ' . $old3 => ['uid=p1,dc=x', 'uid=p2,dc=x']] as $reason => $dns) {
                 $before = $stored($old3);
                 $servers = [1 => $has($name, $old3, (array)$dns, $row)];
                 if (false === $dns) {
-                    $servers[1]['errno'] = 4;
+                    $servers[1]['codes'][$old3] = 11;
                     $servers[1]['names'][$old3] = ['uid=p1,dc=x'];
                 }
                 $check("$label2: refused, $reason", null === $in($name) && $before === TableUser::$rows && $logged($reason));
@@ -178,7 +178,7 @@ namespace {
     $check('so is a search that the server rejects', null === $typed('renee') && $before === TableUser::$rows && $logged($failed));
     $servers = [1 => $has('renee', "ren\u{E9}e", ['uid=p1,dc=x'])];
     $servers[1]['names']['renee'][] = 'uid=p2,dc=x';
-    $check('two entries for the typed name are refused', null === $typed('renee') && $before === TableUser::$rows && $logged('the directory has more than one entry for the name'));
+    $check('two entries for the typed name are refused', null === $typed('renee') && $before === TableUser::$rows && $logged(': the directory has more than one entry for the name renee'));
     $check('a wrong password asks nothing about the other name', null === $typed('renee', 'wrong') && [] === $searched && [] === $GLOBALS['errorLog']);
     // The stored name goes into the filter as text.
     $before = $stored("ren\u{E9}(*)");

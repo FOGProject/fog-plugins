@@ -61,7 +61,7 @@ namespace FOG\Base {
         }
         public static function getSetting($key)
         {
-            return 'FOG_PLUGIN_LDAP_PORTS' === $key ? '389,636,3268,3269' : '';
+            return 'FOG_PLUGIN_LDAP_PORTS' === $key ? $GLOBALS['ports'] ?? '389,636,3268,3269' : '';
         }
     }
 }
@@ -138,9 +138,9 @@ namespace FOG\Plugins\LDAP\Items {
     foreach (['LDAP_OPT_PROTOCOL_VERSION' => 17, 'LDAP_OPT_REFERRALS' => 8, 'LDAP_ESCAPE_FILTER' => 1, 'LDAP_OPT_NETWORK_TIMEOUT' => 20485, 'LDAP_OPT_TIMEOUT' => 20482] as $name => $value) {
         defined($name) || define($name, $value);
     }
-    function pfsockopen(...$args)
+    function pfsockopen($address, int $port, ...$args)
     {
-        return in_array($args[0], $GLOBALS['down'] ?? [], true) ? false : fopen('php://memory', 'r');
+        return $port < 1 || in_array($address, $GLOBALS['down'] ?? [], true) ? false : fopen('php://memory', 'r');
     }
     function ldap_connect($server)
     {
@@ -161,6 +161,7 @@ namespace FOG\Plugins\LDAP\Items {
     }
     function error_log($line)
     {
+        $GLOBALS['serverLog'][] = $line;
     }
     // The real class under another name, so that LDAP below can answer its
     // ldap_* calls. They all go through __call().
@@ -180,6 +181,9 @@ namespace FOG\Plugins\LDAP\Items {
                 case 'set_option':
                     return true;
                 case 'bind':
+                    if (false !== strpos($args[0] . $args[1], "\0")) {
+                        throw new \TypeError('ldap_bind() takes no null bytes');
+                    }
                     // A bind without a password is anonymous, and works.
                     $works = '' === $args[1] || $args[1] === ($server['passwords'][$args[0]] ?? null);
                     $GLOBALS['boundAs'] = $works ? $args[0] : null;
@@ -206,6 +210,7 @@ namespace FOG\Plugins\LDAP\Items {
                     $name = preg_replace('/^.*\(\w+=(.*)\)\)$/', '$1', $args[1]);
                     $GLOBALS['searched'][] = [$this->get('id'), $name, $GLOBALS['boundAs']];
                     $dns = $server['names'][$name] ?? [];
+                    $GLOBALS['ldapError'] = $server['codes'][$name] ?? 0;
                     // Only the attributes that the search names come back.
                     $GLOBALS['attributes'] = array_flip(array_map('strtolower', $args[2]));
                     return false === $dns ? false : new \ArrayObject($dns);
