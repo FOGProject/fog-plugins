@@ -258,8 +258,11 @@ class LDAPManagement extends \FOG\Base\FOGPage
          * whose certificate only validates under this server's own settings
          * answers "undeterminable" and its chain setting goes in unverified
          * (#893).
+         *
+         * Only with full access: save() refuses anyone else, and a refused
+         * edit must not make the server connect to the posted address.
          */
-        if ('chain' === $strategy) {
+        if ('chain' === $strategy && \FOG\Auth\Authorization::can('*')) {
             $supported = LDAP::supportsChain(
                 trim((string)filter_input(INPUT_POST, 'address')),
                 trim((string)filter_input(INPUT_POST, 'port')),
@@ -830,7 +833,13 @@ class LDAPManagement extends \FOG\Base\FOGPage
                     ->set('kerberos', $kerberos['on'])
                     ->set('kerberosRealms', $kerberos['realms'])
                     ->set('displayNameAttr', $displayNameAttr);
-                if (!$LDAP->save()) {
+                // The name is unique, and a plain save() would overwrite the
+                // server that took it after the check above. An older core
+                // has no other save.
+                $saved = method_exists($this, 'savePlainInsert')
+                    ? self::savePlainInsert($LDAP, _('Add LDAP server failed!'))
+                    : $LDAP->save();
+                if (!$saved) {
                     $serverFault = true;
                     throw new \Exception(_('Add LDAP server failed!'));
                 }

@@ -53,6 +53,15 @@ if (!function_exists('_')) {
 
 require $root . '/tests/stubs/fog-stubs.php';
 
+// The caller here is an administrator. Who may save is tested in
+// directory-server-needs-full-access.test.php.
+class ProviderSafetyAuthorization
+{
+    public static function assertPermission($perm, $message = '')
+    {
+    }
+}
+class_alias('ProviderSafetyAuthorization', 'FOG\Auth\Authorization');
 require $root . '/oidc/src/Items/OIDC.php';
 require $root . '/oidc/src/Managers/OIDCManager.php';
 

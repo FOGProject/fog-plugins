@@ -137,6 +137,44 @@ class OIDC extends \FOG\Base\FOGController
         'clientId'
     ];
     /**
+     * Refuses a new OIDC row, or a changed one, without full access.
+     *
+     * The provider says who a person is and which groups they are in, and
+     * FOG believes it. So whoever controls one controls what its users hold.
+     * Only the name and the description are free: a list of the harmless
+     * fields would miss the next field that is not.
+     *
+     * The core bulk edit asks this before its transaction.
+     *
+     * @throws \Exception code 403 when the caller does not hold full access
+     *
+     * @return void
+     */
+    public function assertAssignable()
+    {
+        $id = (int)$this->get('id');
+        // Not isValid(): a row with an empty required field is still used at
+        // sign-in. A row that cannot be read compares as changed.
+        $stored = new self($id);
+        $changed = $id < 1;
+        foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
+            // Off is stored as '0', '' or null.
+            $changed = $changed
+                || ((string)$stored->get($key) ?: '') !== ((string)$this->get($key) ?: '');
+        }
+        if (!$changed) {
+            return;
+        }
+        $refusal = _('Only a user with full access can add an OpenID Connect provider or change more than its name and description.');
+        if (method_exists('\FOG\Auth\Authorization', 'assertPermission')) {
+            // Also writes the refusal to the audit log.
+            \FOG\Auth\Authorization::assertPermission('*', $refusal);
+        } elseif (!\FOG\Auth\Authorization::can('*')) {
+            // FOG 1.6 has can() only.
+            throw new \Exception($refusal, 403);
+        }
+    }
+    /**
      * Validate before storing.
      *
      * Every rule here is enforced in the model rather than on the management
@@ -182,6 +220,8 @@ class OIDC extends \FOG\Base\FOGController
             );
         }
 
+        // Last, so it compares the values that are stored.
+        $this->assertAssignable();
         return parent::save();
     }
     /**
