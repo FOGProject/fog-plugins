@@ -19,6 +19,7 @@ namespace {
     require $root . '/tests/stubs/fog-stubs.php';
     require $root . '/ldap/src/Items/LDAP.php';
     require $root . '/oidc/src/Items/OIDC.php';
+    require $root . '/oidc/src/Items/OIDCIdentity.php';
 
     /** Stand-in for core: the caller holds everything, or not. */
     class DirectoryServerAuthorization

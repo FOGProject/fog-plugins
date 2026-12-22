@@ -142,7 +142,7 @@ class LDAPKerberos extends \FOG\Base\FOGBase
             $foreign = false;
             $account = LDAPPluginHook::provisionFromDirectory(
                 $user,
-                function ($LDAP, $needDisplay) use ($user, $allowed) {
+                function ($LDAP, $needDisplay, $otherName) use ($user, $allowed) {
                     if (!isset($allowed[(int)$LDAP->get('id')])) {
                         return null;
                     }
@@ -153,6 +153,11 @@ class LDAPKerberos extends \FOG\Base\FOGBase
                             false !== $matched && $needDisplay
                             ? $LDAP->kerberosDisplayName($user)
                             : ''
+                        ),
+                        'refusal' => (
+                            false !== $matched && '' !== $otherName
+                            ? $LDAP->otherNameRefusal($otherName)
+                            : ''
                         )
                     ];
                 },
@@ -161,8 +166,8 @@ class LDAPKerberos extends \FOG\Base\FOGBase
             if (null === $account) {
                 throw new \Exception(
                     $foreign
-                    ? sprintf('%s belongs to another sign-in provider', $user)
-                    : sprintf('no directory vouches for %s', $user)
+                    ? sprintf('%s cannot use the FOG account that has this name', $user)
+                    : sprintf('no directory sign-in for %s', $user)
                 );
             }
         } catch (\Exception $e) {
@@ -184,6 +189,8 @@ class LDAPKerberos extends \FOG\Base\FOGBase
              */
             self::_session();
             $_SESSION = [];
+            // A new id: whoever knew the old one must not get this session.
+            session_regenerate_id(true);
             self::$FOGUser = new \FOG\Items\User(0);
 
             // Provenance, not decoration: an audit has to be able to tell

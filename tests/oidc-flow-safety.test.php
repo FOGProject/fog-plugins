@@ -410,14 +410,15 @@ if (null === $userIdFor) {
 $routeSrc = (string)file_get_contents(
     $root . '/oidc/src/Hooks/AddOIDCRoutes.php'
 );
-foreach (['/ext/oidc/start', '/ext/oidc/callback'] as $path) {
-    if (false === strpos($routeSrc, "'path' => '$path'")) {
+foreach (['/ext/oidc/start', '/ext/oidc/callback', '/ext/oidc/link'] as $path) {
+    $spelled = '/ext/oidc/link' === $path ? "'/' . OIDC::LINK_PATH" : "'$path'";
+    if (false === strpos($routeSrc, "'path' => $spelled")) {
         fail("the route $path is no longer registered");
     }
 }
-if (2 !== substr_count($routeSrc, "'auth' => 'public'")) {
+if (3 !== substr_count($routeSrc, "'auth' => 'public'")) {
     fail(
-        'both flow routes must declare auth public; anything but that exact'
+        'all three flow routes must declare auth public; anything but that exact'
         . ' string means "required", and a sign-in route that requires a'
         . ' session can never be reached'
     );
@@ -579,17 +580,23 @@ if (null === $apply) {
         );
     }
 }
-$flatCallback = preg_replace('#\s+#', '', (string)$callback);
-$grantAt = strpos($flatCallback, '_applyGrants(');
-$sessionAt = strpos($flatCallback, 'establishSession(');
+// callback() and link() both end in _signIn(), so the order is pinned once.
+$signIn = preg_replace('#\s+#', '', (string)methodBody($flowSrc, '_signIn'));
+foreach (['callback', '_provePassword'] as $caller) {
+    if (false === strpos((string)methodBody($flowSrc, $caller), 'self::_signIn(')) {
+        fail("OIDCFlow::$caller() no longer ends in _signIn()");
+    }
+}
+$grantAt = strpos($signIn, '_applyGrants(');
+$sessionAt = strpos($signIn, 'establishSession(');
 if (false === $grantAt) {
     fail(
-        'OIDCFlow::callback() never applies the group claim; a sign-in would'
+        'OIDCFlow::_signIn() never applies the group claim; a sign-in would'
         . ' keep whatever roles the account happened to hold'
     );
 } elseif (false === $sessionAt || $grantAt > $sessionAt) {
     fail(
-        'OIDCFlow::callback() establishes the session before applying the'
+        'OIDCFlow::_signIn() establishes the session before applying the'
         . ' grants, so the first request after sign-in sees the old roles'
     );
 }

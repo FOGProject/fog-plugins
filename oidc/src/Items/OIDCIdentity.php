@@ -13,6 +13,8 @@
 
 namespace FOG\Plugins\OIDC\Items;
 
+use FOG\Plugins\OIDC\Util\OIDCDatabase;
+
 /**
  * The link between a provider's subject identifier and a FOG user.
  *
@@ -26,10 +28,12 @@ namespace FOG\Plugins\OIDC\Items;
  *
  * Matching on `sub` alone is not an option either -- no account that exists
  * today carries one, so every install would start with nobody able to sign
- * in. So the claim is what finds the account the first time, `sub` is
- * recorded then, and from the second login onwards the recorded `sub` is
- * what decides. A login whose `sub` points at a different account than the
- * claim does is refused rather than guessed at.
+ * in. So the claim is what finds the account the first time. The person then
+ * proves the account with its FOG password, or a user with full access
+ * approves the link (OIDCLinkRequest). `sub` is recorded then, and from the
+ * second login onwards the recorded `sub` is what decides. A login whose
+ * `sub` points at a different account than the claim does is refused rather
+ * than guessed at.
  *
  * @category OIDCIdentity
  * @package  FOGProject
@@ -74,6 +78,23 @@ class OIDCIdentity extends \FOG\Base\FOGController
         'userId'
     ];
     /**
+     * Whether a VARCHAR(255) utf8 column holds this text unchanged.
+     *
+     * The sql_mode of the server applies. Without a strict mode MySQL cuts a
+     * text that does not fit and does not say so: at 255 characters, or at
+     * the first 4-byte character. The cut text can be the name or the subject
+     * of somebody else.
+     *
+     * @param string $text the text
+     *
+     * @return bool
+     */
+    public static function isStorable($text)
+    {
+        return trim((string)$text) === (string)$text
+            && 1 === preg_match('/^[\x{0}-\x{FFFF}]{1,255}$/Du', (string)$text);
+    }
+    /**
      * The user a provider's subject is linked to, if any.
      *
      * Raw bound SQL rather than Route::getIds(), and that is deliberate:
@@ -89,15 +110,23 @@ class OIDCIdentity extends \FOG\Base\FOGController
      * no correct guess between them, and picking one would be picking whose
      * account a stranger signs into.
      *
+     * The column compares without case, and two subjects that differ in case
+     * are two people. So PHP compares the stored subject again.
+     *
      * @param int    $providerId the provider the subject came from
      * @param string $subject    the sub claim
      *
-     * @throws Exception
+     * @throws Exception also when the column cannot hold the subject
      * @return int the user id, or 0
      */
     public static function userIdFor($providerId, $subject)
     {
-        $sql = 'SELECT DISTINCT `oiUserID` FROM `oidcIdentity` '
+        if (!self::isStorable($subject)) {
+            throw new \Exception(
+                _('The identity provider sent a subject that FOG cannot store. Ask your FOG administrator.')
+            );
+        }
+        $sql = 'SELECT DISTINCT `oiUserID`, `oiSubject` FROM `oidcIdentity` '
             . 'WHERE `oiProviderID` = :provider AND `oiSubject` = :subject';
         $rows = self::$DB
             ->query(
@@ -109,6 +138,9 @@ class OIDCIdentity extends \FOG\Base\FOGController
             ->get();
         $ids = [];
         foreach ((array)$rows as $row) {
+            if (($row['oiSubject'] ?? null) !== (string)$subject) {
+                continue;
+            }
             $id = (int)($row['oiUserID'] ?? 0);
             if ($id > 0) {
                 $ids[$id] = $id;
@@ -121,5 +153,160 @@ class OIDCIdentity extends \FOG\Base\FOGController
         }
 
         return (int)array_shift($ids);
+    }
+    /**
+     * Records that a provider's subject is a FOG account.
+     *
+     * The caller has proof: the password of the account, the approval of an
+     * administrator, or an account that this plugin just created. The request
+     * that asked for the link is answered, so it goes.
+     *
+     * @param int    $providerId the provider the subject came from
+     * @param string $subject    the sub claim
+     * @param string $name       the username claim, for the list
+     * @param int    $userId     the FOG account
+     *
+     * @throws Exception when the subject is linked to another account, or
+     *                   the link is not stored
+     * @return void
+     */
+    public static function link($providerId, $subject, $name, $userId)
+    {
+        $linkedId = self::userIdFor($providerId, $subject);
+        if ($linkedId > 0 && $linkedId !== (int)$userId) {
+            throw new \Exception(
+                _('This identity is linked to a different FOG account')
+            );
+        }
+        if ($linkedId < 1) {
+            $stored = (new self())
+                ->set('name', $name)
+                ->set('providerId', (int)$providerId)
+                ->set('subject', $subject)
+                ->set('userId', (int)$userId)
+                ->save();
+            if (!$stored) {
+                throw new \Exception(_('The link could not be stored'));
+            }
+        }
+        OIDCLinkRequest::forget($providerId, $subject);
+    }
+    /**
+     * The identities that are linked to one FOG account.
+     *
+     * @param int $userId the FOG account
+     *
+     * @return array rows of id, provider, issuer, name, subject, createdTime
+     */
+    public static function forUser($userId)
+    {
+        return OIDCDatabase::readRows(
+            'SELECT `oiID` AS `id`, `opName` AS `provider`, '
+            . '`opIssuer` AS `issuer`, `oiName` AS `name`, '
+            . '`oiSubject` AS `subject`, `oiCreatedTime` AS `createdTime` '
+            . 'FROM `oidcIdentity` '
+            . 'INNER JOIN `OIDCProviders` ON `opID` = `oiProviderID` '
+            . 'WHERE `oiUserID` = :user ORDER BY `oiID`',
+            ['user' => (int)$userId]
+        );
+    }
+    /**
+     * Deletes the link, on the word of an administrator.
+     *
+     * @throws \Exception with the reason when it is refused
+     * @return void
+     */
+    public function unlink()
+    {
+        OIDCLinkRequest::assertFullAccess();
+        self::assertAdminRemains('oiID', [$this->get('id')]);
+        self::$DB->query(
+            'DELETE FROM `oidcIdentity` WHERE `oiID` = :id',
+            [],
+            ['id' => (int)$this->get('id')]
+        );
+        if (self::$DB->error) {
+            throw new \Exception(_('The link could not be removed. Load the page again.'));
+        }
+        OIDCLinkRequest::audit(
+            'oidc.link.removed',
+            new \FOG\Items\User((int)$this->get('userId')),
+            new OIDC((int)$this->get('providerId')),
+            (string)$this->get('name'),
+            (string)$this->get('subject')
+        );
+    }
+    /**
+     * Refuses to take away the last link that lets an administrator sign in.
+     *
+     * Call it before the write that deletes the links or disables their
+     * provider. The administrator lock stays until the request ends, so the
+     * write is under it too.
+     *
+     * An install that has no administrator who can sign in has nothing left
+     * to protect. Core decides that the same way. A run with no signed-in
+     * user, such as a service, is not judged.
+     *
+     * @param string $column what the ids are: oiID, oiProviderID or oiUserID.
+     *                       With oiUserID the accounts go too
+     * @param array  $ids    the ids
+     *
+     * @throws \Exception code 409 when no administrator could sign in afterward
+     * @return void
+     */
+    public static function assertAdminRemains($column, array $ids)
+    {
+        $ids = array_filter(array_map('intval', $ids));
+        if (!$ids || !self::$FOGUser || !self::$FOGUser->isValid()) {
+            return;
+        }
+        OIDCDatabase::holdAdminLock();
+        $links = array_column(
+            OIDCDatabase::readRows(
+                'SELECT `oiID` AS `id` FROM `oidcIdentity` '
+                . 'WHERE `' . $column . '` IN (' . implode(',', $ids) . ')',
+                []
+            ),
+            'id'
+        );
+        if (!$links) {
+            return;
+        }
+        $remains = static function (array $links, array $users) {
+            return \FOG\Auth\Authorization::adminExistsGiven(
+                [
+                    'interactiveOnly' => true,
+                    'excludeUsers' => array_merge($users, self::_usersWithoutLink($links))
+                ]
+            );
+        };
+        if ($remains([], []) && !$remains($links, 'oiUserID' === $column ? $ids : [])) {
+            throw new \Exception(
+                _('This would leave no administrator who can sign in to FOG. Make sure that another administrator can sign in first.'),
+                409
+            );
+        }
+    }
+    /**
+     * The accounts that only a provider signs in and that no provider can.
+     *
+     * @param array $without the links to leave out
+     *
+     * @return array user ids
+     */
+    private static function _usersWithoutLink(array $without)
+    {
+        return array_column(
+            OIDCDatabase::readRows(
+                'SELECT `uId` AS `id` FROM `users` '
+                . 'WHERE `uAuthSource` = :source AND `uId` NOT IN ('
+                . 'SELECT `oiUserID` FROM `oidcIdentity` '
+                . 'INNER JOIN `OIDCProviders` ON `opID` = `oiProviderID` '
+                . "WHERE `opEnabled` = '1' AND `oiID` NOT IN ("
+                . implode(',', array_map('intval', array_merge([0], $without))) . '))',
+                ['source' => OIDC::AUTH_SOURCE]
+            ),
+            'id'
+        );
     }
 }

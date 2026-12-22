@@ -149,6 +149,12 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_kerberosDisplay = null;
     /**
+     * The DN of the one entry that the last sign-in was for, or null.
+     *
+     * @var string|null
+     */
+    private $_signedInDN = null;
+    /**
      * The fields core stores sealed.
      *
      * Core seals these on save and opens them on read; the plugin never
@@ -1232,6 +1238,7 @@ class LDAP extends \FOG\Base\FOGController
      */
     public function authLDAP($user, $pass)
     {
+        $this->_signedInDN = null;
         /**
          * Ensure any trailing bindings are removed
          */
@@ -1543,6 +1550,10 @@ class LDAP extends \FOG\Base\FOGController
              */
             $userDN = $entries[0]['dn'];
         }
+        // Several entries: it is not known which one is the person.
+        if (1 === (int)($entries['count'] ?? 0)) {
+            $this->_signedInDN = $userDN;
+        }
         /**
          * The bind above already proved the identity. What is left is the
          * group question, which both sign-in paths answer the same way.
@@ -1619,15 +1630,10 @@ class LDAP extends \FOG\Base\FOGController
     private function _findUser($user, array $attr, $failMessage)
     {
         $searchDN = $this->get('searchDN');
-        $usrNamAttr = strtolower($this->get('userNamAttr'));
         /**
          * Set our filter to return our object
          */
-        $filter = sprintf(
-            '(&(|(objectcategory=person)(objectclass=person))(%s=%s))',
-            $usrNamAttr,
-            $user
-        );
+        $filter = $this->_userFilter($user);
         $result = $this->_result($searchDN, $filter, $attr);
         if ($result === false) {
             error_log(
@@ -1644,6 +1650,80 @@ class LDAP extends \FOG\Base\FOGController
             );
         }
         return $result;
+    }
+    /**
+     * The filter that finds one person by name.
+     *
+     * @param string $user the user name
+     *
+     * @return string
+     */
+    private function _userFilter($user)
+    {
+        return sprintf(
+            '(&(|(objectcategory=person)(objectclass=person))(%s=%s))',
+            strtolower($this->get('userNamAttr')),
+            $this->escape((string)$user, '', LDAP_ESCAPE_FILTER)
+        );
+    }
+    /**
+     * Why another name is not a name of the person who just signed in here.
+     *
+     * Call it after authLDAP() or kerberosLookup() accepted the person. It
+     * searches for the other name as the sign-in searched for the person,
+     * with the bind account, or as the person when there is none. The other
+     * name must give exactly one entry, with the DN of the person.
+     *
+     * @param string $name the other name
+     * @param string $pass the password of the person, when there is one
+     *
+     * @return string the reason, or '' when both names are the same entry
+     */
+    public function otherNameRefusal($name, $pass = '')
+    {
+        if (null === $this->_signedInDN) {
+            return 'the directory has more than one entry for the name';
+        }
+        $bindDN = $this->get('bindDN');
+        $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored(
+            $this->get('bindPwd')
+        );
+        if (empty($bindDN)) {
+            $bindDN = $this->_signedInDN;
+            $bindPass = trim($pass);
+        }
+        $failed = 'the directory could not look up the name of the FOG account';
+        @$this->unbind();
+        // Without a password a server can accept the bind as anonymous.
+        if (empty($bindPass)
+            || !($server = $this->_ldapUp())
+            || !$this->_openConnection($server)
+            || !@$this->bind($bindDN, $bindPass)
+        ) {
+            @$this->unbind();
+            return $failed;
+        }
+        $result = @$this->_rawSearch(
+            $this->get('searchDN'),
+            $this->_userFilter($name),
+            ['dn']
+        );
+        // A search that stopped early also gives entries, so read the error.
+        $entries = $result && 0 === $this->errno() ? $this->get_entries($result) : false;
+        @$this->unbind();
+        if (!is_array($entries)) {
+            return $failed;
+        }
+        if (1 !== (int)$entries['count']) {
+            return $entries['count'] > 1
+                ? 'the directory has more than one entry for the name of the FOG account'
+                : 'the directory has no entry for the name of the FOG account';
+        }
+        // Both DNs come from a search on this server, so one entry has one
+        // spelling. Some naming attributes are case-sensitive.
+        return $this->_signedInDN === $entries[0]['dn']
+            ? ''
+            : 'the FOG account belongs to a different entry in the directory';
     }
     /**
      * Answers "which of this server's mapped groups is this user in?".
@@ -1802,6 +1882,7 @@ class LDAP extends \FOG\Base\FOGController
     {
         @$this->unbind();
         $this->_kerberosDisplay = null;
+        $this->_signedInDN = null;
         $user = trim((string)$user);
         if ('' === $user || !preg_match(\FOG\Items\User::PATTERN, $user)) {
             return false;
@@ -1869,6 +1950,7 @@ class LDAP extends \FOG\Base\FOGController
             @$this->unbind();
             return false;
         }
+        $this->_signedInDN = $entries[0]['dn'];
         $this->_kerberosDisplay = (
             isset($entries[0][$displayAttr][0])
             ? (string)$entries[0][$displayAttr][0]

@@ -15,17 +15,20 @@ namespace FOG\Plugins\OIDC\Util;
 
 use FOG\Plugins\OIDC\Items\OIDC;
 use FOG\Plugins\OIDC\Items\OIDCIdentity;
+use FOG\Plugins\OIDC\Items\OIDCLinkRequest;
 use FOG\Plugins\OIDC\Items\OIDCUserGrant;
 
 /**
  * The OpenID Connect authorization code flow.
  *
- * Two entry points, both reached as plugin API routes under /ext/ and both
+ * Three entry points, all reached as plugin API routes under /ext/ and all
  * declared public, because the whole point is that they are used by somebody
  * who has no session yet:
  *
  *   start()     mint the one-time values, send the browser to the provider
  *   callback()  take the code back, prove the ID token, sign the user in
+ *   link()      ask once for the FOG password of an account that the
+ *               identity names and is not linked to
  *
  * Authorization code flow with PKCE. The implicit and hybrid flows are not
  * offered: they put a token in a URL, which puts it in the browser history,
@@ -57,11 +60,21 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     const LOGOUT_KEY = 'FOG_OIDC_LOGOUT';
     /**
+     * Where a proven identity waits for proof of the FOG account.
+     *
+     * Holds what the rest of the sign-in needs, so nothing about the
+     * identity goes into a URL.
+     *
+     * @var string
+     */
+    const LINK_KEY = 'FOG_OIDC_LINK';
+    /**
      * How long a started flow stays usable, in seconds.
      *
      * Long enough to type a password and answer an MFA prompt at the
      * provider, short enough that an abandoned flow does not leave a usable
-     * state value sitting in a session for the rest of the day.
+     * state value sitting in a session for the rest of the day. The wait for
+     * a FOG password in link() has the same limit.
      *
      * @var int
      */
@@ -218,48 +231,267 @@ class OIDCFlow extends \FOG\Base\FOGBase
             $config = self::_discover($provider);
             $token = self::_exchange($provider, $config, $code, $flow);
             $claims = self::_verify($provider, $config, $token, $flow);
-            $user = self::_resolveUser($provider, $claims);
-            self::_applyGrants($provider, $claims, $user);
-
-            /*
-             * An identity already in this session must not decide the new
-             * one. User::establishSession() prefers the boot-time $FOGUser
-             * whenever it is valid, so somebody already signed in as one
-             * account who completes a sign-in as another would silently keep
-             * the first -- the account they end up in would not be the one
-             * the identity provider just vouched for. Reachable easily
-             * enough: a second tab, or a bookmarked start URL.
-             *
-             * Both halves have to go. Emptying $_SESSION alone leaves the
-             * static, which was populated from it at boot and is what
-             * establishSession() actually reads.
-             */
-            self::_session();
-            $_SESSION = [];
-            self::$FOGUser = new \FOG\Items\User(0);
-
-            // Provenance, not decoration: an audit has to be able to tell
-            // this session from a password one, and the break-glass rules
-            // count sessions by how they were made.
-            $user->establishSession(OIDC::AUTH_SOURCE);
-
-            /*
-             * After establishSession(), not before: the wipe above empties
-             * $_SESSION wholesale, so anything written earlier in this
-             * request would be thrown away with the identity it was
-             * guarding against.
-             */
-            self::_rememberLogout($provider, $config, $token);
-
-            self::_redirect(
-                OIDC::webrootBase() . 'management/index.php'
-            );
+            $logout = self::_logoutMaterial($provider, $config, $token);
+            $account = self::_resolveUser($provider, $claims);
+            if (!$account['linked']) {
+                self::_askForPassword(
+                    $provider,
+                    $claims,
+                    $account['user'],
+                    $logout
+                );
+                return;
+            }
+            self::_signIn($provider, $claims, $account['user'], $logout);
         } catch (\Exception $e) {
             self::_fail($e->getMessage());
         }
     }
     /**
-     * Stores what RP-initiated logout will need, if it is wanted.
+     * Asks for the FOG password of the account, and takes the answer.
+     *
+     * Reached from callback() only. The session holds the proven identity;
+     * without it this page has nothing to say. It is not the login page, so
+     * automatic redirect never sends it back to the provider.
+     *
+     * @return void
+     */
+    public static function link()
+    {
+        self::_session();
+        try {
+            $pending = $_SESSION[self::LINK_KEY] ?? null;
+            if (!is_array($pending)) {
+                throw new \Exception(
+                    _('No sign-in was in progress; please start again')
+                );
+            }
+            if (time() - (int)$pending['created'] > self::FLOW_TTL) {
+                throw new \Exception(
+                    _('The sign-in took too long; please start again')
+                );
+            }
+            if ('POST' !== strtoupper((string)self::$reqmethod)) {
+                self::_showPasswordPage($pending);
+                return;
+            }
+            $csrf = $_POST['_csrf'] ?? null;
+            if (!\FOG\Auth\CSRF::validate(is_string($csrf) ? $csrf : '')) {
+                // Another site can send this POST. It must not end the
+                // sign-in, so the page is only shown again.
+                self::_askAgain(_('The form was out of date; please try again'));
+                return;
+            }
+            if (isset($_POST['cancel'])) {
+                unset($_SESSION[self::LINK_KEY]);
+                // login.php never redirects to a provider.
+                self::_redirect(OIDC::webrootBase() . 'management/login.php');
+                return;
+            }
+            self::_provePassword($pending);
+        } catch (\Exception $e) {
+            self::_session();
+            unset($_SESSION[self::LINK_KEY]);
+            self::_fail($e->getMessage());
+        }
+    }
+    /**
+     * Keeps the proven identity, sends the browser to link() and ends the
+     * request.
+     *
+     * @param OIDC  $provider the provider
+     * @param array $claims   the verified claims
+     * @param User  $user     the FOG account that the username claim names
+     * @param array $logout   what single logout needs, or []
+     *
+     * @throws Exception
+     * @return void
+     */
+    private static function _askForPassword($provider, array $claims, $user, array $logout)
+    {
+        if ($user->isAPIOnly()) {
+            // Core refuses this account at every sign-in. No proof changes
+            // that, so do not ask for one.
+            throw new \Exception(
+                _('This account is for API access only and cannot sign in.')
+            );
+        }
+        $username = self::_claimedName($provider, $claims);
+        OIDCLinkRequest::record(
+            $provider->get('id'),
+            (string)$claims['sub'],
+            $username,
+            $user->get('id')
+        );
+        $keep = array_flip(
+            [
+                'iss',
+                'sub',
+                'name',
+                (string)$provider->get('userClaim'),
+                trim((string)$provider->get('groupClaim'))
+            ]
+        );
+        self::_session();
+        $_SESSION[self::LINK_KEY] = [
+            'provider' => (int)$provider->get('id'),
+            'userId' => (int)$user->get('id'),
+            'account' => (string)$user->get('name'),
+            'username' => $username,
+            'claims' => array_intersect_key($claims, $keep),
+            'logout' => $logout,
+            'error' => '',
+            'created' => time()
+        ];
+        self::_redirect(OIDC::webrootBase() . OIDC::LINK_PATH);
+    }
+    /**
+     * Shows link() again with a reason, keeps the proven identity and ends
+     * the request.
+     *
+     * @param string $error what to say
+     *
+     * @return void
+     */
+    private static function _askAgain($error)
+    {
+        $_SESSION[self::LINK_KEY]['error'] = $error;
+        self::_redirect(OIDC::webrootBase() . OIDC::LINK_PATH);
+    }
+    /**
+     * Checks the FOG password, links the identity and signs the user in.
+     *
+     * @param array $pending what callback() kept
+     *
+     * @throws Exception when the sign-in cannot continue
+     * @return void
+     */
+    private static function _provePassword(array $pending)
+    {
+        $provider = self::_enabledProvider((int)$pending['provider']);
+        $claims = $pending['claims'];
+        // An administrator can change the provider while the page waits. The
+        // claims are proof only from the issuer that signed them.
+        if (($claims['iss'] ?? null) !== (string)$provider->get('issuer')) {
+            throw new \Exception(_('The ID token names a different issuer'));
+        }
+        $userId = (int)$pending['userId'];
+        $user = (new \FOG\Items\User())
+            ->set('name', $pending['username'])
+            ->load('name');
+        if ($userId < 1 || (int)$user->get('id') !== $userId) {
+            throw new \Exception(
+                _('The FOG account changed during the sign-in; please start again')
+            );
+        }
+        // filter_input() because core trims $_POST, and a password can start
+        // or end with a space. The login form reads it the same way.
+        $password = (string)filter_input(INPUT_POST, 'password');
+        // The path of the login form: a directory proves its own accounts,
+        // an API-only account is refused, and a failure is audited.
+        $proved = (new \FOG\Items\User())
+            ->authenticate((string)$user->get('name'), $password);
+        if ((int)$proved->get('id') !== $userId) {
+            self::_notifyFailedLogin((string)$user->get('name'), $password);
+            self::_session();
+            self::_askAgain(_('The password is not correct for this FOG account'));
+            return;
+        }
+        OIDCIdentity::link(
+            $provider->get('id'),
+            (string)$claims['sub'],
+            $pending['username'],
+            $userId
+        );
+        // Read again: a directory can change its account when it proves it.
+        $user = new \FOG\Items\User($userId);
+        OIDCLinkRequest::audit(
+            'oidc.link.proved',
+            $user,
+            $provider,
+            $pending['username'],
+            (string)$claims['sub'],
+            (string)$user->get('name')
+        );
+        self::_refreshProfile($provider, $claims, $user);
+        self::_signIn($provider, $claims, $user, $pending['logout']);
+    }
+    /**
+     * Tells the listeners about a wrong password.
+     *
+     * The same event and hook as User::validatePw(), which the login form
+     * uses. authenticate() does not send them.
+     *
+     * @param string $username the FOG account
+     * @param string $password what was typed
+     *
+     * @return void
+     */
+    private static function _notifyFailedLogin($username, $password)
+    {
+        self::$EventManager->notify('LoginFail', ['Failure' => $username]);
+        self::$HookManager->processEvent(
+            'LoginFail',
+            ['username' => &$username, 'password' => &$password]
+        );
+    }
+    /**
+     * Signs in the FOG user that the identity is linked to.
+     *
+     * @param OIDC  $provider the provider
+     * @param array $claims   the verified claims
+     * @param User  $user     the FOG user
+     * @param array $logout   what single logout needs, or []
+     *
+     * @throws Exception
+     * @return void
+     */
+    private static function _signIn($provider, array $claims, $user, array $logout)
+    {
+        self::_applyGrants($provider, $claims, $user);
+
+        /*
+         * An identity already in this session must not decide the new
+         * one. User::establishSession() prefers the boot-time $FOGUser
+         * whenever it is valid, so somebody already signed in as one
+         * account who completes a sign-in as another would silently keep
+         * the first -- the account they end up in would not be the one
+         * the identity provider just vouched for. Reachable easily
+         * enough: a second tab, or a bookmarked start URL.
+         *
+         * Both halves have to go. Emptying $_SESSION alone leaves the
+         * static, which was populated from it at boot and is what
+         * establishSession() actually reads.
+         *
+         * The wipe is also what makes the proof in link() single use.
+         */
+        self::_session();
+        $_SESSION = [];
+        self::$FOGUser = new \FOG\Items\User(0);
+        // A session id that was known before the sign-in must not carry it.
+        session_regenerate_id(true);
+
+        // Provenance, not decoration: an audit has to be able to tell
+        // this session from a password one, and the break-glass rules
+        // count sessions by how they were made.
+        $user->establishSession(OIDC::AUTH_SOURCE);
+
+        /*
+         * After establishSession(), not before: the wipe above empties
+         * $_SESSION wholesale, so anything written earlier in this
+         * request would be thrown away with the identity it was
+         * guarding against.
+         */
+        if (count($logout) > 0) {
+            $_SESSION[self::LOGOUT_KEY] = $logout;
+        }
+
+        self::_redirect(
+            OIDC::webrootBase() . 'management/index.php'
+        );
+    }
+    /**
+     * What RP-initiated logout will need, if it is wanted.
      *
      * Recorded now rather than fetched at logout, and that is the whole
      * design. Discovery is a network request; putting one on the sign-out
@@ -277,12 +509,12 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param array $config   its discovery document
      * @param array $token    the token response
      *
-     * @return void
+     * @return array what goes under LOGOUT_KEY, or [] for nothing
      */
-    private static function _rememberLogout($provider, array $config, array $token)
+    private static function _logoutMaterial($provider, array $config, array $token)
     {
         if ('1' !== (string)$provider->get('singleLogout')) {
-            return;
+            return [];
         }
         $endpoint = (string)($config['end_session_endpoint'] ?? '');
         if (0 !== stripos($endpoint, 'https://')) {
@@ -303,9 +535,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
                     (int)$provider->get('id')
                 )
             );
-            return;
+            return [];
         }
-        $_SESSION[self::LOGOUT_KEY] = [
+        return [
             'provider' => (int)$provider->get('id'),
             'endpoint' => $endpoint,
             'idToken' => (string)$token['id_token']
@@ -644,25 +876,20 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * thing as being allowed into FOG. Turning on jitProvision is an admin
      * saying otherwise for one provider, and it ships off.
      *
+     * An account that exists and is not linked is not signed in here. The
+     * username claim names it and does not prove it, so the caller asks for
+     * proof (link()).
+     *
      * @param OIDC  $provider the provider
      * @param array $claims   the verified claims
      *
      * @throws Exception
-     * @return User
+     * @return array 'user' => User, 'linked' => bool
      */
     private static function _resolveUser($provider, array $claims)
     {
         $subject = (string)$claims['sub'];
-        $claimName = (string)$provider->get('userClaim');
-        $username = trim((string)($claims[$claimName] ?? ''));
-        if ('' === $username) {
-            throw new \Exception(
-                sprintf(
-                    _('The identity provider sent no %s claim'),
-                    $claimName
-                )
-            );
-        }
+        $username = self::_claimedName($provider, $claims);
 
         $linkedId = OIDCIdentity::userIdFor($provider->get('id'), $subject);
         $byName = (new \FOG\Items\User())
@@ -700,7 +927,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
                 );
             }
             self::_refreshProfile($provider, $claims, $user);
-            return $user;
+            return ['user' => $user, 'linked' => true];
         }
 
         if (0 === $namedId) {
@@ -716,26 +943,42 @@ class OIDCFlow extends \FOG\Base\FOGBase
                     )
                 );
             }
-            return self::_provisionUser($provider, $claims, $username);
+            return [
+                'user' => self::_provisionUser($provider, $claims, $username),
+                'linked' => true
+            ];
         }
 
         /*
-         * First sign-in for an account that already existed. Record the
-         * subject now so every later sign-in is decided by it. The account
-         * is NOT stamped with uAuthSource: that column makes an account
-         * unable to use a local password, and taking password login away
-         * from an account an admin created is the opposite of break-glass.
+         * The account is NOT stamped with uAuthSource, here or after the
+         * proof: that column makes an account unable to use a local password,
+         * and taking password login away from an account an admin created is
+         * the opposite of break-glass.
          */
-        (new \FOG\Plugins\OIDC\Items\OIDCIdentity())
-            ->set('name', $username)
-            ->set('providerId', $provider->get('id'))
-            ->set('subject', $subject)
-            ->set('userId', $namedId)
-            ->save();
-
-        self::_refreshProfile($provider, $claims, $byName);
-
-        return $byName;
+        return ['user' => $byName, 'linked' => false];
+    }
+    /**
+     * The username that the provider claims for this identity.
+     *
+     * @param OIDC  $provider the provider
+     * @param array $claims   the verified claims
+     *
+     * @throws Exception
+     * @return string
+     */
+    private static function _claimedName($provider, array $claims)
+    {
+        $claimName = (string)$provider->get('userClaim');
+        $username = trim((string)($claims[$claimName] ?? ''));
+        if ('' === $username) {
+            throw new \Exception(
+                sprintf(
+                    _('The identity provider sent no %s claim'),
+                    $claimName
+                )
+            );
+        }
+        return $username;
     }
     /**
      * Brings the FOG row back in line with the provider, on every sign-in.
@@ -820,6 +1063,10 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * Stamping it also means the leftover row cannot become a login if this
      * plugin is later removed.
      *
+     * The name was free a moment ago. If an account took it since then, or
+     * if the column would cut the name to a different one, nothing is
+     * written: this must never reach an account that exists.
+     *
      * @param OIDC   $provider the provider
      * @param array  $claims   the verified claims
      * @param string $username the value of the configured username claim
@@ -829,6 +1076,11 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     private static function _provisionUser($provider, array $claims, $username)
     {
+        if (!OIDCIdentity::isStorable($username)) {
+            throw new \Exception(
+                _('The identity provider sent a username that FOG cannot store. No account was created. Ask your FOG administrator.')
+            );
+        }
         $user = (new \FOG\Items\User())
             ->set('name', $username)
             ->set('display', trim((string)($claims['name'] ?? '')) ?: $username)
@@ -838,18 +1090,75 @@ class OIDCFlow extends \FOG\Base\FOGBase
             // the ID token, so uPass only has to be something no typed
             // password can ever match.
             ->set('password', self::getToken(64));
-        if (!$user->save()) {
-            throw new \Exception(_('The FOG account could not be created'));
-        }
-        // After the save: the link needs the id, which does not exist until
-        // then.
-        (new \FOG\Plugins\OIDC\Items\OIDCIdentity())
-            ->set('name', $username)
-            ->set('providerId', $provider->get('id'))
-            ->set('subject', (string)$claims['sub'])
-            ->set('userId', $user->get('id'))
-            ->save();
+        OIDCDatabase::inTransaction(
+            static function () use ($user, $provider, $claims, $username) {
+                self::_insertUser($user);
+                $rows = OIDCDatabase::readRows(
+                    'SELECT `uName` AS `name` FROM `users` WHERE `uId` = :id',
+                    ['id' => (int)$user->get('id')]
+                );
+                if (($rows[0]['name'] ?? null) !== $username) {
+                    throw new \Exception(_('The FOG account could not be created. Ask your FOG administrator.'));
+                }
+                // After the insert: the link needs the id.
+                OIDCIdentity::link(
+                    $provider->get('id'),
+                    (string)$claims['sub'],
+                    $username,
+                    $user->get('id')
+                );
+            }
+        );
         return $user;
+    }
+    /**
+     * Inserts a new account, and fails when the name exists.
+     *
+     * The normal save() of a new object updates the row that has the name.
+     *
+     * @param User $user the new account
+     *
+     * @throws Exception when nothing was written
+     * @return void
+     */
+    private static function _insertUser($user)
+    {
+        $taken = _('The FOG account changed during the sign-in; please start again');
+        if (method_exists($user, 'plainInsert')) {
+            try {
+                $stored = $user->plainInsert()->save();
+            } catch (\FOG\Exception\DuplicateKey $e) {
+                throw new \Exception($taken);
+            }
+        } else {
+            // FOG 1.6: insert the name first, then save() by the id.
+            try {
+                self::$DB->query(
+                    'INSERT INTO `users` (`uName`, `uPass`, `uAuthSource`) '
+                    . 'VALUES (:name, :pass, :source)',
+                    [],
+                    [
+                        'name' => $user->get('name'),
+                        'pass' => $user->get('password'),
+                        'source' => OIDC::AUTH_SOURCE
+                    ]
+                );
+            } catch (\PDOException $e) {
+                throw new \Exception(
+                    1062 === (int)self::$DB->errorCode
+                    ? $taken
+                    : _('The FOG account could not be created. Ask your FOG administrator.')
+                );
+            }
+            $stored = $user->set('id', self::$DB->insertId())->save();
+            // save() does this for an account that has no id yet.
+            if (!\FOG\Auth\SiteScope::sitesInUse()) {
+                \FOG\Auth\SiteScope::joinCatchAll((int)$user->get('id'));
+            }
+        }
+        if (!$stored) {
+            throw new \Exception(_('The FOG account could not be created. Ask your FOG administrator.'));
+        }
     }
     /**
      * Applies what the provider's group claim grants this user.
@@ -1272,6 +1581,83 @@ class OIDCFlow extends \FOG\Base\FOGBase
     private static function _b64url($raw)
     {
         return rtrim(strtr(base64_encode($raw), '+/', '-_'), '=');
+    }
+    /**
+     * Sends the page that asks for the FOG password and ends the request.
+     *
+     * A page of its own. The login form of core posts to core, and a plugin
+     * route has no page around it. Every URL is absolute, because the page is
+     * two levels below the web root.
+     *
+     * @param array $pending what callback() kept
+     *
+     * @return void
+     */
+    private static function _showPasswordPage(array $pending)
+    {
+        $provider = self::_enabledProvider((int)$pending['provider']);
+        $error = (string)$pending['error'];
+        $_SESSION[self::LINK_KEY]['error'] = '';
+        $csrf = \FOG\Auth\CSRF::token();
+        $css = OIDC::webrootBase() . 'management/css/';
+        $title = _('Confirm your FOG account');
+
+        while (ob_get_level() > 0) {
+            ob_end_clean();
+        }
+        header('Content-Type: text/html; charset=utf-8');
+        header('Cache-Control: no-store');
+        echo '<!DOCTYPE html><html lang="'
+            . \Initiator::e($_SESSION['FOG_LANG'] ?? '')
+            . '"><head><meta charset="utf-8">';
+        echo '<meta name="viewport" content="width=device-width, initial-scale=1">';
+        echo '<title>' . \Initiator::e($title) . '</title>';
+        // The dark mode of the browser, before the first paint.
+        echo '<script nonce="' . \Initiator::e(FOG_CSP_NONCE) . '">'
+            . 'if(window.matchMedia("(prefers-color-scheme: dark)").matches){'
+            . 'document.documentElement.setAttribute("data-bs-theme","dark");}'
+            . '</script>';
+        foreach (['bootstrap5.min.css', 'adminlte4.min.css', 'fog-default-ui.min.css'] as $file) {
+            echo '<link rel="stylesheet" href="' . \Initiator::e($css . $file) . '">';
+        }
+        echo '</head><body class="login-page bg-body-secondary">';
+        echo '<main class="login-box">';
+        echo '<div class="login-logo"><b>FOG</b> Project</div>';
+        echo '<div class="card"><div class="card-body login-card-body">';
+        echo '<h1 class="h5 text-center">' . \Initiator::e($title) . '</h1>';
+        echo '<p>' . \Initiator::e(
+            sprintf(
+                _('%1$s signed you in as %2$s. A FOG account with that name exists. Enter the FOG password of that account to link the two. FOG asks for it only once.'),
+                (string)$provider->get('name'),
+                $pending['username']
+            )
+        ) . '</p>';
+        echo '<p class="form-text text-break">' . \Initiator::e(
+            sprintf(_('Provider subject: %s'), (string)$pending['claims']['sub'])
+        ) . '</p>';
+        if ('' !== $error) {
+            echo '<div class="alert alert-danger" role="alert">'
+                . \Initiator::e($error) . '</div>';
+        }
+        echo '<form method="post" action="'
+            . \Initiator::e(OIDC::webrootBase() . OIDC::LINK_PATH) . '">';
+        echo '<input type="hidden" name="_csrf" value="' . \Initiator::e($csrf) . '">';
+        echo '<label class="form-label" for="account">' . _('FOG account') . '</label>';
+        echo '<input class="form-control mb-3" id="account" type="text"'
+            . ' autocomplete="username" readonly value="'
+            . \Initiator::e($pending['account']) . '">';
+        echo '<label class="form-label" for="password">' . _('FOG password') . '</label>';
+        echo '<input class="form-control mb-3" id="password" name="password"'
+            . ' type="password" autocomplete="current-password" required autofocus>';
+        // First in the form, so the Enter key sends the password.
+        echo '<button type="submit" class="btn btn-primary float-end">'
+            . _('Link and sign in') . '</button>';
+        echo '<button type="submit" name="cancel" value="1" formnovalidate'
+            . ' class="btn btn-outline-secondary float-start">' . _('Cancel') . '</button>';
+        echo '</form><div class="clearfix"></div>';
+        echo '<p class="form-text mt-3 mb-0">' . _('No FOG password? Ask a FOG administrator with full access to open your user account in FOG and approve the link. Then sign in with your identity provider again.') . '</p>';
+        echo '</div></div></main></body></html>';
+        exit;
     }
     /**
      * Sends the browser somewhere and stops.

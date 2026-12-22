@@ -147,13 +147,18 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $foreign = false;
         $tmpUser = self::provisionFromDirectory(
             $user,
-            function ($LDAP, $needDisplay) use ($user, $pass) {
+            function ($LDAP, $needDisplay, $otherName) use ($user, $pass) {
                 $matched = $LDAP->authLDAP($user, $pass);
                 return [
                     'matched' => $matched,
                     'display' => (
                         false !== $matched && $needDisplay
                         ? $LDAP->getDisplayName($user, $pass)
+                        : ''
+                    ),
+                    'refusal' => (
+                        false !== $matched && '' !== $otherName
+                        ? $LDAP->otherNameRefusal($otherName, $pass)
                         : ''
                     )
                 ];
@@ -183,16 +188,19 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * ownership check, the union across servers, provisioning, the grant
      * sync and its record -- is one code path, so the two cannot drift.
      *
-     * $askServer receives the server and whether this is the first server
+     * $askServer receives the server, whether this is the first server
      * that has accepted the user so far (display name and API access come
-     * from that one, so a later server need not be asked for them). It
-     * returns ['matched' => false|array, 'display' => string], or null to
-     * skip the server. 'matched' follows LDAP::authLDAP()'s contract.
+     * from that one, so a later server need not be asked for them), and the
+     * name of the FOG account when it differs from the username in more than
+     * case, or ''. It returns ['matched' => false|array, 'display' =>
+     * string, 'refusal' => string], or null to skip the server. 'matched'
+     * follows LDAP::authLDAP()'s contract, and 'refusal' follows
+     * LDAP::otherNameRefusal()'s.
      *
      * @param string   $username  the user to provision
      * @param callable $askServer asks one server about the user
-     * @param bool     $foreign   set true when an existing row that this
-     *                            plugin does not own was the reason for null
+     * @param bool     $foreign   set true when an existing row that is not
+     *                            the person's was the reason for null
      *
      * @return \FOG\Items\User|null the saved user, or null when no
      *                              directory vouches for them
@@ -229,8 +237,31 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         /**
-         * Create our new user (initially at least)
+         * The column compares names without accents and in a loose way, so
+         * the row can be the account of somebody else. A difference in case
+         * is the same name. For any other difference the directory decides:
+         * both names must be the same entry.
          */
+        $otherName = '';
+        if ($tmpUser->isValid()
+            && mb_strtolower((string)$tmpUser->get('name'), 'UTF-8') !== mb_strtolower((string)$user, 'UTF-8')
+        ) {
+            $otherName = (string)$tmpUser->get('name');
+        }
+        /**
+         * The sql_mode of the server applies. Without a strict mode MySQL
+         * cuts a name that the column cannot hold and does not say so: at
+         * 255 characters, or at the first 4-byte character. The cut name can
+         * be the name of a different account, so such a name never gets an
+         * account.
+         */
+        if (!$tmpUser->isValid()
+            && (trim((string)$user) !== (string)$user
+            || 1 !== preg_match('/^[\x{0}-\x{FFFF}]{1,255}$/Du', (string)$user))
+        ) {
+            self::_logRefusal('the database cannot store the name');
+            return null;
+        }
         $items = \FOG\Router\Route::getList('ldap');
         /**
          * Authenticate against every configured LDAP server and union what
@@ -255,13 +286,19 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $ldapAPI = 0;
         foreach ($items as $ldap) {
             $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
-            $answer = $askServer($LDAP, !$authenticated);
+            $answer = $askServer($LDAP, !$authenticated, $otherName);
             if (!is_array($answer)) {
                 continue;
             }
             $matched = $answer['matched'];
             if (false === $matched) {
                 continue;
+            }
+            // Every server that accepts the person has to agree.
+            if ('' !== $otherName && '' !== ($answer['refusal'] ?? null)) {
+                self::_logRefusal((string)($answer['refusal'] ?? 'no answer about the name of the FOG account'));
+                $foreign = true;
+                return null;
             }
             /**
              * Display name and API access come from the first server that
@@ -294,15 +331,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if (!$authenticated) {
             return null;
         }
-        // Rows this plugin created before it stopped storing directory
-        // passwords still hold a bcrypt hash of the user's real password.
-        // Overwrite uPass once, on the first login after the upgrade, and
-        // leave it alone thereafter -- hashing a fresh token on every login
-        // would burn a bcrypt round per sign-in for no benefit.
-        $needsPassword = (
-            !$tmpUser->isValid()
-            || self::AUTH_SOURCE !== $tmpUser->get('authsource')
-        );
+        // The stored password of an account that exists stays: core refuses
+        // it for an account of a directory.
+        if (!$tmpUser->isValid()) {
+            $tmpUser = self::_createUser($user);
+            if (null === $tmpUser) {
+                return null;
+            }
+        }
         // uType is no longer written. It carried two meanings at once --
         // "this plugin owns the row" and "this account is an admin" -- and
         // both have moved: provenance is authsource, authorization is the
@@ -314,17 +350,88 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ->set('display', $displayName)
             ->set('api', $ldapAPI)
             ->set('authsource', self::AUTH_SOURCE);
-        if ($needsPassword) {
-            // Never the directory password. The account is authenticated by
-            // the vouch below, so uPass only has to be something no typed
-            // password can ever match.
-            $tmpUser->set('password', self::getToken(64));
-        }
         self::_syncTargets($tmpUser, $roleIds, $groupIds);
         $tmpUser->save();
-        // After the save: a first-time user has no id until then.
         self::_recordGrants($tmpUser, $roleIds, $groupIds);
         return $tmpUser;
+    }
+    /**
+     * Creates the account of a directory user who has none.
+     *
+     * The directory servers were asked since the name was looked up, and an
+     * account can take the name in that time. The normal save() of a new
+     * object updates the row that has the name, so this inserts and fails
+     * when the name exists. The next sign-in then finds that account, and
+     * provisionFromDirectory() decides about it.
+     *
+     * @param string $name the username
+     *
+     * @return \FOG\Items\User|null the stored account, or null
+     */
+    private static function _createUser($name)
+    {
+        $new = (new \FOG\Items\User())
+            ->set('name', $name)
+            ->set('authsource', self::AUTH_SOURCE)
+            // Never the directory password: only something that no typed
+            // password can match.
+            ->set('password', self::getToken(64));
+        if (method_exists($new, 'plainInsert')) {
+            try {
+                $saved = $new->plainInsert()->save();
+            } catch (\FOG\Exception\DuplicateKey $e) {
+                self::_logRefusal('another account took the name');
+                return null;
+            }
+            if (!$saved) {
+                self::_logRefusal('database error');
+                return null;
+            }
+        } else {
+            // FOG 1.6: insert the name first, then save() by the id.
+            self::$DB->query(
+                'INSERT INTO `users` (`uName`, `uPass`, `uAuthSource`) '
+                . 'VALUES (:name, :pass, :source)',
+                [],
+                [
+                    'name' => $name,
+                    'pass' => $new->get('password'),
+                    'source' => self::AUTH_SOURCE
+                ]
+            );
+            if (self::$DB->error) {
+                self::_logRefusal(
+                    1062 === (int)self::$DB->errorCode
+                    ? 'another account took the name'
+                    : 'database error'
+                );
+                return null;
+            }
+            $new->set('id', self::$DB->insertId())->save();
+            // save() does this for an account that has no id yet.
+            if (!\FOG\Auth\SiteScope::sitesInUse()) {
+                \FOG\Auth\SiteScope::joinCatchAll((int)$new->get('id'));
+            }
+        }
+        $stored = new \FOG\Items\User((int)$new->get('id'));
+        if (!$stored->isValid() || $stored->get('name') !== $name) {
+            self::_logRefusal('the database stored a different name');
+            return null;
+        }
+        return $stored;
+    }
+    /**
+     * Logs why a directory user gets no account.
+     *
+     * Without the name: a person can type a password in its place.
+     *
+     * @param string $reason the reason
+     *
+     * @return void
+     */
+    private static function _logRefusal($reason)
+    {
+        error_log('FOG LDAP: a directory user was refused: ' . $reason);
     }
     /**
      * The roles and user groups a set of matched groups grants.

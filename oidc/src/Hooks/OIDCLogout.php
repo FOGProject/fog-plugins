@@ -75,7 +75,7 @@ class OIDCLogout extends \FOG\Base\Hook
      * way to sign in as anybody else at all.
      *
      * Only for a session that was actually made by this plugin: the values
-     * this reads are written by OIDCFlow::callback() and by nothing else, so
+     * this reads are written by OIDCFlow::_signIn() and by nothing else, so
      * a password session has nothing stored and this returns without
      * touching $redirect. An install with no provider using the setting
      * therefore behaves exactly as it did before.
