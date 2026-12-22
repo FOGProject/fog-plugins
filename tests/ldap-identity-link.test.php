@@ -386,18 +386,18 @@ namespace {
         $servers = $pair($two);
         $accounts(['kim' => 'ldap']);
         $linked([1, $one, 3]);
-        $GLOBALS['searched'] = [];
-        $is('not asked for a person who has a link', 3 === $in('kim') && [[1, $one, 3]] === $links()
-            && [] === array_filter($GLOBALS['searched'], static function ($row) {
+        // With a password, the sign-in itself searches there once.
+        $asked = static function () use ($kerberos) {
+            return ($kerberos ? 0 : 1) !== count(array_filter($GLOBALS['searched'], static function ($row) {
                 return 2 === $row[0];
             }));
+        };
+        $GLOBALS['searched'] = [];
+        $is('not asked for a person who has a link', 3 === $in('kim') && [[1, $one, 3]] === $links() && !$asked());
         $linked([1, $three, 3]);
         $GLOBALS['searched'] = [];
         $before = $state();
-        $is('nor when the account belongs to somebody else', 0 === $in('kim') && $refused("here: $other", $before)
-            && [] === array_filter($GLOBALS['searched'], static function ($row) {
-                return 2 === $row[0];
-            }));
+        $is('nor when the account belongs to somebody else', 0 === $in('kim') && $refused("here: $other", $before) && !$asked());
         foreach (
             [
                 'the same person' => [$pair($one), true],
@@ -447,7 +447,7 @@ namespace {
             ) {
                 foreach (
                     [
-                        'matching off' => [['useGroupMatch' => '0'], ['kim']],
+                        'matching off' => [['useGroupMatch' => '0'], ['kim', 'mal']],
                         'matching on' => [['useGroupMatch' => '1'], ['kim', 'mal']],
                         'no bind account' => [['bindDN' => ''], $kerberos ? [] : ['kim']]
                     ] as $setup => list($row, $people)
@@ -463,9 +463,9 @@ namespace {
                 }
                 // The other server has one entry, and accepts the person.
                 foreach (['0' => [], '1' => ['noRealm' => '1']] as $matching => $realm) {
-                    // With a link the other servers get no question after a
-                    // wrong password, or without the realm.
-                    $signsIn = '0' === (string)$matching && !$kerberos || $kerberos && $realm;
+                    // With a link the other servers get no question without
+                    // the realm.
+                    $signsIn = $kerberos && $realm;
                     foreach ([[1, 2], [2, 1]] as list($good, $bad)) {
                         $accounts($names);
                         $linked(...array_map(static function ($link) use ($good) {

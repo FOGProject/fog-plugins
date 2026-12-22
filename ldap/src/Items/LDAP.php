@@ -1167,7 +1167,8 @@ class LDAP extends \FOG\Base\FOGController
                 $user,
                 $searchDN
             );
-            $userDN1 = sprintf(
+            // A name with an @, such as a userPrincipalName, has its domain.
+            $userDN1 = false !== strpos($user, '@') ? $user : sprintf(
                 '%s@%s',
                 $user,
                 $userDomain
@@ -1391,19 +1392,19 @@ class LDAP extends \FOG\Base\FOGController
          * for a single sign-in, and on a remote directory a round trip is
          * ~35ms.
          *
-         * On the else path the DN is *constructed* (uid=user,searchDN, or
-         * user@domain, or domain\user) rather than read back, and the
-         * guess that happened to bind is not necessarily the canonical DN,
-         * so that path still has to look it up.
+         * On the else path there is no bind account, so the DN is
+         * *constructed* (uid=user,searchDN, or user@domain, or domain\user)
+         * rather than read back, and the guess that happened to bind is not
+         * necessarily the canonical DN, so that path still has to look it up.
          */
-        $userDNFromSearch = ($useGroupMatch > 0 && !empty($bindDN));
+        $userDNFromSearch = !empty($bindDN);
         /**
-         * If binddn is set run through it.
-         * Of course we don't need to do this if the
-         * use group match isn't set.  We do still need
-         * to run the main parsing checks.
+         * With a bind account the entry is found first, whether or not group
+         * matching is on. A bind name built from the username is only a
+         * guess: it does not find a person in a lower OU, or by another
+         * attribute than the one in the DN.
          */
-        if ($useGroupMatch > 0 && !empty($bindDN)) {
+        if ($userDNFromSearch) {
             /**
              * If no bind password return immediately
              */
@@ -1494,7 +1495,8 @@ class LDAP extends \FOG\Base\FOGController
                 $user,
                 $searchDN
             );
-            $userDN1 = sprintf(
+            // A name with an @, such as a userPrincipalName, has its domain.
+            $userDN1 = false !== strpos($user, '@') ? $user : sprintf(
                 '%s@%s',
                 $user,
                 $userDomain
@@ -1591,11 +1593,9 @@ class LDAP extends \FOG\Base\FOGController
             /**
              * The password must be the password of the entry that the search
              * found. The bind above proves that only when it used this DN.
-             * The bind account, if there is one, reads the groups after it.
              */
             if (0 !== strcasecmp($boundAs, $userDN)
-                && (!@$this->bind($userDN, $pass)
-                || (!empty($bindDN) && !@$this->bind($bindDN, $bindPass)))
+                && !@$this->bind($userDN, $pass)
             ) {
                 error_log(
                     sprintf(
