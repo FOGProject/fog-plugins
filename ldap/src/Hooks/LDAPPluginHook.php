@@ -276,6 +276,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $answers = [];
         $others = [];
         $several = [];
+        $noGroup = [];
         foreach (\FOG\Router\Route::getList('ldap') as $ldap) {
             $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
             $answer = $askServer($LDAP);
@@ -289,6 +290,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 ];
             } else {
                 $others[] = $LDAP;
+                if ($LDAP->inNoMappedGroup()) {
+                    $noGroup[] = [
+                        'server' => $LDAP,
+                        'external' => $hasLinks ? $LDAP->signedInID() : ''
+                    ];
+                }
             }
         }
         try {
@@ -307,6 +314,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 return null;
             }
             if (!$answers) {
+                self::_endRights($user, $noGroup, $others);
                 return null;
             }
             list($tmpUser, $answers) = self::_accountFor($user, $answers, $hasLinks ? $others : null);
@@ -938,6 +946,263 @@ class LDAPPluginHook extends \FOG\Base\Hook
             throw new \Exception('the database stored a different name');
         }
         return $stored;
+    }
+    /**
+     * Ends what LDAP gave to a person who is in no mapped group any more.
+     *
+     * Only when every server gave a definite answer: it proved the person and
+     * found no mapped group, or it has no entry with the username. Then the
+     * account loses the roles and user groups on its LDAPUserGrant record, and
+     * its API access, API tokens, OAuth clients and remembered sign-ins stop.
+     * What an administrator gave by hand stays.
+     *
+     * @param string $name    the username
+     * @param array  $noGroup the servers that proved the person and found no
+     *                        mapped group, as rows of server and external
+     * @param array  $others  every server that did not accept the person
+     *
+     * @return void
+     */
+    private static function _endRights($name, array $noGroup, array $others)
+    {
+        if (!$noGroup) {
+            return;
+        }
+        $userId = 0;
+        try {
+            $user = self::_accountWithoutGroups($name, $noGroup);
+            $userId = (int)$user->get('id');
+            if ($userId < 1) {
+                return;
+            }
+            $prior = self::_priorGrants($userId);
+            if (!array_filter($prior) && !$user->get('api') && !array_filter(self::_credentials($userId))) {
+                return;
+            }
+            self::_assertNoServerLeft([$name, (string)$user->get('name')], $userId, $noGroup, $others);
+            // The directory decides here, not an account that is signed in.
+            $signIn = [\FOG\Auth\Authorization::class, 'asSignIn'];
+            $work = static function () use ($userId) {
+                return self::_takeRights($userId);
+            };
+            $done = is_callable($signIn) ? $signIn($work) : $work();
+        } catch (\Exception $e) {
+            error_log(
+                'FOG LDAP: a person is in no mapped group, and the rights of FOG account ' . $userId . ' stay: '
+                . ($e instanceof \PDOException ? 'database error' : $e->getMessage())
+            );
+            return;
+        }
+        if ($done['kept']) {
+            error_log(
+                'FOG LDAP: FOG account ' . $userId . ' is in no mapped group and keeps ' . implode(', ', $done['kept'])
+                . ', because no other administrator is left'
+            );
+        }
+        unset($done['kept']);
+        if (array_filter($done)) {
+            LDAPIdentity::audit(
+                'ldap.rights.ended',
+                $user,
+                [
+                    'name' => $name,
+                    'servers' => array_map(static function ($answer) {
+                        return (string)$answer['server']->get('name');
+                    }, $noGroup),
+                    'reason' => 'in no mapped group'
+                ] + $done
+            );
+        }
+    }
+    /**
+     * The account of a person whom the groups refused.
+     *
+     * By link, or by name for an account that has no link, as in a sign-in.
+     *
+     * @param string $name    the username
+     * @param array  $noGroup the servers that proved the person
+     *
+     * @throws \Exception when it is not clear which account it is
+     * @return \FOG\Items\User not valid when there is none
+     */
+    private static function _accountWithoutGroups($name, array $noGroup)
+    {
+        $named = self::_byName($name);
+        $links = LDAPIdentity::related(
+            $named->get('id'),
+            array_filter(array_column($noGroup, 'external'), 'strlen')
+        );
+        $user = self::_linkedAccount($links, $noGroup, $named);
+        if ($user->isValid()) {
+            return $user;
+        }
+        if (!$named->isValid()
+            || in_array((int)$named->get('id'), array_column($links, 'user'), true)
+            || mb_strtolower((string)$named->get('name'), 'UTF-8') !== mb_strtolower((string)$name, 'UTF-8')
+        ) {
+            // The account of somebody else.
+            return new \FOG\Items\User(0);
+        }
+        self::_assertSameKind($noGroup, false);
+        return $named;
+    }
+    /**
+     * Refuses while a server can still give the person rights.
+     *
+     * @param array $names   the names of the person
+     * @param int   $userId  the account
+     * @param array $noGroup the servers that proved the person and found no
+     *                       mapped group
+     * @param array $others  every server that did not accept the person
+     *
+     * @throws \Exception with the reason
+     * @return void
+     */
+    private static function _assertNoServerLeft(array $names, $userId, array $noGroup, array $others)
+    {
+        $proved = [];
+        foreach ($noGroup as $answer) {
+            $proved[(int)$answer['server']->get('id')] = $answer['external'];
+        }
+        foreach (LDAPIdentity::related($userId, []) as $link) {
+            if ($link['external'] !== ($proved[$link['server']] ?? null)) {
+                throw new \Exception('the account is linked to an entry that no server refused now');
+            }
+        }
+        foreach ($others as $LDAP) {
+            if ($LDAP->inNoMappedGroup()) {
+                continue;
+            }
+            foreach (array_unique($names) as $name) {
+                // null is a server that does not say it.
+                if ([] !== $LDAP->entriesFor($name)) {
+                    throw new \Exception($LDAP->get('name') . ' can have the person too');
+                }
+            }
+        }
+    }
+    /**
+     * The API tokens, OAuth clients and remembered sign-ins that work.
+     *
+     * @param int $userId the account
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array lists of ids, by class name
+     */
+    private static function _credentials($userId)
+    {
+        $queries = [
+            'APIToken' => 'SELECT `atID` AS `id` FROM `apiTokens` WHERE `atUserID` = :user AND `atEnabled` = \'1\'',
+            'OAuthClient' => 'SELECT `ocID` AS `id` FROM `oauthClients` WHERE `ocUserID` = :user AND `ocEnabled` = \'1\'',
+            'UserAuth' => 'SELECT `uaID` AS `id` FROM `userAuths` WHERE `uaUserID` = :user'
+        ];
+        $found = [];
+        foreach ($queries as $class => $sql) {
+            // FOG 1.6 does not have each of them.
+            $found[$class] = class_exists('FOG\\Items\\' . $class)
+                ? array_column(LDAPDatabase::readRows($sql, ['user' => (int)$userId]), 'id')
+                : [];
+        }
+        return $found;
+    }
+    /**
+     * Whether FOG has an administrator after a change, also one who can use
+     * the web interface.
+     *
+     * No when core cannot read it.
+     *
+     * @param array $changes the change, for Authorization::adminExistsGiven()
+     *
+     * @return bool
+     */
+    private static function _adminRemains(array $changes)
+    {
+        return \FOG\Auth\Authorization::adminExistsGiven($changes)
+            && \FOG\Auth\Authorization::adminExistsGiven(['interactiveOnly' => true] + $changes);
+    }
+    /**
+     * Takes the rights that LDAP gave, but never the last administrator.
+     *
+     * The tokens are disabled and not deleted, as an administrator does it.
+     *
+     * @param int $userId the account
+     *
+     * @throws \Exception when nothing was changed
+     * @return array what was taken: roles, usergroups, api, tokens, clients
+     *               and remembered; and kept, as text
+     */
+    private static function _takeRights($userId)
+    {
+        $done = [];
+        LDAPDatabase::holdAdminLock();
+        LDAPDatabase::inTransaction(static function () use ($userId, &$done) {
+            $locked = LDAPDatabase::readRows(
+                'SELECT `uId` FROM `users` WHERE `uId` = :id '
+                . 'AND `uAuthSource` = :source FOR UPDATE',
+                ['id' => $userId, 'source' => self::AUTH_SOURCE]
+            );
+            if (!$locked) {
+                throw new \Exception('the account changed during this sign-in');
+            }
+            $user = new \FOG\Items\User($userId);
+            $prior = self::_priorGrants($userId);
+            $left = $keep = $done = [];
+            foreach (['roles', 'usergroups'] as $kind) {
+                $left[$kind] = array_map('strval', (array)$user->get($kind));
+                $keep[$kind] = $done[$kind] = [];
+            }
+            $done['kept'] = [];
+            foreach (['roles', 'usergroups'] as $kind) {
+                foreach (array_intersect($prior[$kind], $left[$kind]) as $id) {
+                    $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
+                    if (self::_adminRemains([
+                        'userRoles' => [$userId => $without['roles']],
+                        'userGroups' => [$userId => $without['usergroups']]
+                    ])) {
+                        $left = $without;
+                        $done[$kind][] = (int)$id;
+                    } else {
+                        $keep[$kind][] = $id;
+                        $done['kept'][] = ('roles' === $kind ? 'role ' : 'user group ') . $id;
+                    }
+                }
+            }
+            $credentials = self::_credentials($userId);
+            $stop = self::_adminRemains(['excludeUsers' => [$userId]]);
+            if (!$stop && ($user->get('api') || array_filter($credentials))) {
+                $done['kept'][] = 'its API access and remembered sign-ins';
+            }
+            $done['api'] = $stop && (bool)$user->get('api');
+            self::_syncTargets($user, $keep['roles'], $keep['usergroups']);
+            if ($done['api']) {
+                // This also stops the token on the account itself.
+                $user->set('api', '0');
+            }
+            if ($done['api'] || $done['roles'] || $done['usergroups']) {
+                if (!$user->save()) {
+                    throw new \Exception('database error');
+                }
+            }
+            if (array_filter($prior)) {
+                self::_recordGrants($user, $keep['roles'], $keep['usergroups']);
+            }
+            foreach (['tokens' => 'APIToken', 'clients' => 'OAuthClient'] as $kind => $class) {
+                $done[$kind] = $stop ? array_map('intval', $credentials[$class]) : [];
+                $class = 'FOG\\Items\\' . $class;
+                foreach ($done[$kind] as $id) {
+                    // It can be off already: a client stops its own tokens.
+                    (new $class($id))->setEnabled(false);
+                }
+            }
+            $done['remembered'] = $stop ? count($credentials['UserAuth']) : 0;
+            if ($stop) {
+                self::$DB->query('DELETE FROM `userAuths` WHERE `uaUserID` = :user', [], ['user' => $userId]);
+                if (array_filter(self::_credentials($userId))) {
+                    throw new \Exception('the credentials of the account could not be stopped');
+                }
+            }
+        });
+        return $done;
     }
     /**
      * Records why a person whom a directory knows gets no account.

@@ -87,7 +87,7 @@ namespace {
     }
     $want = [
         ['Microsoft AD', 'samAccountName', 'name', 'member'],
-        ['OpenLDAP', 'cn', 'name', 'member'],
+        ['OpenLDAP', 'cn', 'cn', 'member'],
         ['Generic LDAP', 'uid', 'cn', 'uniqueMember'],
         ['FreeIPA', 'uid', 'cn', 'member'],
     ];

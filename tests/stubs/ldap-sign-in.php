@@ -113,7 +113,12 @@ namespace FOG\Auth {
     {
         public static function adminExistsGiven(array $changes)
         {
-            return [] !== array_diff($GLOBALS['admins'] ?? [], $changes['excludeUsers']);
+            $admins = array_diff($GLOBALS['admins'] ?? [], $changes['excludeUsers'] ?? []);
+            // With $GLOBALS['adminRole'] an account is one through that role.
+            foreach (isset($GLOBALS['adminRole']) ? $changes['userRoles'] ?? [] : [] as $user => $roles) {
+                $admins = array_diff($admins, in_array((string)$GLOBALS['adminRole'], array_map('strval', $roles), true) ? [] : [$user]);
+            }
+            return [] !== $admins;
         }
         public static function assertPermission($permission, $refusal)
         {
@@ -171,6 +176,67 @@ namespace FOG\Plugins\LDAP\Items {
         file_get_contents(dirname(__DIR__, 2) . '/ldap/src/Items/LDAP.php'),
         1
     ));
+    /**
+     * The groups of a server that a search finds: 'groups' is DN => attributes.
+     * 'groupCodes' holds the LDAP errors of the next group searches, and a
+     * code of 1 gives no result.
+     */
+    function directoryGroups(array $server, $base, $filter, $attributes, $only = 0, $limit = 0)
+    {
+        $GLOBALS['groupFilters'][] = $filter;
+        $GLOBALS['ldapError'] = (int)array_shift($GLOBALS['groupCodes']);
+        $groups = $server['groups'] ?? [];
+        $holds = static function (array $values, $wanted) {
+            return in_array(mb_strtolower($wanted, 'UTF-8'), array_map(static function ($value) {
+                return mb_strtolower($value, 'UTF-8');
+            }, $values), true);
+        };
+        // The groups above a member, for the chain rule.
+        $above = static function ($attribute, $member, array $seen = []) use (&$above, $groups, $holds) {
+            foreach ($groups as $dn => $group) {
+                if (!isset($seen[$dn]) && $holds($group[$attribute] ?? [], $member)) {
+                    $seen = $above($attribute, $dn, $seen + [$dn => true]);
+                }
+            }
+            return $seen;
+        };
+        $matches = static function ($filter, $dn, $group) use (&$matches, $holds, $above) {
+            if (preg_match('/^\(([&|])(.*)\)$/s', $filter, $part)) {
+                preg_match_all('/\((?:[^()]|(?R))*\)/', $part[2], $inner);
+                $yes = array_filter($inner[0], static function ($one) use ($matches, $dn, $group) {
+                    return $matches($one, $dn, $group);
+                });
+                return '&' === $part[1] ? count($yes) === count($inner[0]) : [] !== $yes;
+            }
+            list($attribute, $value) = explode('=', substr($filter, 1, -1), 2);
+            $attribute = strtolower($attribute);
+            if ('*' === $value) {
+                return !empty($group[$attribute]);
+            }
+            $value = preg_replace_callback('/\\\\([0-9a-f]{2})/i', static function ($hex) {
+                return chr(hexdec($hex[1]));
+            }, $value);
+            if (':' === substr($attribute, -1)) {
+                return isset($above(strstr($attribute, ':', true), $value)[$dn]);
+            }
+            // OpenLDAP finds a cn by its supertype, and gives no "name".
+            return $holds('name' === $attribute ? $group['cn'] ?? [] : $group[$attribute] ?? [], $value);
+        };
+        $found = [];
+        foreach (1 === $GLOBALS['ldapError'] ? [] : $groups as $dn => $group) {
+            if (!$matches($filter, $dn, $group) || ($limit && count($found) >= $limit)) {
+                continue;
+            }
+            $entry = ['dn' => $dn];
+            foreach (array_intersect_key($group, array_flip(array_map('strtolower', $attributes))) as $name => $values) {
+                $entry[$name] = ['count' => count($values)] + $values;
+            }
+            // Like get_entries(): the names by number, and how many there are.
+            $names = array_slice(array_keys($entry), 1);
+            $found[] = $entry + $names + ['count' => count($names)];
+        }
+        return 1 === $GLOBALS['ldapError'] ? false : new \ArrayObject($found);
+    }
     /** The directory in $GLOBALS['servers'][id]. */
     class LDAP extends RealLDAP
     {
@@ -206,6 +272,9 @@ namespace FOG\Plugins\LDAP\Items {
                     if ('' === $GLOBALS['boundAs'] && isset($server['anonymous'])) {
                         $GLOBALS['ldapError'] = $server['anonymous'];
                         return false;
+                    }
+                    if (false === stripos($args[1], 'objectclass=person')) {
+                        return directoryGroups($server, ...$args);
                     }
                     $name = preg_replace('/^.*\(\w+=(.*)\)\)$/', '$1', $args[1]);
                     $GLOBALS['searched'][] = [$this->get('id'), $name, $GLOBALS['boundAs']];
@@ -343,6 +412,34 @@ namespace {
             return $this;
         }
     }
+    /** An API token, an OAuth client: setEnabled(false) turns it off. */
+    class TableCredential
+    {
+        const TABLE = '';
+        private $_id;
+        public function __construct($id)
+        {
+            $this->_id = $id;
+        }
+        public function setEnabled($enabled)
+        {
+            if (empty($GLOBALS['stuck'])) {
+                unset(TableDb::$credentials[static::TABLE][$this->_id]);
+            }
+            return true;
+        }
+    }
+    class TableToken extends TableCredential
+    {
+        const TABLE = 'apiTokens';
+    }
+    class TableClient extends TableCredential
+    {
+        const TABLE = 'oauthClients';
+    }
+    class_alias('TableToken', 'FOG\Items\APIToken');
+    class_alias('TableClient', 'FOG\Items\OAuthClient');
+    class_alias('TableCredential', 'FOG\Items\UserAuth');
     class_alias($old ? 'TableUser' : 'TableNewUser', 'FOG\Items\User');
 
     /** The users and ldapIdentity tables, and nothing else. */
@@ -350,6 +447,10 @@ namespace {
     {
         /** ldapIdentity: rows of id, server, external, user and name. */
         public static $links = [];
+        /** ldapUserGrant: account => rows of type and id. */
+        public static $grants = [];
+        /** The credentials that work: table => id => account. */
+        public static $credentials = [];
         public $error = false;
         public $errorCode = 0;
         private $_id = 0;
@@ -363,7 +464,7 @@ namespace {
                     // The other request has its own connection.
                     $saved = $this->_saved;
                     $run();
-                    $this->_saved = [TableUser::$rows, self::$links];
+                    $this->_saved = [TableUser::$rows, self::$links, self::$grants, self::$credentials];
                     if (null === $saved) {
                         $this->_saved = null;
                     }
@@ -380,9 +481,9 @@ namespace {
                 return $this->_fail('deadlock', 1213);
             }
             if ('START TRANSACTION' === $sql) {
-                $this->_saved = [TableUser::$rows, self::$links];
+                $this->_saved = [TableUser::$rows, self::$links, self::$grants, self::$credentials];
             } elseif ('ROLLBACK' === $sql) {
-                list(TableUser::$rows, self::$links) = $this->_saved;
+                list(TableUser::$rows, self::$links, self::$grants, self::$credentials) = $this->_saved;
                 $this->_saved = null;
             } elseif ('COMMIT' === $sql) {
                 $this->_saved = null;
@@ -462,6 +563,30 @@ namespace {
                 }
             } elseif (false !== strpos($sql, 'ldapGroupRoleAssoc')) {
                 $GLOBALS['granted'][] = $bind['server'];
+                $this->_rows = $GLOBALS['roleRows'] ?? [];
+            } elseif (0 === strpos($sql, 'SELECT `lgName` FROM `LDAPGroups`')) {
+                if (!empty($GLOBALS['noMapping'])) {
+                    return $this->_fail('gone away', 2006);
+                }
+                foreach ($GLOBALS['mapped'][$bind['server']] ?? [] as $name) {
+                    $this->_rows[] = ['lgName' => $name];
+                }
+            } elseif (false !== strpos($sql, 'FROM `ldapUserGrant`') && 0 === strpos($sql, 'SELECT')) {
+                foreach (self::$grants[$bind['user']] ?? [] as $grant) {
+                    $this->_rows[] = ['lugTargetType' => $grant[0], 'lugTargetID' => $grant[1]];
+                }
+            } elseif (0 === strpos($sql, 'DELETE FROM `ldapUserGrant`')) {
+                unset(self::$grants[$bind['user']]);
+            } elseif (0 === strpos($sql, 'INSERT IGNORE INTO `ldapUserGrant`')) {
+                self::$grants[$bind['user']][] = [$bind['type'], (string)$bind['target']];
+            } elseif (preg_match('/^SELECT `(?:at|oc|ua)ID` AS `id` FROM `(\w+)`/', $sql, $part)) {
+                foreach (self::$credentials[$part[1]] ?? [] as $id => $user) {
+                    if ($user === $bind['user']) {
+                        $this->_rows[] = ['id' => (string)$id];
+                    }
+                }
+            } elseif (0 === strpos($sql, 'DELETE FROM `userAuths`')) {
+                self::$credentials['userAuths'] = array_diff(self::$credentials['userAuths'] ?? [], [$bind['user']]);
             }
             return $this;
         }

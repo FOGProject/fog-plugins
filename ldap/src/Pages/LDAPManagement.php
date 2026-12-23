@@ -16,6 +16,7 @@
 namespace FOG\Plugins\LDAP\Pages;
 
 use FOG\Plugins\LDAP\Items\LDAP;
+use FOG\Plugins\LDAP\Util\LDAPDatabase;
 
 /**
  * The ldap management page
@@ -156,8 +157,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
      *
      * The group attribute is the one that LDAP::_namesFromEntries() reads the
      * group's name from. Generic LDAP uses groupOfUniqueNames, which must have
-     * a cn (RFC 4519). An ou is optional, and OpenLDAP does not return an
-     * attribute called "name".
+     * a cn (RFC 4519), and so must the groupOfNames of OpenLDAP. An ou is
+     * optional, and OpenLDAP does not return an attribute called "name".
      *
      * @return array
      */
@@ -173,7 +174,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             [
                 'label' => _('OpenLDAP'),
                 'userNameAttr' => 'cn',
-                'groupNameAttr' => 'name',
+                'groupNameAttr' => 'cn',
                 'grpMemberAttr' => 'member'
             ],
             [
@@ -1904,6 +1905,28 @@ class LDAPManagement extends \FOG\Base\FOGPage
                     . 'groups cannot be read and these mappings are not '
                     . 'used. Users who can bind receive the fallback role '
                     . 'from the global LDAP settings instead.'
+                )
+            );
+            echo '</div>';
+        }
+        $dead = LDAP::deadMappings(
+            array_column(
+                LDAPDatabase::readRows(
+                    'SELECT `lgName` FROM `LDAPGroups` WHERE `lgServerID` = :server',
+                    ['server' => (int)$this->obj->get('id')]
+                ),
+                'lgName'
+            )
+        );
+        if ($dead) {
+            echo '<div class="alert alert-warning">';
+            echo \Initiator::e(
+                sprintf(
+                    _(
+                        'These names are parts of a DN and match no group: '
+                        . '%s. Map the name of the group, or its full DN.'
+                    ),
+                    implode('; ', $dead)
                 )
             );
             echo '</div>';
