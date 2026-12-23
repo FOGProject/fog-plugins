@@ -150,8 +150,9 @@ class AddLDAPMenuItem extends \FOG\Base\Hook
         $arguments['menu']['export'] = _('Export LDAP');
         $arguments['menu']['import'] = _('Import LDAP');
         // Both add servers, and LDAP::save() needs full access for that.
-        // Core would keep them for ldap.create. This changes what is shown
-        // only.
+        // Core would keep them for ldap.create. Core's importPost() reads this
+        // menu too, so LDAPManagement::importPost() refuses first, with the
+        // reason.
         if (!\FOG\Auth\Authorization::can('*')) {
             unset($arguments['menu']['add'], $arguments['menu']['import']);
         }
