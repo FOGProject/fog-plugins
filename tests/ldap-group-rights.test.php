@@ -387,12 +387,26 @@ namespace {
                 TableDb::link(2, 'uuid:22222222-0000-4000-8000-000000000000', 3);
             }
         ];
+        $cutOff = static function () {
+            return (bool)preg_grep('/cut off a group search .*only the groups that came back were used/', $GLOBALS['serverLog']);
+        };
         foreach ($cases as $label => $prepare) {
             $start();
             $prepare();
             $before = $state();
             $is("nothing ends when $label", 0 === $in('nobody', $kerberos) && $before === $state());
+            $is("the log says a cut off search when $label", $cutOff() === (false !== strpos($label, 'was cut off')));
         }
+        // A part of the groups still signs in, and the log says so.
+        foreach (['size' => 4, 'time' => 3, 'administrative' => 11] as $limit => $code) {
+            $start();
+            $GLOBALS['groupCodes'] = [$code];
+            $is("a search cut off by the $limit limit signs in with what came back", 0 !== $in('exact', $kerberos));
+            $is("the log says the $limit limit cut it off", $cutOff());
+        }
+        $start();
+        $in('exact', $kerberos);
+        $is('a whole search logs no cut off', !$cutOff());
         // A real group that is mapped by its DN, or that has no member left.
         foreach (['off', 'expand', 'chain'] as $nested) {
             foreach (['fog-admins', 'cn=fog-admins', 'cn=fog-admins,ou=groups,dc=x'] as $name) {

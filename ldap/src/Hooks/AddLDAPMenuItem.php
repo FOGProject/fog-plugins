@@ -74,7 +74,30 @@ class AddLDAPMenuItem extends \FOG\Base\Hook
             ['PERMISSION_REGISTRY_DATA', 'permData'],
             ['SUB_MENULINK_DATA', 'menuUpdate'],
             ['REPORT_TITLE_DATA', 'reportTitle'],
+            ['ACTIONBOX', 'hideAdd'],
         ]);
+    }
+    /**
+     * Takes Add off the server list for a user who cannot add a server.
+     *
+     * Core draws it for ldap.create, but LDAP::save() also needs full access.
+     * This changes what is shown only.
+     *
+     * @param mixed $arguments The list's buttons.
+     *
+     * @return void
+     */
+    public function hideAdd($arguments)
+    {
+        global $node;
+        if ($this->node !== $node || \FOG\Auth\Authorization::can('*')) {
+            return;
+        }
+        $arguments['actionbox'] = preg_replace(
+            '#<button id="createnew"[^>]*>[^<]*</button>#',
+            '',
+            $arguments['actionbox']
+        );
     }
     /**
      * Names this plugin's report in the Reports menu.
@@ -126,6 +149,13 @@ class AddLDAPMenuItem extends \FOG\Base\Hook
         $arguments['menu']['globalsettings'] = _('Global Options');
         $arguments['menu']['export'] = _('Export LDAP');
         $arguments['menu']['import'] = _('Import LDAP');
+        // Both add servers, and LDAP::save() needs full access for that.
+        // Core would keep them for ldap.create. Core's importPost() reads this
+        // menu too, so LDAPManagement::importPost() refuses first, with the
+        // reason.
+        if (!\FOG\Auth\Authorization::can('*')) {
+            unset($arguments['menu']['add'], $arguments['menu']['import']);
+        }
     }
     /**
      * Sets the menu item into the menu

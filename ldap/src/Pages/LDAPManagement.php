@@ -769,6 +769,35 @@ class LDAPManagement extends \FOG\Base\FOGPage
         );
     }
     /**
+     * Imports servers, for a user with full access only.
+     *
+     * The menu hides Import from everybody else, and core answers "This page
+     * has no import." for a page whose menu has none. So the real refusal, and
+     * its audit row, come first.
+     *
+     * @return void
+     */
+    public function importPost()
+    {
+        self::checkAuthAndCSRF();
+        try {
+            // A new server: refused without full access.
+            (new LDAP())->assertAssignable();
+        } catch (\Exception $e) {
+            header('Content-type: application/json');
+            $this->jsonSend(
+                \FOG\Router\HTTPResponseCodes::HTTP_FORBIDDEN,
+                json_encode(
+                    [
+                        'error' => $e->getMessage(),
+                        'title' => _('Import Failed')
+                    ]
+                )
+            );
+        }
+        parent::importPost();
+    }
+    /**
      * Create the new item
      *
      * @return void
@@ -1370,11 +1399,13 @@ class LDAPManagement extends \FOG\Base\FOGPage
          * one. An <a> rather than makeButton() because it navigates; a bare
          * <button> inside this form would default to submit.
          */
-        $buttons .= sprintf(
-            '<a class="btn btn-secondary float-end" '
-            . 'href="?node=ldapgroup&sub=add">%s</a>',
-            \Initiator::e(_('Create New LDAP Group'))
-        );
+        if (\FOG\Auth\Authorization::can('ldapgroup.create')) {
+            $buttons .= sprintf(
+                '<a class="btn btn-secondary float-end" '
+                . 'href="?node=ldapgroup&sub=add">%s</a>',
+                \Initiator::e(_('Create New LDAP Group'))
+            );
+        }
         $buttons .= self::makeButton(
             'general-delete',
             _('Delete'),
