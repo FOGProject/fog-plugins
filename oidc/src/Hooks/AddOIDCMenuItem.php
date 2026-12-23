@@ -66,8 +66,31 @@ class AddOIDCMenuItem extends \FOG\Base\Hook
             ['SEARCH_PAGES', 'addSearch'],
             ['PAGES_WITH_OBJECTS', 'addPageWithObject'],
             ['PERMISSION_REGISTRY_DATA', 'permData'],
-            ['SUB_MENULINK_DATA', 'menuUpdate']
+            ['SUB_MENULINK_DATA', 'menuUpdate'],
+            ['ACTIONBOX', 'hideAdd']
         ]);
+    }
+    /**
+     * Takes Add off the provider list for a user who cannot add a provider.
+     *
+     * Core draws it for oidc.create, but OIDC::save() also needs full access.
+     * This changes what is shown only.
+     *
+     * @param mixed $arguments The list's buttons.
+     *
+     * @return void
+     */
+    public function hideAdd($arguments)
+    {
+        global $node;
+        if ($this->node !== $node || \FOG\Auth\Authorization::can('*')) {
+            return;
+        }
+        $arguments['actionbox'] = preg_replace(
+            '#<button id="createnew"[^>]*>[^<]*</button>#',
+            '',
+            $arguments['actionbox']
+        );
     }
     /**
      * Add the new items beyond list/create.
@@ -97,6 +120,11 @@ class AddOIDCMenuItem extends \FOG\Base\Hook
         $arguments['menu']['list'] = _('List All OpenID Connect Providers');
         $arguments['menu']['add'] = _('Create New OpenID Connect Provider');
         $arguments['menu']['export'] = _('Export Providers');
+        // OIDC::save() needs full access for a new provider. Core would keep
+        // this for oidc.create. This changes what is shown only.
+        if (!\FOG\Auth\Authorization::can('*')) {
+            unset($arguments['menu']['add']);
+        }
     }
     /**
      * Sets the menu item into the menu.
