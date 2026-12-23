@@ -393,6 +393,18 @@ namespace FOG\Base {
             $this->registered = $events;
         }
         /**
+         * Core adds one script for the page. The stub names it page.js.
+         *
+         * @param array $arguments the event's arguments
+         * @param array $cases     the pages the plugin has a script for
+         *
+         * @return void
+         */
+        protected function injectPluginJS(&$arguments, array $cases)
+        {
+            $arguments['files'][] = 'page.js';
+        }
+        /**
          * Hands back a fixture, or a permissive default.
          *
          * @param string $class the class wanted

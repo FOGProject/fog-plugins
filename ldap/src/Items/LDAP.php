@@ -565,8 +565,58 @@ class LDAP extends \FOG\Base\FOGController
         self::assertValidCaCertPath($this->get('tlsCaCert'));
         // Before the probe below, which connects to the new address.
         $this->assertAssignable();
+        $this->_assertKerberosUsable();
         $this->_assertChainSupported();
         return parent::save();
+    }
+    /**
+     * What a server with Kerberos sign-in on still lacks.
+     *
+     * An empty realm list accepts nothing, so "on" would be a switch that
+     * does nothing. The bind account is needed because Kerberos has no user
+     * password to bind with (kerberosLookup()). The bind password is not
+     * checked: an export leaves it out, so its import would be refused.
+     *
+     * @param LDAP $server the server to look at
+     *
+     * @return array the messages, by the field that is empty
+     */
+    private static function _kerberosMissing(self $server)
+    {
+        $missing = [];
+        if (1 !== (int)$server->get('kerberos')) {
+            return $missing;
+        }
+        if ('' === trim((string)$server->get('kerberosRealms'), ", \t\r\n")) {
+            $missing['kerberosRealms'] = _('Kerberos sign-in needs at least one realm');
+        }
+        if ('' === trim((string)$server->get('bindDN'))) {
+            $missing['bindDN'] = _('Kerberos sign-in needs a bind account');
+        }
+        return $missing;
+    }
+    /**
+     * Refuses a save that leaves Kerberos sign-in on without what it needs.
+     *
+     * A server that is stored like that already can still be saved, so its
+     * other fields stay editable. Only a gap that this save makes is refused.
+     *
+     * @throws \Exception
+     * @return void
+     */
+    private function _assertKerberosUsable()
+    {
+        $missing = self::_kerberosMissing($this);
+        if (count($missing) < 1) {
+            return;
+        }
+        $new = array_diff_key(
+            $missing,
+            self::_kerberosMissing(new self((int)$this->get('id')))
+        );
+        if (count($new) > 0) {
+            throw new \Exception(reset($new));
+        }
     }
     /**
      * Throws if a CA certificate path is one we know cannot work.
