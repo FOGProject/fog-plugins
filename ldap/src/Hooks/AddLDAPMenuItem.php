@@ -74,7 +74,30 @@ class AddLDAPMenuItem extends \FOG\Base\Hook
             ['PERMISSION_REGISTRY_DATA', 'permData'],
             ['SUB_MENULINK_DATA', 'menuUpdate'],
             ['REPORT_TITLE_DATA', 'reportTitle'],
+            ['ACTIONBOX', 'hideAdd'],
         ]);
+    }
+    /**
+     * Takes Add off the server list for a user who cannot add a server.
+     *
+     * Core draws it for ldap.create, but LDAP::save() also needs full access.
+     * This changes what is shown only.
+     *
+     * @param mixed $arguments The list's buttons.
+     *
+     * @return void
+     */
+    public function hideAdd($arguments)
+    {
+        global $node;
+        if ($this->node !== $node || \FOG\Auth\Authorization::can('*')) {
+            return;
+        }
+        $arguments['actionbox'] = preg_replace(
+            '#<button id="createnew"[^>]*>[^<]*</button>#',
+            '',
+            $arguments['actionbox']
+        );
     }
     /**
      * Names this plugin's report in the Reports menu.

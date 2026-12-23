@@ -2869,7 +2869,17 @@ class LDAP extends \FOG\Base\FOGController
      */
     private function _noteSearch()
     {
-        $this->_searchesDone = $this->_searchesDone && 0 === $this->errno();
+        $error = $this->errno();
+        $this->_searchesDone = $this->_searchesDone && 0 === $error;
+        // The time, size and administrative limits: the search ran, and
+        // gave only a part. The sign-in goes on with that part.
+        if (in_array($error, [3, 4, 11], true)) {
+            error_log(
+                'FOG LDAP: ' . $this->get('name')
+                . ': the directory cut off a group search (LDAP error ' . $error
+                . '), so only the groups that came back were used'
+            );
+        }
     }
     /**
      * Text without its case, for a comparison.
