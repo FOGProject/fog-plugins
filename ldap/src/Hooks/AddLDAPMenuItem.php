@@ -149,6 +149,12 @@ class AddLDAPMenuItem extends \FOG\Base\Hook
         $arguments['menu']['globalsettings'] = _('Global Options');
         $arguments['menu']['export'] = _('Export LDAP');
         $arguments['menu']['import'] = _('Import LDAP');
+        // Both add servers, and LDAP::save() needs full access for that.
+        // Core would keep them for ldap.create. This changes what is shown
+        // only.
+        if (!\FOG\Auth\Authorization::can('*')) {
+            unset($arguments['menu']['add'], $arguments['menu']['import']);
+        }
     }
     /**
      * Sets the menu item into the menu

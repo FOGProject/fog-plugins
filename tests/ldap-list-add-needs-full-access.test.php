@@ -60,6 +60,34 @@ namespace {
         false !== strpos(file_get_contents(dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPMenuItem.php'), "['ACTIONBOX', 'hideAdd']")
     );
 
+    // The sidebar: Create New and Import both add a server.
+    $menu = static function ($node, $full) use ($hook) {
+        ListAuthorization::$full = $full;
+        $menu = ['list' => '', 'add' => '', 'export' => '', 'import' => ''];
+        $hook->menuUpdate(['node' => $node, 'menu' => &$menu]);
+        return $menu;
+    };
+    $without = $menu('ldap', false);
+    $check(
+        'ldap.create without full access gets no Create New and no Import',
+        !isset($without['add']) && !isset($without['import'])
+        && isset($without['list'], $without['export'], $without['globalsettings'])
+    );
+    $with = $menu('ldap', true);
+    $check('full access keeps Create New and Import', isset($with['add'], $with['import']));
+    $check('the group menu keeps its Create New', isset($menu('ldapgroup', false)['add']));
+
+    // The create form, on its own page and in the list's modal, asks for the
+    // display name attribute only while display names are on.
+    foreach (['add', 'list'] as $script) {
+        $js = file_get_contents(dirname(__DIR__) . "/ldap/js/fog.ldap.$script.js");
+        $check(
+            "fog.ldap.$script.js hides the display name attribute with display names off",
+            false !== strpos($js, "displayNameOn.on('change', toggleDisplayNameAttr)")
+            && false !== strpos($js, ".toggleClass('d-none', !on)")
+        );
+    }
+
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);
 }
