@@ -2245,9 +2245,14 @@ class LDAP extends \FOG\Base\FOGController
             $userDN,
             $user
         );
+        $base = $this->_groupBase($userDN);
         $this->_inNoGroup = empty($matched)
             && $this->_searchesDone
-            && $this->_showsGroups($this->_groupBase($userDN), $grpMemAttr);
+            && $this->_showsGroups($base, $grpMemAttr);
+        if ($this->_inNoGroup && !$this->_mapsAGroup($base, $grpNamAttr, $grpMemAttr)) {
+            $this->_inNoGroup = false;
+            error_log('FOG LDAP: ' . $this->get('name') . ': no mapped name is a group that FOG can find on this server, so nobody loses rights');
+        }
         /**
          * Close our connection
          */
@@ -2285,7 +2290,9 @@ class LDAP extends \FOG\Base\FOGController
      * Whether the last sign-in proved the person here, and every search for
      * their groups came to its end and gave no mapped group.
      *
-     * False after a wrong password, and when a search failed or was cut off.
+     * False after a wrong password, when a search failed or was cut off, and
+     * when no mapped name is a group: then the mapping is wrong, and it says
+     * nothing about the person.
      *
      * @return bool
      */
@@ -2314,6 +2321,43 @@ class LDAP extends \FOG\Base\FOGController
         $result = @$this->{$this->_searchMethod()}($base, "($grpMemAttr=*)", [$grpMemAttr], 0, 1);
         $entries = $result ? $this->get_entries($result) : [];
         return !empty($entries[0]['count']);
+    }
+    /**
+     * Whether at least one mapped name is a group that this server has.
+     *
+     * A container or a person with that name does not count. A group that has
+     * no member counts when its class is known.
+     *
+     * @param string $base       where the groups live
+     * @param string $grpNamAttr the group name attribute
+     * @param string $grpMemAttr the group member attribute
+     *
+     * @return bool false also when the search failed
+     */
+    private function _mapsAGroup($base, $grpNamAttr, $grpMemAttr)
+    {
+        $mapped = $this->_mappedGroupNames();
+        $mapped = array_diff($mapped, self::deadMappings($mapped));
+        $names = '';
+        foreach ($mapped as $name) {
+            $value = $this->escape(trim($name), '', LDAP_ESCAPE_FILTER);
+            foreach (array_filter(array_unique([$grpNamAttr, 'cn', 'ou'])) as $attribute) {
+                $names .= "($attribute=$value)";
+            }
+            foreach (self::_parseDN($name)[0] ?? [] as list($attribute, $value)) {
+                $names .= "($attribute=" . $this->escape($value, '', LDAP_ESCAPE_FILTER) . ')';
+            }
+        }
+        if ('' === $names) {
+            return false;
+        }
+        $result = @$this->_rawSearch(
+            $base,
+            "(&(|($grpMemAttr=*)(objectClass=group)(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)"
+            . "(objectClass=groupOfMembers)(objectClass=posixGroup))(|$names))",
+            [$grpNamAttr ?: 'cn']
+        );
+        return $result && [] !== $this->_namesFromEntries($this->get_entries($result), $grpNamAttr, $mapped);
     }
     /**
      * Where this server searches for groups.
@@ -2733,14 +2777,14 @@ class LDAP extends \FOG\Base\FOGController
          * and the reason this fallback exists at all. A group is named here
          * by its attribute or by its DN; see _isNamed().
          *
-         * Deliberately NOT transitive under 'chain': this path was direct
-         * only before, and widening it here would grant access that the
-         * enumeration never did.
+         * Under 'chain' it also finds the groups above a group of the
+         * person. The check below decides which names that can grant.
          *
          * Refs https://github.com/FOGProject/fogproject/issues/891
          */
         $filter = sprintf(
-            '(|(%s=%s)(%s=%s=%s)(%s=%s))',
+            '(|%s(%s=%s)(%s=%s=%s)(%s=%s))',
+            $chainMemAttr === $grpMemAttr ? '' : "($chainMemAttr=" . $this->escape($userDN, '', LDAP_ESCAPE_FILTER) . ')',
             $grpMemAttr,
             $this->escape($userDN, '', LDAP_ESCAPE_FILTER),
             $grpMemAttr,
@@ -2789,26 +2833,32 @@ class LDAP extends \FOG\Base\FOGController
          */
         $entries = $this->get_entries($result);
         /**
-         * Only the groups that list the user's DN. The filter also finds a
-         * group by the bare username, which is not enough here.
+         * Only the groups that have the user's DN as a member. The filter
+         * also finds a group by the bare username, which is not enough here.
+         *
+         * The directory says it, not the member list in the entry: Active
+         * Directory gives a large list in parts, as "member;range=0-1499".
          */
-        $user = self::_parseDN($userDN);
-        $entries = array_filter(
-            array_diff_key((array)$entries, ['count' => 0]),
-            static function ($entry) use ($grpMemAttr, $userDN, $user) {
-                foreach (array_diff_key((array)($entry[$grpMemAttr] ?? []), ['count' => 0]) as $member) {
-                    if (null === $user ? 0 === strcasecmp($userDN, $member) : self::_parseDN($member) === $user) {
-                        return true;
-                    }
-                }
-                return false;
+        foreach (array_diff_key((array)$entries, ['count' => 0]) as $entry) {
+            $names = array_diff($this->_namesFromEntries([$entry], $grpNamAttr, $mapped), $matched);
+            if (!$names) {
+                continue;
             }
-        );
-        return array_values(
-            array_unique(
-                array_merge($matched, $this->_namesFromEntries($entries, $grpNamAttr, $mapped))
-            )
-        );
+            // The first search is the one that finds a plain name by the
+            // chain rule. It cannot find a DN or attribute=value.
+            $attribute = preg_grep('/=/', $names) ? $chainMemAttr : $grpMemAttr;
+            $value = $this->escape($userDN, '', LDAP_ESCAPE_FILTER);
+            $filter = "(|($grpMemAttr=$value)($attribute=$value))";
+            $result = @$this->read($entry['dn'], $filter, [$grpNamAttr]);
+            $this->_noteSearch();
+            if ($result && $this->count_entries($result) > 0) {
+                $matched = array_merge($matched, $names);
+            } else {
+                // The group knows the person in another way.
+                $this->_searchesDone = false;
+            }
+        }
+        return array_values($matched);
     }
     /**
      * Notes whether the search that just ran came to its end.

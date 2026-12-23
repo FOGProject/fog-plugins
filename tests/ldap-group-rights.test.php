@@ -178,18 +178,18 @@ namespace {
                 $servers[1]['row']['nestedGroups'] = $nested;
                 $servers[1]['row']['grpNamAttr'] = $attribute;
                 $mapped = [1 => [$name]];
-                // The chain rule needs the name in its filter, so a DN is
-                // found by the direct search only.
-                $chain = 'chain' === $nested && in_array($name, ['fog-admins', 'FOG-ADMINS'], true);
-                if (['exact'] === $who && ('expand' === $nested || $chain)) {
+                if (['exact'] === $who && 'off' !== $nested) {
                     $who[] = 'nested';
                 }
                 foreach (['password' => false, 'Kerberos' => true] as $how => $kerberos) {
-                    TableUser::$rows = [];
-                    $got = array_values(array_filter($people, static function ($person) use ($in, $kerberos) {
-                        return $in($person, $kerberos) > 0;
-                    }));
-                    $check("$how, $nested, $attribute: $name gives " . implode(',', $got), $who === $got);
+                    foreach (['a whole' => false, 'a partial' => true] as $list => $range) {
+                        $servers[1]['range'] = $range;
+                        TableUser::$rows = [];
+                        $got = array_values(array_filter($people, static function ($person) use ($in, $kerberos) {
+                            return $in($person, $kerberos) > 0;
+                        }));
+                        $check("$how, $nested, $attribute, $list member list: $name gives " . implode(',', $got), $who === $got);
+                    }
                 }
             }
         }
@@ -208,6 +208,13 @@ namespace {
     $servers[1]['groups']['cn=fog-admins,ou=groups,dc=x']['member'][] = 'under';
     $mapped = [1 => ['cn=fog-admins,ou=groups,dc=x']];
     $check('a bare username is no member DN', false === (new LDAP(1))->kerberosLookup('under'));
+
+    // A server without the chain rule still finds a direct member.
+    $servers = [1 => $directory];
+    $servers[1]['noChain'] = true;
+    $servers[1]['row']['nestedGroups'] = 'chain';
+    $mapped = [1 => ['cn=fog-admins']];
+    $check('chain also finds a direct member by the plain rule', ['cn=fog-admins'] === $lookup('exact'));
 
     /*
      * The end of the rights. The account 3 has role 1 and user group 7 of
@@ -316,6 +323,38 @@ namespace {
             'the server hides its groups' => static function () {
                 $GLOBALS['servers'][1]['groups'] = [];
             },
+            'nothing is mapped' => static function () {
+                $GLOBALS['mapped'][1] = [];
+            },
+            'only a part of a name is mapped' => static function () {
+                $GLOBALS['mapped'][1] = ['admins'];
+            },
+            'only a part of a DN is mapped' => static function () {
+                $GLOBALS['mapped'][1] = ['dc=x'];
+            },
+            'only the name of a container is mapped' => static function () {
+                $GLOBALS['servers'][1]['groups']['ou=staff,dc=x'] = ['ou' => ['staff'], 'objectclass' => ['organizationalUnit']];
+                $GLOBALS['mapped'][1] = ['staff', 'ou=staff'];
+            },
+            'only parts of a DN are mapped, and a group has the name of one' => static function () use ($user) {
+                $GLOBALS['servers'][1]['groups']['ou=staff,dc=x'] = ['ou' => ['staff'], 'member' => [$user('exact')]];
+                $GLOBALS['mapped'][1] = ['ou=staff', 'dc=x'];
+            },
+            'only the old DN of a group that moved is mapped' => static function () {
+                $GLOBALS['mapped'][1] = ['cn=fog-admins,ou=old,dc=x'];
+            },
+            'the search for the mapped groups failed' => static function () {
+                $GLOBALS['groupCodes'] = [0, 0, 0, 1];
+            },
+            'the check of a member failed' => static function () use ($user) {
+                $GLOBALS['mapped'][1] = ['cn=fog-admins'];
+                $GLOBALS['servers'][1]['groups']['cn=fog-admins,ou=groups,dc=x']['member'][] = $user('nobody');
+                $GLOBALS['groupCodes'] = [0, 0, 1];
+            },
+            'the group lists the person by the bare username' => static function () {
+                $GLOBALS['mapped'][1] = ['cn=fog-admins'];
+                $GLOBALS['servers'][1]['groups']['cn=fog-admins,ou=groups,dc=x']['member'][] = 'nobody';
+            },
             'the mappings could not be read' => static function () {
                 $GLOBALS['noMapping'] = true;
             },
@@ -325,7 +364,7 @@ namespace {
             },
             'the group search of another server failed' => static function () use ($two) {
                 $two();
-                $GLOBALS['groupCodes'] = [0, 0, 0, 1, 1];
+                $GLOBALS['groupCodes'] = [0, 0, 0, 0, 1, 1];
             },
             'another server has the username and did not take the password' => static function () use ($two, $user) {
                 $two(['noRealm' => true]);
@@ -354,6 +393,25 @@ namespace {
             $before = $state();
             $is("nothing ends when $label", 0 === $in('nobody', $kerberos) && $before === $state());
         }
+        // A real group that is mapped by its DN, or that has no member left.
+        foreach (['off', 'expand', 'chain'] as $nested) {
+            foreach (['fog-admins', 'cn=fog-admins', 'cn=fog-admins,ou=groups,dc=x'] as $name) {
+                $start();
+                $servers[1]['row']['nestedGroups'] = $nested;
+                $servers[1]['range'] = true;
+                $mapped[1] = ['gone', $name];
+                $in('nobody', $kerberos);
+                $is("$nested: the rights end with $name", $ended() && $stopped());
+            }
+        }
+        $start();
+        $servers[1]['groups']['cn=fog-admins,ou=groups,dc=x'] = ['cn' => ['fog-admins'], 'objectclass' => ['group']];
+        $in('nobody', $kerberos);
+        $is('the rights end when the group has no member left', $ended() && $stopped());
+        $start();
+        $mapped[1] = ['admins'];
+        $in('nobody', $kerberos);
+        $is('the log says that no mapped name is a group', 1 === count(preg_grep('/dc: no mapped name is a group/', $serverLog)));
         // Another server gives rights, or has no groups to check.
         $start();
         $two();

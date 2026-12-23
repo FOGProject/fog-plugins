@@ -179,7 +179,7 @@ namespace FOG\Plugins\LDAP\Items {
     /**
      * The groups of a server that a search finds: 'groups' is DN => attributes.
      * 'groupCodes' holds the LDAP errors of the next group searches, and a
-     * code of 1 gives no result.
+     * code of 1 gives no result. With 'range' a member list comes in parts.
      */
     function directoryGroups(array $server, $base, $filter, $attributes, $only = 0, $limit = 0)
     {
@@ -200,7 +200,7 @@ namespace FOG\Plugins\LDAP\Items {
             }
             return $seen;
         };
-        $matches = static function ($filter, $dn, $group) use (&$matches, $holds, $above) {
+        $matches = static function ($filter, $dn, $group) use (&$matches, $holds, $above, $server) {
             if (preg_match('/^\(([&|])(.*)\)$/s', $filter, $part)) {
                 preg_match_all('/\((?:[^()]|(?R))*\)/', $part[2], $inner);
                 $yes = array_filter($inner[0], static function ($one) use ($matches, $dn, $group) {
@@ -217,7 +217,7 @@ namespace FOG\Plugins\LDAP\Items {
                 return chr(hexdec($hex[1]));
             }, $value);
             if (':' === substr($attribute, -1)) {
-                return isset($above(strstr($attribute, ':', true), $value)[$dn]);
+                return empty($server['noChain']) && isset($above(strstr($attribute, ':', true), $value)[$dn]);
             }
             // OpenLDAP finds a cn by its supertype, and gives no "name".
             return $holds('name' === $attribute ? $group['cn'] ?? [] : $group[$attribute] ?? [], $value);
@@ -229,6 +229,8 @@ namespace FOG\Plugins\LDAP\Items {
             }
             $entry = ['dn' => $dn];
             foreach (array_intersect_key($group, array_flip(array_map('strtolower', $attributes))) as $name => $values) {
+                // Active Directory gives a large member list in parts.
+                $name .= 'member' === $name && !empty($server['range']) ? ';range=0-1499' : '';
                 $entry[$name] = ['count' => count($values)] + $values;
             }
             // Like get_entries(): the names by number, and how many there are.
@@ -257,6 +259,12 @@ namespace FOG\Plugins\LDAP\Items {
                     $GLOBALS['ldapError'] = $works ? 0 : 49;
                     return $works;
                 case 'read':
+                    if ('' !== (string)$args[0]) {
+                        $found = directoryGroups($server, ...$args);
+                        return $found ? new \ArrayObject(array_values(array_filter($found->getArrayCopy(), static function ($entry) use ($args) {
+                            return $entry['dn'] === $args[0];
+                        }))) : false;
+                    }
                     // The root entry, for everybody.
                     $GLOBALS['rootReads'][] = $this->get('id');
                     if (!empty($GLOBALS['rootFails'])) {
