@@ -173,6 +173,18 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_nameRefusal = '';
     /**
+     * Whether the last sign-in proved that the person is in no mapped group.
+     *
+     * @var bool
+     */
+    private $_inNoGroup = false;
+    /**
+     * Whether every search for the groups of the person came to its end.
+     *
+     * @var bool
+     */
+    private $_searchesDone = false;
+    /**
      * The kind of this directory, once the root entry was asked.
      *
      * @var string|null
@@ -565,8 +577,58 @@ class LDAP extends \FOG\Base\FOGController
         self::assertValidCaCertPath($this->get('tlsCaCert'));
         // Before the probe below, which connects to the new address.
         $this->assertAssignable();
+        $this->_assertKerberosUsable();
         $this->_assertChainSupported();
         return parent::save();
+    }
+    /**
+     * What a server with Kerberos sign-in on still lacks.
+     *
+     * An empty realm list accepts nothing, so "on" would be a switch that
+     * does nothing. The bind account is needed because Kerberos has no user
+     * password to bind with (kerberosLookup()). The bind password is not
+     * checked: an export leaves it out, so its import would be refused.
+     *
+     * @param LDAP $server the server to look at
+     *
+     * @return array the messages, by the field that is empty
+     */
+    private static function _kerberosMissing(self $server)
+    {
+        $missing = [];
+        if (1 !== (int)$server->get('kerberos')) {
+            return $missing;
+        }
+        if ('' === trim((string)$server->get('kerberosRealms'), ", \t\r\n")) {
+            $missing['kerberosRealms'] = _('Kerberos sign-in needs at least one realm');
+        }
+        if ('' === trim((string)$server->get('bindDN'))) {
+            $missing['bindDN'] = _('Kerberos sign-in needs a bind account');
+        }
+        return $missing;
+    }
+    /**
+     * Refuses a save that leaves Kerberos sign-in on without what it needs.
+     *
+     * A server that is stored like that already can still be saved, so its
+     * other fields stay editable. Only a gap that this save makes is refused.
+     *
+     * @throws \Exception
+     * @return void
+     */
+    private function _assertKerberosUsable()
+    {
+        $missing = self::_kerberosMissing($this);
+        if (count($missing) < 1) {
+            return;
+        }
+        $new = array_diff_key(
+            $missing,
+            self::_kerberosMissing(new self((int)$this->get('id')))
+        );
+        if (count($new) > 0) {
+            throw new \Exception(reset($new));
+        }
     }
     /**
      * Throws if a CA certificate path is one we know cannot work.
@@ -1309,6 +1371,7 @@ class LDAP extends \FOG\Base\FOGController
         $this->_signedInID = '';
         $this->_passwordProved = false;
         $this->_nameRefusal = '';
+        $this->_inNoGroup = false;
         /**
          * Ensure any trailing bindings are removed
          */
@@ -2175,12 +2238,21 @@ class LDAP extends \FOG\Base\FOGController
             @$this->unbind();
             return [];
         }
+        $this->_searchesDone = true;
         $matched = $this->_getMatchedGroups(
             $grpNamAttr,
             $grpMemAttr,
             $userDN,
             $user
         );
+        $base = $this->_groupBase($userDN);
+        $this->_inNoGroup = empty($matched)
+            && $this->_searchesDone
+            && $this->_showsGroups($base, $grpMemAttr);
+        if ($this->_inNoGroup && !$this->_mapsAGroup($base, $grpNamAttr, $grpMemAttr)) {
+            $this->_inNoGroup = false;
+            error_log('FOG LDAP: ' . $this->get('name') . ': no mapped name is a group that FOG can find on this server, so nobody loses rights');
+        }
         /**
          * Close our connection
          */
@@ -2192,6 +2264,10 @@ class LDAP extends \FOG\Base\FOGController
          * enough when the server is configured to check groups.
          */
         if (empty($matched)) {
+            $dead = self::deadMappings($this->_mappedGroupNames());
+            if ($dead) {
+                error_log('FOG LDAP: ' . $this->get('name') . ': these mapped names match no group: ' . implode('; ', $dead));
+            }
             error_log(
                 sprintf(
                     '%s %s() %s. %s!',
@@ -2209,6 +2285,95 @@ class LDAP extends \FOG\Base\FOGController
          * @return array
          */
         return $matched;
+    }
+    /**
+     * Whether the last sign-in proved the person here, and every search for
+     * their groups came to its end and gave no mapped group.
+     *
+     * False after a wrong password, when a search failed or was cut off, and
+     * when no mapped name is a group: then the mapping is wrong, and it says
+     * nothing about the person.
+     *
+     * @return bool
+     */
+    public function inNoMappedGroup()
+    {
+        return $this->_inNoGroup;
+    }
+    /**
+     * Whether this connection can read who is in a group.
+     *
+     * A server that hides its groups gives no entry and no error, the same as
+     * for a person who is in no group. One group with a member tells them
+     * apart.
+     *
+     * @param string $base       where the groups live
+     * @param string $grpMemAttr the group member attribute
+     *
+     * @return bool
+     */
+    private function _showsGroups($base, $grpMemAttr)
+    {
+        if ('' === (string)$grpMemAttr) {
+            return false;
+        }
+        // One entry is enough, so a server that has more reports the limit.
+        $result = @$this->{$this->_searchMethod()}($base, "($grpMemAttr=*)", [$grpMemAttr], 0, 1);
+        $entries = $result ? $this->get_entries($result) : [];
+        return !empty($entries[0]['count']);
+    }
+    /**
+     * Whether at least one mapped name is a group that this server has.
+     *
+     * A container or a person with that name does not count. A group that has
+     * no member counts when its class is known.
+     *
+     * @param string $base       where the groups live
+     * @param string $grpNamAttr the group name attribute
+     * @param string $grpMemAttr the group member attribute
+     *
+     * @return bool false also when the search failed
+     */
+    private function _mapsAGroup($base, $grpNamAttr, $grpMemAttr)
+    {
+        $mapped = $this->_mappedGroupNames();
+        $mapped = array_diff($mapped, self::deadMappings($mapped));
+        $names = '';
+        foreach ($mapped as $name) {
+            $value = $this->escape(trim($name), '', LDAP_ESCAPE_FILTER);
+            foreach (array_filter(array_unique([$grpNamAttr, 'cn', 'ou'])) as $attribute) {
+                $names .= "($attribute=$value)";
+            }
+            foreach (self::_parseDN($name)[0] ?? [] as list($attribute, $value)) {
+                $names .= "($attribute=" . $this->escape($value, '', LDAP_ESCAPE_FILTER) . ')';
+            }
+        }
+        if ('' === $names) {
+            return false;
+        }
+        $result = @$this->_rawSearch(
+            $base,
+            "(&(|($grpMemAttr=*)(objectClass=group)(objectClass=groupOfNames)(objectClass=groupOfUniqueNames)"
+            . "(objectClass=groupOfMembers)(objectClass=posixGroup))(|$names))",
+            [$grpNamAttr ?: 'cn']
+        );
+        return $result && [] !== $this->_namesFromEntries($this->get_entries($result), $grpNamAttr, $mapped);
+    }
+    /**
+     * Where this server searches for groups.
+     *
+     * @param string $userDN the user's DN, for a server that names no base
+     *
+     * @return string
+     */
+    private function _groupBase($userDN)
+    {
+        $base = $this->get('grpSearchDN');
+        if (!$base) {
+            $parsedDN = $this->_ldapParseDn($userDN);
+            $base = 'dc=' . implode(',dc=', (array)($parsedDN['DC'] ?? []));
+        }
+        return $base;
     }
     /**
      * Whether this server answers for a Kerberos realm.
@@ -2305,6 +2470,7 @@ class LDAP extends \FOG\Base\FOGController
         $this->_signedInID = '';
         $this->_passwordProved = false;
         $this->_nameRefusal = '';
+        $this->_inNoGroup = false;
         $user = trim((string)$user);
         if ('' === $user || !preg_match(\FOG\Items\User::PATTERN, $user)) {
             return false;
@@ -2424,6 +2590,7 @@ class LDAP extends \FOG\Base\FOGController
                     $e->getMessage()
                 )
             );
+            $this->_searchesDone = false;
             return [];
         }
         /**
@@ -2433,6 +2600,7 @@ class LDAP extends \FOG\Base\FOGController
          * row instead of no rows.
          */
         if (!is_array($rows)) {
+            $this->_searchesDone = false;
             return [];
         }
         $names = [];
@@ -2485,12 +2653,7 @@ class LDAP extends \FOG\Base\FOGController
         /**
          * Use search base where the groups are located
          */
-        $grpSearchDN = $this->get('grpSearchDN');
-        if (!$grpSearchDN) {
-            $parsedDN = $this->_ldapParseDn($userDN);
-            $grpSearchDN = 'dc='
-                . implode(',dc=', (array)($parsedDN['DC'] ?? []));
-        }
+        $grpSearchDN = $this->_groupBase($userDN);
         /**
          * Nesting inverts the query, so it cannot share the filter below.
          *
@@ -2576,13 +2739,17 @@ class LDAP extends \FOG\Base\FOGController
          * Read in the attributes
          */
         $result = $this->_result($grpSearchDN, $filter, $attr);
+        $this->_noteSearch();
+        $matched = [];
         if (false !== $result) {
             $matched = $this->_namesFromEntries(
                 $this->get_entries($result),
                 $grpNamAttr,
                 $mapped
             );
-            if (!empty($matched)) {
+            // The filter above cannot find a group by its DN or by
+            // attribute=value, so those names need the search below too.
+            if (!empty($matched) && !preg_grep('/=/', array_diff($mapped, $matched))) {
                 return $matched;
             }
         }
@@ -2607,21 +2774,17 @@ class LDAP extends \FOG\Base\FOGController
          * This is the same member half as the compound filter above, with
          * only the group-name half dropped -- which is the half that
          * fails on a server whose group name attribute is misconfigured,
-         * and the reason this fallback exists at all. Names are still
-         * matched below by DN substring, exactly as before, so what the
-         * fallback can match is unchanged: every entry this filter now
-         * excludes is one carrying no member value equal to the user's DN
-         * in any of the three forms, and such an entry could never have
-         * passed the userDN test below.
+         * and the reason this fallback exists at all. A group is named here
+         * by its attribute or by its DN; see _isNamed().
          *
-         * Deliberately NOT transitive under 'chain': this path was direct
-         * only before, and widening it here would grant access that the
-         * enumeration never did.
+         * Under 'chain' it also finds the groups above a group of the
+         * person. The check below decides which names that can grant.
          *
          * Refs https://github.com/FOGProject/fogproject/issues/891
          */
         $filter = sprintf(
-            '(|(%s=%s)(%s=%s=%s)(%s=%s))',
+            '(|%s(%s=%s)(%s=%s=%s)(%s=%s))',
+            $chainMemAttr === $grpMemAttr ? '' : "($chainMemAttr=" . $this->escape($userDN, '', LDAP_ESCAPE_FILTER) . ')',
             $grpMemAttr,
             $this->escape($userDN, '', LDAP_ESCAPE_FILTER),
             $grpMemAttr,
@@ -2647,6 +2810,7 @@ class LDAP extends \FOG\Base\FOGController
          * Refs https://github.com/FOGProject/fogproject/issues/891
          */
         $result = $this->_rawSearch($grpSearchDN, $filter, $attr);
+        $this->_noteSearch();
         /**
          * Return immediately if the search itself failed
          */
@@ -2662,57 +2826,174 @@ class LDAP extends \FOG\Base\FOGController
                 )
             );
             @$this->unbind();
-            return [];
+            return $matched;
         }
         /**
          * Get the entries found
          */
         $entries = $this->get_entries($result);
         /**
-         * Setup pattern for later, the i means ignore case
+         * Only the groups that have the user's DN as a member. The filter
+         * also finds a group by the bare username, which is not enough here.
+         *
+         * The directory says it, not the member list in the entry: Active
+         * Directory gives a large list in parts, as "member;range=0-1499".
          */
-        $pat = sprintf(
-            '#%s#i',
-            preg_quote($userDN, '#')
-        );
-        /**
-         * Check groups for membership
-         */
-        $matched = [];
-        foreach ((array)$entries as $entry) {
-            /**
-             * If this cycle doesn't have the dn, skip it
-             */
-            if (!isset($entry['dn'])) {
+        foreach (array_diff_key((array)$entries, ['count' => 0]) as $entry) {
+            $names = array_diff($this->_namesFromEntries([$entry], $grpNamAttr, $mapped), $matched);
+            if (!$names) {
                 continue;
             }
-            /**
-             * Which mapped names this group's dn corresponds to. The
-             * substring test is what the two-bucket version used, kept so
-             * directories that name a group only in its DN still match.
-             */
-            $dn = $entry['dn'];
-            $hits = [];
-            foreach ($mapped as $name) {
-                if (false !== stripos($dn, $name)) {
-                    $hits[] = $name;
-                }
-            }
-            if (empty($hits)) {
-                continue;
-            }
-            /**
-             * Test if the user dn exists in this group. Unlike the tiered
-             * version there is no early break: every group the user is in
-             * contributes, because the targets are additive.
-             */
-            $users = $entry[$grpMemAttr] ?? [];
-            $found = array_filter(preg_grep($pat, (array)$users));
-            if (count($found) > 0) {
-                $matched = array_merge($matched, $hits);
+            // The first search is the one that finds a plain name by the
+            // chain rule. It cannot find a DN or attribute=value.
+            $attribute = preg_grep('/=/', $names) ? $chainMemAttr : $grpMemAttr;
+            $value = $this->escape($userDN, '', LDAP_ESCAPE_FILTER);
+            $filter = "(|($grpMemAttr=$value)($attribute=$value))";
+            $result = @$this->read($entry['dn'], $filter, [$grpNamAttr]);
+            $this->_noteSearch();
+            if ($result && $this->count_entries($result) > 0) {
+                $matched = array_merge($matched, $names);
+            } else {
+                // The group knows the person in another way.
+                $this->_searchesDone = false;
             }
         }
-        return array_values(array_unique($matched));
+        return array_values($matched);
+    }
+    /**
+     * Notes whether the search that just ran came to its end.
+     *
+     * A search that stopped early also gives entries.
+     *
+     * @return void
+     */
+    private function _noteSearch()
+    {
+        $this->_searchesDone = $this->_searchesDone && 0 === $this->errno();
+    }
+    /**
+     * Text without its case, for a comparison.
+     *
+     * @param string $text the text
+     *
+     * @return string|null null when it is not UTF-8, which equals nothing
+     */
+    private static function _fold($text)
+    {
+        return mb_check_encoding($text, 'UTF-8') ? mb_strtolower($text, 'UTF-8') : null;
+    }
+    /**
+     * Splits a DN, so that two spellings of one DN are equal.
+     *
+     * Reads the escapes of RFC 4514 (a backslash with a character or with two
+     * hex digits), spaces around a separator, and an RDN with more than one
+     * part. Case does not count, and neither does the order of those parts.
+     *
+     * @param string $dn the DN, or one RDN
+     *
+     * @return array|null the RDNs, each a sorted list of [attribute, value].
+     *                    null when the text is not a DN
+     */
+    private static function _parseDN($dn)
+    {
+        $dn = trim((string)$dn);
+        // A backslash at the end escapes a space that trim() took.
+        if (1 === preg_match('/(?<!\\\\)(?:\\\\\\\\)*\\\\$/D', $dn)) {
+            $dn .= ' ';
+        }
+        $rdns = [];
+        $parts = [];
+        $at = 0;
+        do {
+            if (1 !== preg_match(
+                '/\G\s*([a-z][a-z0-9-]*|[0-9]+(?:\.[0-9]+)*)\s*=\s*((?:\\\\[0-9a-f]{2}|\\\\.|[^,+\\\\])*)(,|\+|$)/isD',
+                $dn,
+                $match,
+                0,
+                $at
+            )) {
+                return null;
+            }
+            $at += strlen($match[0]);
+            // Spaces at the end do not count, but an escaped one does.
+            $value = preg_replace('/((?:\\\\.|[^\\\\\s])?)\s*$/sD', '$1', $match[2]);
+            $value = self::_fold(
+                preg_replace_callback(
+                    '/\\\\([0-9a-f]{2}|.)/is',
+                    static function ($escape) {
+                        return 2 === strlen($escape[1]) ? chr(hexdec($escape[1])) : $escape[1];
+                    },
+                    $value
+                )
+            );
+            if (null === $value || '' === $value) {
+                return null;
+            }
+            $parts[] = [strtolower($match[1]), $value];
+            if ('+' !== $match[3]) {
+                sort($parts);
+                $rdns[] = $parts;
+                $parts = [];
+            }
+        } while ('' !== $match[3]);
+        return $rdns;
+    }
+    /**
+     * Whether a mapped name is the name of a group.
+     *
+     * A full DN names the group with that DN only. Another name must be equal
+     * to a value of the group name attribute, or to the first RDN of the
+     * group: to its value, or to attribute=value. Case does not count. A part
+     * of a name, or the name of a container above the group, is not its name.
+     *
+     * @param string $name   the mapped name
+     * @param array  $values the values of the group name attribute
+     * @param string $dn     the DN of the group
+     *
+     * @return bool
+     */
+    private static function _isNamed($name, array $values, $dn)
+    {
+        $wanted = self::_parseDN($name);
+        $group = self::_parseDN($dn);
+        if ($wanted && count($wanted) > 1) {
+            return $wanted === $group;
+        }
+        $plain = self::_fold(trim($name));
+        if (null === $plain || '' === $plain) {
+            return false;
+        }
+        foreach ($values as $value) {
+            if ($plain === self::_fold(trim((string)$value))) {
+                return true;
+            }
+        }
+        foreach ($group[0] ?? [] as list($attribute, $value)) {
+            if (in_array($plain, [$value, $attribute . '=' . $value], true)
+                || $wanted === [[[$attribute, $value]]]
+            ) {
+                return true;
+            }
+        }
+        return $wanted && $wanted[0] === ($group[0] ?? null);
+    }
+    /**
+     * The mapped names that cannot be the name of a group.
+     *
+     * An old group field with a DN in it was split at its commas, and that
+     * left names such as dc=example.
+     *
+     * @param array $names the mapped names of one server
+     *
+     * @return array
+     */
+    public static function deadMappings(array $names)
+    {
+        $domain = preg_grep('/^\s*dc\s*=[^,]*$/i', $names);
+        // A group can have an ou= name, but not next to pieces of a DN.
+        return array_values(
+            $domain ? preg_grep('/^\s*(?:dc|ou|o|c|l|st)\s*=[^,]*$/i', $names) : []
+        );
     }
     /**
      * How many levels the nested walk may descend on this server.
@@ -2813,6 +3094,7 @@ class LDAP extends \FOG\Base\FOGController
         for ($level = 0; $level < $cap && !empty($frontier); $level++) {
             $filter = '(|' . implode('', $frontier) . ')';
             $result = $this->_rawSearch($grpSearchDN, $filter, $attr);
+            $this->_noteSearch();
             /**
              * The search itself failed, which is not the same as "this
              * level has no parents". Stop walking and grant what was
@@ -2876,6 +3158,7 @@ class LDAP extends \FOG\Base\FOGController
          * filed about.
          */
         if (!empty($frontier)) {
+            $this->_searchesDone = false;
             error_log(
                 sprintf(
                     '%s %s() %s. %s: %s; %s: %s; %s: %d',
@@ -2894,74 +3177,31 @@ class LDAP extends \FOG\Base\FOGController
         }
         /**
          * Membership is already proven by the queries above, so all that
-         * is left is which of the discovered groups are mapped. The DN
-         * substring test is on because it is the crutch the `(member=*)`
-         * fallback offers today for directories that only name a group in
-         * its DN, and `expand` never reaches that fallback -- it would
-         * otherwise be the one thing nesting took away. It costs no extra
-         * query here; the groups are already in hand.
+         * is left is which of the discovered groups are mapped.
          */
-        return $this->_namesFromEntries(
-            $discovered,
-            $grpNamAttr,
-            $mapped,
-            true
-        );
+        return $this->_namesFromEntries($discovered, $grpNamAttr, $mapped);
     }
     /**
      * Pulls the mapped group names out of a set of directory entries.
      *
-     * The directory decides the spelling it returns, so a name is matched
-     * case-insensitively and then reported using the spelling stored in
-     * the mapping table -- that is the one the lookup in
-     * LDAPPluginHook has to match against.
+     * The names are reported in the spelling of the mapping table, because
+     * the lookup in LDAPPluginHook has to match against that one.
      *
      * @param array  $entries    entries as returned by get_entries()
      * @param string $grpNamAttr the group name attribute
      * @param array  $mapped     the mapped group names to match against
-     * @param bool   $matchDn    also match a mapped name as a DN substring
      *
      * @return array
      */
-    private function _namesFromEntries(
-        $entries,
-        $grpNamAttr,
-        array $mapped,
-        $matchDn = false
-    ) {
-        $lookup = [];
-        foreach ($mapped as $name) {
-            $lookup[strtolower($name)] = $name;
-        }
+    private function _namesFromEntries($entries, $grpNamAttr, array $mapped)
+    {
         $matched = [];
-        foreach ((array)$entries as $entry) {
-            /**
-             * The DN test is the same loose substring compare the
-             * `(member=*)` fallback in _getMatchedGroups() has always used,
-             * and it is off unless a caller asks for it -- the mapped-name
-             * filter path must keep answering exactly what it answers
-             * today.
-             */
-            if ($matchDn && isset($entry['dn'])) {
-                foreach ($mapped as $name) {
-                    if (false !== stripos((string)$entry['dn'], $name)) {
-                        $matched[] = $name;
-                    }
-                }
-            }
-            if (!isset($entry[$grpNamAttr])) {
-                continue;
-            }
-            foreach ((array)$entry[$grpNamAttr] as $key => $value) {
-                /**
-                 * get_entries() puts an item count alongside the values.
-                 */
-                if ('count' === $key) {
-                    continue;
-                }
-                $key = strtolower(trim((string)$value));
-                if (isset($lookup[$key])) {
-                    $matched[] = $lookup[$key];
+        foreach (array_diff_key((array)$entries, ['count' => 0]) as $entry) {
+            // get_entries() puts an item count alongside the values.
+            $values = array_diff_key((array)($entry[$grpNamAttr] ?? []), ['count' => 0]);
+            foreach ($mapped as $name) {
+                if (self::_isNamed($name, $values, (string)($entry['dn'] ?? ''))) {
+                    $matched[] = $name;
                 }
             }
         }

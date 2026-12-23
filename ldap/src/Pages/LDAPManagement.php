@@ -16,6 +16,7 @@
 namespace FOG\Plugins\LDAP\Pages;
 
 use FOG\Plugins\LDAP\Items\LDAP;
+use FOG\Plugins\LDAP\Util\LDAPDatabase;
 
 /**
  * The ldap management page
@@ -150,38 +151,90 @@ class LDAPManagement extends \FOG\Base\FOGPage
         return ['verify' => $verify, 'caCert' => $caCert];
     }
     /**
+     * The initial templates: what a choice puts in the three attribute
+     * fields. The one table for the create form, the create modal and the
+     * edit form; fog.ldap.template.js reads it from the select's wrapper.
+     *
+     * The group attribute is the one that LDAP::_namesFromEntries() reads the
+     * group's name from. Generic LDAP uses groupOfUniqueNames, which must have
+     * a cn (RFC 4519), and so must the groupOfNames of OpenLDAP. An ou is
+     * optional, and OpenLDAP does not return an attribute called "name".
+     *
+     * @return array
+     */
+    private static function _templates()
+    {
+        return [
+            [
+                'label' => _('Microsoft AD'),
+                'userNameAttr' => 'samAccountName',
+                'groupNameAttr' => 'name',
+                'grpMemberAttr' => 'member'
+            ],
+            [
+                'label' => _('OpenLDAP'),
+                'userNameAttr' => 'cn',
+                'groupNameAttr' => 'cn',
+                'grpMemberAttr' => 'member'
+            ],
+            [
+                'label' => _('Generic LDAP'),
+                'userNameAttr' => 'uid',
+                'groupNameAttr' => 'cn',
+                'grpMemberAttr' => 'uniqueMember'
+            ],
+            [
+                'label' => _('FreeIPA'),
+                'userNameAttr' => 'uid',
+                'groupNameAttr' => 'cn',
+                'grpMemberAttr' => 'member'
+            ]
+        ];
+    }
+    /**
+     * The template select, with the table that its script reads.
+     *
+     * Nothing is preselected on a page load. An entry shown as selected that
+     * did not fill the fields would say something that is not true.
+     *
+     * @param string|null $selected the posted choice, if any
+     *
+     * @return string
+     */
+    private static function _templateSelect($selected)
+    {
+        $templates = self::_templates();
+        return '<div data-ldap-templates="'
+            . \Initiator::e(json_encode($templates))
+            . '">'
+            . self::selectForm(
+                'template',
+                array_column($templates, 'label'),
+                // Not null or '': those compare equal to the first index.
+                is_numeric($selected) ? $selected : -1,
+                true
+            )
+            . '</div>';
+    }
+    /**
      * Validates the Kerberos sign-in fields out of a POST.
      *
      * Shared by addPost() and ldapGeneralPost(), like _tlsFromPost(), so the
      * two cannot disagree about what a legal value is.
      *
-     * With Kerberos on, the realm list must name at least one realm (an
-     * empty list accepts nothing, so "on" would be a switch that does
-     * nothing) and the server must have a bind account, because Kerberos
-     * has no user password to bind with (LDAP::kerberosLookup()).
-     *
-     * @param string $bindDN the bind account being saved with this server
+     * LDAP::save() checks that a server with Kerberos on has a realm and a
+     * bind account, for this page and every other writer.
      *
      * @throws Exception
      * @return array on and realms, ready to set()
      */
-    private static function _kerberosFromPost($bindDN)
+    private static function _kerberosFromPost()
     {
         // A ticked checkbox may post an empty value, so presence is the test.
         $on = (int)(null !== filter_input(INPUT_POST, 'kerberos'));
         $realms = LDAP::normalizeRealms(
             (string)filter_input(INPUT_POST, 'kerberosRealms')
         );
-        if ($on && '' === $realms) {
-            throw new \Exception(
-                _('Kerberos sign-in needs at least one realm')
-            );
-        }
-        if ($on && '' === trim((string)$bindDN)) {
-            throw new \Exception(
-                _('Kerberos sign-in needs a bind account')
-            );
-        }
         return ['on' => $on, 'realms' => $realms];
     }
     /**
@@ -314,18 +367,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $searchScope,
             true
         );
-        $templates = [
-            _('Microsoft AD'),
-            _('OpenLDAP'),
-            _('Generic LDAP'),
-            _('FreeIPA')
-        ];
-        $initialSel = self::selectForm(
-            'template',
-            $templates,
-            $template,
-            true
-        );
+        $initialSel = self::_templateSelect($template);
         $ports = self::getSetting('FOG_PLUGIN_LDAP_PORTS');
         $ports = preg_replace('#\s+#', '', $ports);
         $ports = explode(',', $ports);
@@ -801,7 +843,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 // these to reach an LDAPS directory on this server's terms.
                 $tls = self::_tlsFromPost();
                 $nested = self::_nestedFromPost($tls);
-                $kerberos = self::_kerberosFromPost($bindDN);
+                $kerberos = self::_kerberosFromPost();
                 $exists = (new \FOG\Plugins\LDAP\Managers\LDAPManager())
                     ->exists($ldap);
                 if ($exists) {
@@ -916,18 +958,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $searchScope,
             true
         );
-        $templates = [
-            _('Microsoft AD'),
-            _('OpenLDAP'),
-            _('Generic LDAP'),
-            _('FreeIPA')
-        ];
-        $initialSel = self::selectForm(
-            'template',
-            $templates,
-            $template,
-            true
-        );
+        $initialSel = self::_templateSelect($template);
         $ports = self::getSetting('FOG_PLUGIN_LDAP_PORTS');
         $ports = preg_replace('#\s+#', '', $ports);
         $ports = explode(',', $ports);
@@ -1455,7 +1486,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
         // reach an LDAPS directory on this server's terms.
         $tls = self::_tlsFromPost();
         $nested = self::_nestedFromPost($tls);
-        $kerberos = self::_kerberosFromPost($bindDN);
+        $kerberos = self::_kerberosFromPost();
         $exists = (new \FOG\Plugins\LDAP\Managers\LDAPManager())
             ->exists($ldap);
         if ($ldap != $this->obj->get('name')
@@ -1874,6 +1905,28 @@ class LDAPManagement extends \FOG\Base\FOGPage
                     . 'groups cannot be read and these mappings are not '
                     . 'used. Users who can bind receive the fallback role '
                     . 'from the global LDAP settings instead.'
+                )
+            );
+            echo '</div>';
+        }
+        $dead = LDAP::deadMappings(
+            array_column(
+                LDAPDatabase::readRows(
+                    'SELECT `lgName` FROM `LDAPGroups` WHERE `lgServerID` = :server',
+                    ['server' => (int)$this->obj->get('id')]
+                ),
+                'lgName'
+            )
+        );
+        if ($dead) {
+            echo '<div class="alert alert-warning">';
+            echo \Initiator::e(
+                sprintf(
+                    _(
+                        'These names are parts of a DN and match no group: '
+                        . '%s. Map the name of the group, or its full DN.'
+                    ),
+                    implode('; ', $dead)
                 )
             );
             echo '</div>';
