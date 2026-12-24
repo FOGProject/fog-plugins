@@ -2394,21 +2394,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return $out;
         }
         try {
-            $rows = self::$DB
-                ->query(
-                    'SELECT `lugTargetType`, `lugTargetID` '
-                    . 'FROM `ldapUserGrant` WHERE `lugUserID` = :user',
-                    [],
-                    ['user' => (int)$userId]
-                )
-                ->fetch('', 'fetch_all')
-                ->get();
-            // PDODB reports a failed query as false, or as no rows and an
-            // error, rather than throwing (throwOnQueryError is off). Each
-            // query resets the error.
-            if (!is_array($rows) || self::$DB->error) {
-                throw new \Exception('database error');
-            }
+            $rows = LDAPDatabase::readRows(
+                'SELECT `lugTargetType`, `lugTargetID` '
+                . 'FROM `ldapUserGrant` WHERE `lugUserID` = :user',
+                ['user' => (int)$userId]
+            );
         } catch (\Exception $e) {
             error_log(
                 sprintf(

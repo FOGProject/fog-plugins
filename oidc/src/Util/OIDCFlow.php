@@ -1221,21 +1221,11 @@ class OIDCFlow extends \FOG\Base\FOGBase
             return $out;
         }
         try {
-            $rows = self::$DB
-                ->query(
-                    'SELECT `ougTargetType`, `ougTargetID` '
-                    . 'FROM `oidcUserGrant` WHERE `ougUserID` = :user',
-                    [],
-                    ['user' => (int)$userId]
-                )
-                ->fetch('', 'fetch_all')
-                ->get();
-            // PDODB reports a failed query as false, or as no rows and an
-            // error, rather than throwing (throwOnQueryError is off). Each
-            // query resets the error.
-            if (!is_array($rows) || self::$DB->error) {
-                throw new \Exception('database error');
-            }
+            $rows = OIDCDatabase::readRows(
+                'SELECT `ougTargetType`, `ougTargetID` '
+                . 'FROM `oidcUserGrant` WHERE `ougUserID` = :user',
+                ['user' => (int)$userId]
+            );
         } catch (\Exception $e) {
             error_log(
                 'FOG OIDC: could not read the recorded grants -- '
