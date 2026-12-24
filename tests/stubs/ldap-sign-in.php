@@ -42,26 +42,49 @@ namespace FOG\Exception {
 }
 
 namespace FOG\Base {
-    /** The server rows and the settings that LDAP reads. */
+    /**
+     * The server rows and the settings that LDAP reads. Like core, it knows
+     * only the fields that the model declares.
+     */
     class FOGController extends FOGBase
     {
-        private $_row;
+        protected $databaseFields = [];
+        private $_row = [];
         public function __construct($id = 0)
         {
-            $this->_row = ['id' => $id] + ($GLOBALS['servers'][$id]['row'] ?? []);
+            $this->set('id', $id)->load();
+        }
+        public function load()
+        {
+            foreach ($GLOBALS['servers'][$this->get('id')]['row'] ?? [] as $key => $value) {
+                $this->set($key, $value);
+            }
+            return $this;
+        }
+        public function key($key)
+        {
+            return array_search($key, $this->databaseFields, true) ?: $key;
         }
         public function get($key)
         {
-            return $this->_row[$key] ?? '';
+            return isset($this->databaseFields[$key]) ? $this->_row[$key] ?? '' : false;
         }
         public function set($key, $value)
         {
-            $this->_row[$key] = $value;
+            if (isset($this->databaseFields[$key])) {
+                $this->_row[$key] = $value;
+            }
             return $this;
         }
         public function save()
         {
-            $GLOBALS['savedRows'][] = $this->_row;
+            $GLOBALS['savedRows'][] = array_intersect_key($this->_row, $this->databaseFields);
+            return true;
+        }
+        /** Only a server is destroyed like this, on an older core. */
+        public function destroy($key = 'id')
+        {
+            unset($GLOBALS['servers'][$this->get('id')]);
             return true;
         }
         public static function getSetting($key)
@@ -109,6 +132,49 @@ namespace FOG\Router {
                 return (object)['id' => $id];
             }, array_keys($GLOBALS['servers']));
         }
+        /** The ids of the rows that the filter names, for deletemass(). */
+        public static function getIds($class, $where = [], $field = 'id')
+        {
+            $rows = ['ldapidentity' => \TableDb::$links, 'ldappastlink' => \TableDb::$pasts, 'user' => \TableUser::$rows][$class] ?? [];
+            if ('ldap' === $class) {
+                $rows = array_map(static function ($id) {
+                    return ['id' => $id];
+                }, array_keys($GLOBALS['servers']));
+            }
+            $key = key($where);
+            $column = ['serverID' => 'server', 'userID' => 'user'][$key] ?? $key;
+            return array_column(array_filter($rows, static function ($row) use ($column, $where, $key) {
+                return in_array($row[$column], (array)$where[$key], false);
+            }), 'id');
+        }
+        /**
+         * Core's order: the listener, what it adds, in that order and through
+         * here again, and the rows themselves last. A test makes the listener.
+         */
+        public static function deletemass($class, $where = [])
+        {
+            $ids = self::getIds($class, $where);
+            $items = [];
+            $GLOBALS['deleting'][] = $class;
+            $GLOBALS['deleteHook']->deletemassitems(['classname' => $class, 'itemIDs' => $ids, 'removeItems' => &$items]);
+            foreach ($items as $child => $filter) {
+                self::deletemass($child, $filter);
+            }
+            $left = static function (array $rows) use ($ids) {
+                return array_filter($rows, static function ($row) use ($ids) {
+                    return !in_array($row['id'], $ids, false);
+                });
+            };
+            if ('ldapidentity' === $class) {
+                \TableDb::$links = array_values($left(\TableDb::$links));
+            } elseif ('ldappastlink' === $class) {
+                \TableDb::$pasts = array_values($left(\TableDb::$pasts));
+            } elseif ('user' === $class) {
+                \TableUser::$rows = $left(\TableUser::$rows);
+            } elseif ('ldap' === $class) {
+                $GLOBALS['servers'] = array_diff_key($GLOBALS['servers'], array_flip($ids));
+            }
+        }
     }
 }
 
@@ -124,6 +190,14 @@ namespace FOG\Auth {
                 $admins = array_diff($admins, in_array((string)$GLOBALS['adminRole'], array_map('strval', $roles), true) ? [] : [$user]);
             }
             return [] !== $admins;
+        }
+        /** $GLOBALS['onLock'] is what another request did before the lock. */
+        public static function lockAdminGuard()
+        {
+            isset($GLOBALS['onLock']) && $GLOBALS['onLock']();
+        }
+        public static function unlockAdminGuard()
+        {
         }
         /** With $GLOBALS['notFull'] the caller does not hold full access. */
         public static function assertPermission($permission, $refusal)
@@ -501,11 +575,18 @@ namespace {
     class_alias('TableCredential', 'FOG\Items\UserAuth');
     class_alias($old ? 'TableUser' : 'TableNewUser', 'FOG\Items\User');
 
-    /** The users and ldapIdentity tables, and nothing else. */
+    /**
+     * The users, ldapIdentity and ldapPastLink tables, and nothing else.
+     *
+     * With 'noPasts' the step that makes ldapPastLink did not run. With
+     * 'pastsFail' it holds the first word of a query of it that fails.
+     */
     class TableDb
     {
         /** ldapIdentity: rows of id, server, external, user and name. */
         public static $links = [];
+        /** ldapPastLink: rows of id, user, external and domain. */
+        public static $pasts = [];
         /** ldapUserGrant: account => rows of type and id. */
         public static $grants = [];
         /** The credentials that work: table => id => account. */
@@ -523,7 +604,7 @@ namespace {
                     // The other request has its own connection.
                     $saved = $this->_saved;
                     $run();
-                    $this->_saved = [TableUser::$rows, self::$links, self::$grants, self::$credentials];
+                    $this->_saved = self::_tables();
                     if (null === $saved) {
                         $this->_saved = null;
                     }
@@ -539,10 +620,15 @@ namespace {
                 $GLOBALS['deadlocks']--;
                 return $this->_fail('deadlock', 1213);
             }
+            if (false !== strpos($sql, '`ldapPastLink`')
+                && (!empty($GLOBALS['noPasts']) || 0 === strpos($sql, $GLOBALS['pastsFail'] ?? 'none'))
+            ) {
+                return $this->_fail('gone away', 2006);
+            }
             if ('START TRANSACTION' === $sql) {
-                $this->_saved = [TableUser::$rows, self::$links, self::$grants, self::$credentials];
+                $this->_saved = self::_tables();
             } elseif ('ROLLBACK' === $sql) {
-                list(TableUser::$rows, self::$links, self::$grants, self::$credentials) = $this->_saved;
+                list(TableUser::$rows, self::$links, self::$grants, self::$credentials, self::$pasts) = $this->_saved;
                 $this->_saved = null;
             } elseif ('COMMIT' === $sql) {
                 $this->_saved = null;
@@ -593,12 +679,43 @@ namespace {
                         }
                     }
                 }
-            } elseif (preg_match('/^SELECT `liID` AS `id`, `liUserID` AS `user`, `(\w+)` IN \(([\d,]+)\) AS `goes` FROM `ldapIdentity`$/', $sql, $part)) {
+            } elseif (preg_match('/^SELECT `liID` AS `id`, `liUserID` AS `user`, `liServerID` AS `server`, `(\w+)` IN \(([\d,]+)\) AS `goes` FROM `ldapIdentity`$/', $sql, $part)) {
                 $key = ['liID' => 'id', 'liServerID' => 'server', 'liUserID' => 'user'][$part[1]];
                 foreach (self::$links as $row) {
                     $goes = in_array((string)$row[$key], explode(',', $part[2]), true);
-                    $this->_rows[] = ['id' => $row['id'], 'user' => $row['user'], 'goes' => $goes ? '1' : '0'];
+                    $this->_rows[] = ['id' => $row['id'], 'user' => $row['user'], 'server' => $row['server'], 'goes' => $goes ? '1' : '0'];
                 }
+            } elseif ('SELECT `liServerID` AS `server`, `liUserID` AS `user` FROM `ldapIdentity`' === $sql) {
+                $this->_rows = self::$links;
+            } elseif (0 === strpos($sql, 'INSERT INTO `ldapPastLink`')) {
+                preg_match('/ FROM `ldapIdentity` LEFT JOIN `LDAPServers` ON `lsID` = `liServerID` WHERE `liID` IN \(([\d,]+)\)(?: AND `liUserID` NOT IN \(([\d,]+)\))?$/', $sql, $part);
+                foreach (self::$links as $row) {
+                    if (in_array((string)$row['id'], explode(',', $part[1]), true)
+                        && !in_array((string)$row['user'], explode(',', $part[2] ?? ''), true)
+                    ) {
+                        $domain = strtolower(trim($GLOBALS['servers'][$row['server']]['row']['domain'] ?? ''));
+                        self::past($row['user'], $row['external'], '' === $domain ? null : $domain);
+                    }
+                }
+            } elseif (0 === strpos($sql, 'SELECT `plID` FROM `ldapPastLink`')) {
+                foreach (self::$pasts as $row) {
+                    if ($row['user'] === $bind['user']) {
+                        $this->_rows[] = ['plID' => $row['id']];
+                    }
+                }
+            } elseif (0 === strpos($sql, 'SELECT DISTINCT `plUserID` AS `user`')) {
+                foreach (self::$pasts as $row) {
+                    // A comparison with NULL is never true.
+                    if (null !== $row['domain'] && [$bind['domain'], $bind['external']] === [$row['domain'], $row['external']]) {
+                        $this->_rows[$row['user']] = ['user' => (string)$row['user']];
+                    }
+                }
+            } elseif (0 === strpos($sql, 'DELETE FROM `ldapPastLink` WHERE `plUserID` = :user')) {
+                self::$pasts = array_values(array_filter(self::$pasts, static function ($row) use ($bind) {
+                    return $row['user'] !== $bind['user'];
+                }));
+            } elseif (false !== strpos($sql, "'ldappastlink'")) {
+                $this->_rows = [['n' => empty($GLOBALS['noTable']) && empty($GLOBALS['noPasts']) ? 1 : 0]];
             } elseif ('SELECT `lsID` AS `id` FROM `LDAPServers`' === $sql) {
                 foreach (array_keys($GLOBALS['servers']) as $id) {
                     $this->_rows[] = ['id' => $id];
@@ -626,6 +743,14 @@ namespace {
                 }
             } elseif (0 === strpos($sql, 'UPDATE `LDAPServers`')) {
                 $GLOBALS['updates'][] = [$sql, $bind];
+            } elseif (0 === strpos($sql, 'SELECT COUNT(*) AS `n` FROM `users`')) {
+                $not = array_column(self::$links, 'user');
+                if (false !== strpos($sql, 'NOT IN (SELECT `plUserID` FROM `ldapPastLink`)')) {
+                    $not = array_merge($not, array_column(self::$pasts, 'user'));
+                }
+                $this->_rows = [['n' => count(array_filter(TableUser::$rows, static function ($row) use ($bind, $not) {
+                    return $bind['source'] === $row['authsource'] && !in_array($row['id'], $not, true);
+                }))]];
             } elseif (false !== strpos($sql, 'information_schema')) {
                 $this->_rows = [['n' => empty($GLOBALS['noTable']) ? 1 : 0]];
             } elseif (false !== strpos($sql, 'FOR UPDATE')) {
@@ -670,6 +795,17 @@ namespace {
             static $id = 0;
             $id++;
             self::$links[] = compact('id', 'server', 'external', 'user', 'name');
+        }
+        /** Adds a row to ldapPastLink. */
+        public static function past($user, $external, $domain)
+        {
+            static $id = 0;
+            $id++;
+            self::$pasts[] = compact('id', 'user', 'external', 'domain');
+        }
+        private static function _tables()
+        {
+            return [TableUser::$rows, self::$links, self::$grants, self::$credentials, self::$pasts];
         }
         private function _fail($error, $code)
         {
@@ -716,8 +852,17 @@ namespace {
         }
     }
     \FOG\Base\Hook::$DB = $old ? new TableDb() : new TableNewDb();
-    foreach (['Util/LDAPDatabase', 'Items/LDAPIdentity', 'Hooks/LDAPPluginHook'] as $file) {
+    foreach (['Util/LDAPDatabase', 'Items/LDAPIdentity', 'Items/LDAPPastLink', 'Hooks/LDAPPluginHook'] as $file) {
         require dirname(__DIR__, 2) . "/ldap/src/$file.php";
+    }
+    /** Asks again which tables and columns exist, as a new request does. */
+    function newRequest()
+    {
+        foreach (['RealLDAP' => '_hasDomains', 'LDAPIdentity' => '_installed', 'LDAPPastLink' => '_installed'] as $class => $name) {
+            $asked = new ReflectionProperty('FOG\Plugins\LDAP\Items\\' . $class, $name);
+            $asked->setAccessible(true);
+            $asked->setValue(null, null);
+        }
     }
 
     // One server that has nobody. A case adds what it needs.

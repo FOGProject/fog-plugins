@@ -79,7 +79,25 @@ namespace FOG\Base {
          */
         public function __construct($id = 0)
         {
-            $this->data = self::$stored[static::class][(int)$id] ?? [];
+            foreach (self::$stored[static::class][(int)$id] ?? [] as $key => $value) {
+                $this->set($key, $value);
+            }
+        }
+        /**
+         * Whether the model declares a field. Core reads and writes no other.
+         *
+         * @param string $key the key
+         *
+         * @return bool
+         */
+        private function _knows($key)
+        {
+            $fields = $this->databaseFields ?? [];
+            return !$fields
+                || isset($fields[$key])
+                || in_array($key, $this->additionalFields ?? [], true)
+                // The stub's own, see assocAdded().
+                || 'added' === $key;
         }
         /**
          * A row that was loaded has an id.
@@ -99,7 +117,7 @@ namespace FOG\Base {
          */
         public function get($key)
         {
-            return $this->data[$key] ?? '';
+            return $this->_knows($key) ? $this->data[$key] ?? '' : false;
         }
         /**
          * Write a value.
@@ -111,7 +129,9 @@ namespace FOG\Base {
          */
         public function set($key, $value)
         {
-            $this->data[$key] = $value;
+            if ($this->_knows($key)) {
+                $this->data[$key] = $value;
+            }
             return $this;
         }
         /**
@@ -256,6 +276,17 @@ namespace FOG\Base {
         {
             self::$inserted[] = $values;
             return [1, count($values)];
+        }
+        /**
+         * Whether a row has the name. None has.
+         *
+         * @param string $name the name
+         *
+         * @return bool
+         */
+        public function exists($name)
+        {
+            return false;
         }
         /**
          * Records the drop instead of running one.

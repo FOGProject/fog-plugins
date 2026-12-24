@@ -14,6 +14,7 @@
 namespace FOG\Plugins\LDAP\Hooks;
 
 use FOG\Plugins\LDAP\Items\LDAPIdentity;
+use FOG\Plugins\LDAP\Items\LDAPPastLink;
 use FOG\Plugins\LDAP\Items\LDAPUserGrant;
 
 /**
@@ -51,6 +52,13 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
      * @var string
      */
     public $node = 'ldap';
+    /**
+     * The accounts whose links core removes next, because it removes the
+     * accounts themselves. Those links are not kept as past links.
+     *
+     * @var array
+     */
+    private static $_leaving = [];
     /**
      * Initialize object.
      *
@@ -102,6 +110,15 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
     {
         switch ($arguments['classname']) {
             case 'ldap':
+                // The links first: when one cannot be kept as a past link,
+                // nothing is gone yet.
+                self::$_leaving = [];
+                if (LDAPIdentity::isInstalled()) {
+                    LDAPIdentity::assertAdminRemains('liServerID', (array)$arguments['itemIDs']);
+                    $arguments['removeItems']['ldapidentity'] = [
+                        'serverID' => $arguments['itemIDs']
+                    ];
+                }
                 // The server's groups. deletemass() runs each removeItems
                 // entry back through itself, so this re-enters as
                 // classname 'ldapgroup' below and each group still takes
@@ -110,15 +127,14 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
                 $arguments['removeItems']['ldapgroup'] = [
                     'serverID' => $arguments['itemIDs']
                 ];
-                if (LDAPIdentity::isInstalled()) {
-                    LDAPIdentity::assertAdminRemains('liServerID', (array)$arguments['itemIDs']);
-                    $arguments['removeItems']['ldapidentity'] = [
-                        'serverID' => $arguments['itemIDs']
-                    ];
-                }
                 break;
             case 'ldapidentity':
                 LDAPIdentity::assertAdminRemains('liID', (array)$arguments['itemIDs']);
+                // Core deletes the row of a server after its links, so the
+                // domain can still be read.
+                $leaving = self::$_leaving;
+                self::$_leaving = [];
+                LDAPPastLink::keep((array)$arguments['itemIDs'], $leaving);
                 break;
             case 'ldapgroup':
                 $arguments['removeItems']['ldapgrouproleassociation'] = [
@@ -136,6 +152,13 @@ class LDAPDeleteMassItems extends \FOG\Base\Hook
                 if (LDAPIdentity::isInstalled()) {
                     LDAPIdentity::assertAdminRemains('liUserID', (array)$arguments['itemIDs']);
                     $arguments['removeItems']['ldapidentity'] = [
+                        'userID' => $arguments['itemIDs']
+                    ];
+                    // Core comes back with those links next.
+                    self::$_leaving = (array)$arguments['itemIDs'];
+                }
+                if (LDAPPastLink::isInstalled()) {
+                    $arguments['removeItems']['ldappastlink'] = [
                         'userID' => $arguments['itemIDs']
                     ];
                 }

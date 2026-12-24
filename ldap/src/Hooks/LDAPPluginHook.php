@@ -17,6 +17,7 @@ namespace FOG\Plugins\LDAP\Hooks;
 
 use FOG\Plugins\LDAP\Items\LDAP;
 use FOG\Plugins\LDAP\Items\LDAPIdentity;
+use FOG\Plugins\LDAP\Items\LDAPPastLink;
 use FOG\Plugins\LDAP\Items\LDAPUserGrant;
 use FOG\Plugins\LDAP\Util\LDAPDatabase;
 
@@ -472,20 +473,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
     private static function _pickEntry($typed, $chosen, $account)
     {
         $domains = LDAP::domains();
-        $chosen = strtolower($chosen);
         $at = strrpos($typed, '@');
         $suffix = false === $at ? '' : strtolower(substr($typed, $at + 1));
-        $server = array_search('' === $chosen ? $suffix : $chosen, $domains, true);
-        $linkedTo = 0;
-        if (false === $server) {
-            if ('' !== $chosen) {
-                throw new \Exception('no server has the chosen domain');
-            }
-            if (count($domains) < 2) {
-                return null;
-            }
-            $server = self::_serverOfAccount($typed, $account, $domains);
-            $linkedTo = (int)$account->get('id');
+        list($server, $linkedTo) = self::_pickServer($typed, $suffix, strtolower($chosen), $account, $domains);
+        if (!$server) {
+            return null;
         }
         if (!LDAP::keepsAccount()) {
             throw new \Exception('this version of FOG cannot sign in with a domain. Update FOG');
@@ -505,6 +497,32 @@ class LDAPPluginHook extends \FOG\Base\Hook
             'account' => $linkedTo,
             'several' => count($domains) > 1
         ];
+    }
+    /**
+     * The server of the chosen domain, of the typed one, or of the link.
+     *
+     * @param string          $typed   the username as typed
+     * @param string          $suffix  what is after its last @, or ''
+     * @param string          $chosen  the domain that the person chose, or ''
+     * @param \FOG\Items\User $account the account that has the typed name
+     * @param array           $domains the domains, by server
+     *
+     * @throws \Exception with the reason for the log, without the name
+     * @return array the server, or 0 to ask every server; and the only
+     *               account that the answer may be for, or 0
+     */
+    private static function _pickServer($typed, $suffix, $chosen, $account, array $domains)
+    {
+        $server = array_search('' === $chosen ? $suffix : $chosen, $domains, true);
+        if (false !== $server) {
+            return [$server, 0];
+        }
+        if ('' !== $chosen) {
+            throw new \Exception('no server has the chosen domain');
+        }
+        return count($domains) < 2
+            ? [0, 0]
+            : [self::_serverOfAccount($typed, $account, $domains), (int)$account->get('id')];
     }
     /**
      * The one server with a domain that an account is linked to.
@@ -574,13 +592,34 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if (!$byLink) {
             list($user, $name) = self::_unlinkedInDomain($pick, $answer, $others);
         }
-        $accepted = [];
+        $accepted = self::_storeLinks($name, [$answer], $ids, $byLink, $user, $tries > 1, $server);
+        return null === $accepted
+            ? self::_accountInDomain($pick, $answer, $others, $tries - 1)
+            : [$user, $accepted];
+    }
+    /**
+     * Runs _linkAnswers() in a transaction.
+     *
+     * @param string          $name     the username
+     * @param array           $answers  the servers that accepted the person
+     * @param array           $ids      their external IDs
+     * @param bool            $byLink   whether a link found the account
+     * @param \FOG\Items\User $user     the account. A new one is stored here
+     * @param bool            $mayRetry whether the caller can start again
+     * @param int             $server   as for _linkAnswers()
+     *
+     * @throws \Exception when the sign-in is refused
+     * @return array|null the answers that count, or null to start again
+     */
+    private static function _storeLinks($name, array $answers, array $ids, $byLink, &$user, $mayRetry, $server = 0)
+    {
         $code = 0;
+        $accepted = [];
         try {
             LDAPDatabase::inTransaction(
-                static function () use ($name, $answer, $ids, $byLink, $server, &$user, &$accepted, &$code) {
+                static function () use ($name, $answers, $ids, $byLink, $server, &$user, &$accepted, &$code) {
                     try {
-                        $accepted = self::_linkAnswers($name, [$answer], $ids, $byLink, $user, $server);
+                        $accepted = self::_linkAnswers($name, $answers, $ids, $byLink, $user, $server);
                     } catch (\Exception $e) {
                         // Read it here: the ROLLBACK resets it.
                         $code = in_array($e->getCode(), [self::TAKEN, self::NOT_THEIRS], true)
@@ -592,23 +631,23 @@ class LDAPPluginHook extends \FOG\Base\Hook
             );
         } catch (\Exception $e) {
             // The same person can sign in twice at once. Then the other
-            // sign-in made the link.
-            if ($tries > 1
+            // sign-in made the link, for the same server and external ID.
+            if ($mayRetry
                 && (self::DEADLOCK === $code
                 || (self::TAKEN === $code
-                && self::_linkOwners(LDAPIdentity::related(0, $ids, $server), [$answer])))
+                && self::_linkOwners(LDAPIdentity::related(0, $ids, $server), $answers)))
             ) {
-                return self::_accountInDomain($pick, $answer, $others, $tries - 1);
+                return null;
             }
             throw $e;
         }
-        return [$user, $accepted];
+        return $accepted;
     }
     /**
-     * The account of a person in a domain who has no link: an old account
-     * with the name, or a new one.
+     * The account of a person in a domain who has no link: the account that
+     * lost the link, an old account with the name, or a new one.
      *
-     * The account gets the name without the domain when that is free, and
+     * A new account gets the name without the domain when that is free, and
      * else the name with the domain.
      *
      * @param array $pick   the result of _pickEntry()
@@ -625,10 +664,17 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ? array_column(LDAPIdentity::related($user->get('id'), []), 'server')
             : [];
         self::_assertSameKind([$answer], [] !== $servers);
+        $old = self::_accountOfPastLink($pick['domain'], $answer['external'])
+            ?: self::_accountWithWholeName($pick, $others);
+        if ($old) {
+            return [$old, (string)$old->get('name')];
+        }
         if (in_array($pick['server'], $servers, true)) {
             throw new \Exception('the account is linked to another entry of this server', self::NOT_THEIRS);
         }
-        if ($user->isValid() && (!self::_isOwned($user) || $servers)) {
+        if ($user->isValid()
+            && (!self::_isOwned($user) || $servers || LDAPPastLink::has($user->get('id')))
+        ) {
             // Somebody else has the short name.
             if ('' === $answer['external']) {
                 throw new \Exception(
@@ -659,12 +705,67 @@ class LDAPPluginHook extends \FOG\Base\Hook
                     self::NOT_THEIRS
                 );
             }
-            self::_assertNobodyElse($pick, $others);
+            self::_assertNobodyElse($pick['short'], $others);
         } elseif ('' === $answer['external']) {
             // Without an ID the name is all that says who the person is.
-            self::_assertNobodyElse($pick, $others);
+            self::_assertNobodyElse($pick['short'], $others);
         }
         return [$user, $pick['short']];
+    }
+    /**
+     * The account without a link that was linked to the same entry before.
+     *
+     * The domain and the ID together say it, as for a server that was
+     * deleted and added again. The name does not count.
+     *
+     * @param string $domain   the domain of the server
+     * @param string $external the external ID, or ''
+     *
+     * @throws \Exception when there is more than one
+     * @return \FOG\Items\User|null
+     */
+    private static function _accountOfPastLink($domain, $external)
+    {
+        $found = [];
+        // A link always has an ID, so nothing is found without one.
+        foreach (LDAPPastLink::owners($domain, $external) as $userId) {
+            $user = new \FOG\Items\User($userId);
+            if ($user->isValid() && self::_isOwned($user) && !LDAPIdentity::related($userId, [])) {
+                $found[] = $user;
+            }
+        }
+        if (count($found) > 1) {
+            throw new \Exception('more than one account was linked to the directory entry', self::NOT_THEIRS);
+        }
+        return $found[0] ?? null;
+    }
+    /**
+     * The account without a link that has the whole address as its name.
+     *
+     * Before there were domains, a server that knows people by a whole
+     * address gave the account that name.
+     *
+     * @param array $pick   the result of _pickEntry()
+     * @param array $others the other servers
+     *
+     * @throws \Exception when it is not certain that it is this person's
+     * @return \FOG\Items\User|null null when another person has the account,
+     *                              or nobody
+     */
+    private static function _accountWithWholeName(array $pick, array $others)
+    {
+        $user = $pick['name'] === $pick['short'] ? null : self::_byName($pick['name']);
+        if (!$user
+            || !$user->isValid()
+            || !self::_isOwned($user)
+            || !self::_isSameName($user->get('name'), $pick['name'])
+            || LDAPIdentity::related($user->get('id'), [])
+            || LDAPPastLink::has($user->get('id'))
+        ) {
+            return null;
+        }
+        self::_assertNobodyElse($pick['name'], $others);
+        return $user;
     }
     /**
      * Refuses while another server has, or can have, a person with the name.
@@ -672,20 +773,20 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * Also when that entry has the same ID or the same DN: each directory
      * chooses its own, so they do not prove that it is the same person.
      *
-     * @param array $pick   the result of _pickEntry()
-     * @param array $others the other servers
+     * @param string $account the name of the account
+     * @param array  $others  the other servers
      *
      * @throws \Exception when it is not certain that nobody else has the name
      * @return void
      */
-    private static function _assertNobodyElse(array $pick, array $others)
+    private static function _assertNobodyElse($account, array $others)
     {
         $domains = LDAP::domains();
         foreach ($others as $LDAP) {
             $domain = $domains[(int)$LDAP->get('id')] ?? '';
-            $names = [$pick['short']];
+            $names = [$account];
             if ('' !== $domain) {
-                $names[] = $LDAP->nameInDomain($pick['short'], $domain);
+                $names[] = $LDAP->nameInDomain($account, $domain);
             }
             foreach (array_unique($names) as $name) {
                 try {
@@ -756,12 +857,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $user = self::_linkedAccount($links, $answers, $named);
         $byLink = $user->isValid();
         // Another case is the same name.
-        $keepName = $byLink
-            && mb_strtolower((string)$user->get('name'), 'UTF-8') !== mb_strtolower((string)$name, 'UTF-8');
+        $keepName = $byLink && !self::_isSameName($user->get('name'), $name);
         if ($byLink
             && $named->isValid()
             && (int)$named->get('id') !== (int)$user->get('id')
-            && !defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_ACCOUNT')
+            && !LDAP::keepsAccount()
         ) {
             // An older FOG looks for the account by the typed name again.
             throw new \Exception(
@@ -788,9 +888,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
              * decides: both names must be the same entry, and every server
              * that accepts the person has to agree.
              */
-            if ($user->isValid()
-                && mb_strtolower((string)$user->get('name'), 'UTF-8') !== mb_strtolower((string)$name, 'UTF-8')
-            ) {
+            if ($user->isValid() && !self::_isSameName($user->get('name'), $name)) {
                 foreach ($answers as $answer) {
                     $refusal = $answer['refusal']((string)$user->get('name'));
                     if ('' !== $refusal) {
@@ -803,34 +901,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 self::_assertOnePerson($name, $user, $answers, $others);
             }
         }
-        $code = 0;
-        $accepted = [];
-        try {
-            LDAPDatabase::inTransaction(
-                static function () use ($name, $answers, $ids, $byLink, &$user, &$accepted, &$code) {
-                    try {
-                        $accepted = self::_linkAnswers($name, $answers, $ids, $byLink, $user);
-                    } catch (\Exception $e) {
-                        // Read it here: the ROLLBACK resets it.
-                        $code = in_array($e->getCode(), [self::TAKEN, self::NOT_THEIRS], true)
-                            ? $e->getCode()
-                            : (int)self::$DB->errorCode;
-                        throw $e;
-                    }
-                }
-            );
-        } catch (\Exception $e) {
-            // The same person can sign in twice at once. Then the other
-            // sign-in made the link, for the same server and external ID.
-            if ($tries > 1
-                && (self::DEADLOCK === $code
-                || (self::TAKEN === $code
-                && self::_linkOwners(LDAPIdentity::related(0, $ids), $answers)))
-            ) {
-                // With a link the other servers were not asked yet.
-                return self::_accountFor($name, $answers, $byLink ? $others : null, $tries - 1);
-            }
-            throw $e;
+        $accepted = self::_storeLinks($name, $answers, $ids, $byLink, $user, $tries > 1);
+        if (null === $accepted) {
+            // With a link the other servers were not asked yet.
+            return self::_accountFor($name, $answers, $byLink ? $others : null, $tries - 1);
         }
         if (!$keepName) {
             $user->set('name', $name);
@@ -1408,7 +1482,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         if (!$named->isValid()
             || in_array((int)$named->get('id'), array_column($links, 'user'), true)
-            || mb_strtolower((string)$named->get('name'), 'UTF-8') !== mb_strtolower((string)$name, 'UTF-8')
+            || !self::_isSameName($named->get('name'), $name)
         ) {
             // The account of somebody else.
             return new \FOG\Items\User(0);

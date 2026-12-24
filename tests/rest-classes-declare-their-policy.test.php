@@ -3,8 +3,8 @@
  * The LDAP and OIDC plugins declare the policy of the REST classes that match
  * no permission node (#56).
  *
- * `ldapusergrant`, `ldapidentity`, `oidcidentity` and `oidcusergrant` are
- * REST classes so DELETEMASS_API can name them as removeItems targets. None of them matches a
+ * `ldapusergrant`, `ldapidentity`, `ldappastlink`, `oidcidentity` and
+ * `oidcusergrant` are REST classes so DELETEMASS_API can name them as removeItems targets. None of them matches a
  * permission node, so core fell back to "administrators only" and logged
  * "API class is not mapped to a permission node" on every request. The
  * plugins now say what they mean through API_CLASS_POLICY:
@@ -16,6 +16,7 @@
  *     ledger of what a plugin granted is written only by the plugin, at sign
  *     in, so no create or update route has a legitimate caller.
  *   - ldapidentity: the same, because only a sign-in writes a link.
+ *   - ldappastlink: the same, because only the end of a link writes it.
  *
  * Driven against the real hook classes, with core's Hook stubbed. The hook
  * is called the way core calls it: the policy array arrives by reference.
@@ -65,7 +66,8 @@ $expect = [
         $ldap,
         [
             'ldapusergrant' => ['adminOnly' => true, 'readDeleteOnly' => true],
-            'ldapidentity' => ['adminOnly' => true, 'readDeleteOnly' => true]
+            'ldapidentity' => ['adminOnly' => true, 'readDeleteOnly' => true],
+            'ldappastlink' => ['adminOnly' => true, 'readDeleteOnly' => true]
         ]
     ],
     'oidc' => [
@@ -113,7 +115,7 @@ foreach ($expect as $plugin => $row) {
 
 // These are the whole set the plugins add that match no permission node. 'ldapgroup' and 'oidcgroup' match their own node, and
 // the *association classes match by their suffix, so they stay as they are.
-$mustDeclare = ['ldapidentity', 'ldapusergrant', 'oidcidentity', 'oidcusergrant'];
+$mustDeclare = ['ldapidentity', 'ldappastlink', 'ldapusergrant', 'oidcidentity', 'oidcusergrant'];
 $all = array_merge(array_keys($ldap[0]), array_keys($oidc[0]));
 sort($all);
 if ($all !== $mustDeclare) {
@@ -123,7 +125,7 @@ if ($all !== $mustDeclare) {
 
 // The grant ledgers and the directory links are never writable over REST.
 // oidcidentity is the only one an administrator may write.
-foreach (['ldapusergrant' => $ldap, 'ldapidentity' => $ldap, 'oidcusergrant' => $oidc] as $class => $d) {
+foreach (['ldapusergrant' => $ldap, 'ldapidentity' => $ldap, 'ldappastlink' => $ldap, 'oidcusergrant' => $oidc] as $class => $d) {
     if (true !== ($d[0][$class]['readDeleteOnly'] ?? false)) {
         $fails[] = "$class must be read-and-delete-only: only the plugin "
             . 'writes it, at a sign-in';

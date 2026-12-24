@@ -87,7 +87,7 @@ namespace {
         $GLOBALS['errorLog'] = Audit::$rows = $GLOBALS['granted'] = [];
         if ($kerberos) {
             $user = LDAPPluginHook::provisionFromDirectory($name, static function ($LDAP) use ($name) {
-                if ($LDAP->get('noRealm')) {
+                if (!empty($GLOBALS['servers'][$LDAP->get('id')]['row']['noRealm'])) {
                     return null;
                 }
                 $matched = $LDAP->kerberosLookup($name);

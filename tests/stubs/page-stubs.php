@@ -41,6 +41,52 @@ namespace {
 
         public static $HookManager;
 
+        public static $ajax = false;
+
+        public static $showhtml = true;
+
+        /**
+         * What the last save answered.
+         *
+         * @var array
+         */
+        public $answer = [];
+
+        public function index(...$args)
+        {
+            echo 'the list';
+        }
+
+        public static function checkAuthAndCSRF()
+        {
+        }
+
+        protected function handleAddPost($entity, $hook, $done, $title, $failed, callable $build)
+        {
+            $this->_answer($hook, $done, $title, $failed, $build);
+        }
+
+        protected function handleEditPost($entity, $hook, $done, $title, $failed, callable $build)
+        {
+            $this->_answer($hook, $done, $title, $failed, $build);
+        }
+
+        /** As core: the message, then the event, which can change it. */
+        private function _answer($hook, $done, $title, $failed, callable $build)
+        {
+            $fault = false;
+            try {
+                $build($fault);
+                $hook .= '_SUCCESS';
+                $msg = json_encode(['msg' => $done, 'title' => $title]);
+            } catch (\Exception $e) {
+                $hook .= '_FAIL';
+                $msg = json_encode(['error' => $e->getMessage(), 'title' => $failed]);
+            }
+            self::$HookManager->processEvent($hook, ['msg' => &$msg]);
+            $this->answer = json_decode($msg, true);
+        }
+
         public static function makeInput(
             $class,
             $name,
@@ -188,6 +234,11 @@ namespace FOG\Auth {
 
         public static function assertPermission($perm, $message = '')
         {
+        }
+
+        public static function adminExistsGiven(array $changes)
+        {
+            return true;
         }
     }
 }

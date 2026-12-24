@@ -274,7 +274,37 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 . 'domain, only servers with a domain are used.'
             )
             . '</small>'
+            . $this->_domainEffect()
         ];
+    }
+    /**
+     * What a domain here does, when another server has one and this one not.
+     *
+     * @return string HTML, or ''
+     */
+    private function _domainEffect()
+    {
+        $id = (int)$this->obj->get('id');
+        try {
+            $domains = LDAP::domains();
+            if (!$domains || isset($domains[$id])) {
+                return '';
+            }
+            $names = LDAP::leftOut($id);
+        } catch (\Throwable $e) {
+            // The page works without the message.
+            return '';
+        }
+        $text = [_('Another LDAP server has a domain. With a domain here too, people sign in with their name and the domain, for example kim@example.com.')];
+        if ($names) {
+            $text[] = sprintf(
+                /* translators: %s is a list of server names */
+                _('Nobody can then sign in through these LDAP servers, because they have no domain: %s.'),
+                implode(', ', $names)
+            );
+        }
+        $text[] = self::_withoutLinkText();
+        return '<div class="alert alert-info mt-2 mb-0">' . \Initiator::e(implode(' ', array_filter($text))) . '</div>';
     }
     /**
      * Sets the posted domain. A form without the field changes nothing.
@@ -364,19 +394,26 @@ class LDAPManagement extends \FOG\Base\FOGPage
     {
         $text = [_('Two or more servers now have a domain, so people sign in with their name and the domain, for example kim@example.com.')];
         $text[] = self::_leftOutText();
+        $text[] = self::_withoutLinkText();
+        return implode(' ', array_filter($text));
+    }
+    /**
+     * Says how many LDAP accounts never got a link.
+     *
+     * @return string '' when there is none
+     */
+    private static function _withoutLinkText()
+    {
         try {
             $count = LDAPIdentity::withoutLink();
         } catch (\Throwable $e) {
-            $count = 0;
+            return '';
         }
-        if ($count > 0) {
-            $text[] = sprintf(
-                /* translators: %d is a number of accounts */
-                _('LDAP accounts that are not linked to a directory yet: %d. Their owners must sign in with the domain, and FOG refuses them while another server can have the same name.'),
-                $count
-            );
-        }
-        return implode(' ', array_filter($text));
+        return $count > 0 ? sprintf(
+            /* translators: %d is a number of accounts */
+            _('LDAP accounts that have not signed in since FOG started to link accounts: %d. These people must sign in with the domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.'),
+            $count
+        ) : '';
     }
     /**
      * Shows the list, with a warning about servers that nobody can use.

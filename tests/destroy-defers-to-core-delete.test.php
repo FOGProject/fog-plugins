@@ -122,9 +122,9 @@ $run = static function ($core) {
 
 // The cleanup each class did before this change, on an older core.
 $cleanup = [
-    'LDAP' => ['getIds:ldapgroup', 'deletemass:ldapgrouproleassociation',
-        'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'deletemass:ldapidentity',
-        'core-destroy:5:id'],
+    // The links first: LDAPDeleteMassItems can refuse to remove them.
+    'LDAP' => ['deletemass:ldapidentity', 'getIds:ldapgroup', 'deletemass:ldapgrouproleassociation',
+        'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'core-destroy:5:id'],
     'LDAPGroup' => ['deletemass:ldapgrouproleassociation', 'deletemass:ldapgroupusergroupassociation',
         'core-destroy:5:id'],
     'OU' => ['deletemass:ouassociation', 'core-destroy:5:id'],
@@ -156,9 +156,9 @@ foreach ($cleanup as $name => $want) {
     $ask = ['ask:' . $cases[$name][0]];
     // LDAP asks again for each group it destroys.
     $expect = 'LDAP' === $name
-        ? array_merge($ask, ['getIds:ldapgroup', 'ask:ldapgroup', 'deletemass:ldapgrouproleassociation',
-            'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'deletemass:ldapidentity',
-            'core-destroy:5:id'])
+        ? array_merge($ask, ['deletemass:ldapidentity', 'getIds:ldapgroup', 'ask:ldapgroup',
+            'deletemass:ldapgrouproleassociation', 'deletemass:ldapgroupusergroupassociation',
+            'core-destroy:71:id', 'core-destroy:5:id'])
         : array_merge($ask, $want);
     if (($unregistered[$name] ?? null) !== $expect) {
         $fails[] = "unregistered type: $name keeps its own cleanup: " . json_encode($unregistered[$name] ?? null);

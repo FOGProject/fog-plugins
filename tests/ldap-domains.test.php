@@ -12,7 +12,9 @@
  *     their own server only, and an old account without a link needs a proof;
  *   - Kerberos needs exactly one domain for a realm;
  *   - with no domain, or one, a sign-in works as before;
- *   - which domain a server can store, and who can store it.
+ *   - which domain a server can store, and who can store it;
+ *   - a domain that would lock out every administrator, or the person who
+ *     saves it, is not stored.
  *
  * Usage: php tests/ldap-domains.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -91,19 +93,11 @@ namespace {
     $given = static function (array $dcs, array $names = [], array ...$rows) use ($accounts) {
         $GLOBALS['servers'] = $dcs;
         $accounts($names);
-        TableDb::$links = [];
+        TableDb::$links = TableDb::$pasts = [];
         foreach ($rows as $row) {
             TableDb::link(...$row);
         }
-        foreach (['LDAP' => '_hasDomains', 'LDAPIdentity' => '_installed'] as $class => $name) {
-            $class = new ReflectionClass('FOG\Plugins\LDAP\Items\\' . $class);
-            $class = $class->hasProperty($name) ? $class : $class->getParentClass();
-            if ($class && $class->hasProperty($name)) {
-                $asked = $class->getProperty($name);
-                $asked->setAccessible(true);
-                $asked->setValue(null, null);
-            }
-        }
+        newRequest();
     };
     // The addresses that got the password of the person, and all addresses.
     $told = static function () {
@@ -213,13 +207,10 @@ namespace {
             $text = $e->getMessage();
         }
         $check("FOG 1.6 cannot store a domain: $text", false !== strpos($text, 'Update FOG') && [] === $savedRows);
-        $server1 = new LDAP(1);
-        $server1->save();
-        $fields = (new ReflectionProperty('FOG\Plugins\LDAP\Items\RealLDAP', 'databaseFields'));
-        $fields->setAccessible(true);
+        (new LDAP(1))->save();
         $check(
             'FOG 1.6 does not write the blank domain, which it would store as text',
-            1 === count($savedRows) && !isset($fields->getValue($server1)['domain'])
+            1 === count($savedRows) && !array_key_exists('domain', $savedRows[0])
             && [['id' => 1]] === array_column($updates, 1) && false !== strpos($updates[0][0], '`lsDomain` = NULL')
         );
         echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
@@ -298,9 +289,12 @@ namespace {
     $three3 = $pair + [3 => $dc(3, null, ['kim' => $three, 'lee' => $three], ['name' => 'old one'])];
     $given($three3);
     $check('a server without a domain is not asked', 'refused' === $signIn('lee') && [] === $asked());
-    $check('and is named', ['old one'] === (method_exists(LDAP::class, 'leftOut') ? LDAP::leftOut() : null));
-    $given([1 => $pair[1], 3 => $three3[3]]);
-    $check('with one domain no server is left out', [] === (method_exists(LDAP::class, 'leftOut') ? LDAP::leftOut() : null));
+    $check('and is named', ['old one'] === LDAP::leftOut());
+    $check('and is not when it gets a domain', [] === LDAP::leftOut(3));
+    $given([1 => $pair[1], 3 => $three3[3], 4 => $dc(4, ' ', [])]);
+    $check('with one domain no server is left out', [] === LDAP::leftOut());
+    $check('with a domain at server 3 the other one is', ['server4'] === LDAP::leftOut(3));
+    $check('with a new server that has a domain both are', ['old one', 'server4'] === LDAP::leftOut(0));
 
     // The database does not say which domains there are.
     $given($pair, ['kim' => 'ldap', 'loc' => ''], [1, $one, 3]);
@@ -412,6 +406,32 @@ namespace {
         $check("$attribute: a short name that FOG refuses", 'refused' === $signIn('k@company.com') && [] === $asked());
         $given([1 => $dc(1, 'company.com', ['kim@company.com' => $one], $upn), 2 => $none[2]], ['kim' => 'ldap']);
         $check("$attribute: an old account that has only the short name", 'refused' === $signIn('kim@company.com') && [] === $links());
+
+        // Before there were domains, the account got the whole address.
+        $company = [1 => $dc(1, 'company.com', ['kim@company.com' => $one], $upn), 2 => $none[2]];
+        $whole = ['kim@company.com' => 'ldap'];
+        foreach (['typed' => ['kim@company.com'], 'chosen' => ['kim', 'company.com']] as $how => $typed) {
+            $label = "$attribute, $how: an old account with the whole address";
+            $given($company, $whole);
+            $check($label, 'kim@company.com' === $signIn(...$typed) && [[1, $one, 3]] === $links());
+            $given($company, $whole + ['kim' => 'ldap']);
+            $check("$label comes before the short name", 'kim@company.com' === $signIn(...$typed) && [[1, $one, 3]] === $links());
+            $given([2 => $dc(2, 'example2', ['kim@company.com' => $two])] + $company, $whole);
+            $check("$label, and the other server has the address: refused", 'refused' === $signIn(...$typed) && [] === $links() && 1 === count($names()));
+            $given($company, $whole);
+            $down = ['dc2'];
+            $check("$label, and the other server is down: refused", 'refused' === $signIn(...$typed) && [] === $links() && 1 === count($names()));
+            $down = [];
+            $given($company, $whole, [2, $two, 3]);
+            $check("$label that another person has", 'kim' === $signIn(...$typed) && [[1, $one, 11], [2, $two, 3]] === $links());
+            $given($company, $whole);
+            TableDb::past(3, $two, 'example2');
+            $check("$label that lost its link", 'kim' === $signIn(...$typed) && [[1, $one, 11]] === $links());
+        }
+        $given($company, ['kim@company.com' => '']);
+        $check("$attribute: a local account with the whole address", 'kim' === $signIn('kim', 'company.com') && [[1, $one, 11]] === $links());
+        $given([1 => $dc(1, 'company.com', ['kem@company.com' => $one], $upn), 2 => $none[2]], ["k\u{E9}m@company.com" => 'ldap']);
+        $check("$attribute: a whole address that differs by an accent", 'kem' === $signIn('kem', 'company.com') && [[1, $one, 11]] === $links());
     }
 
     // The same person twice at once, and two persons with one name.
@@ -499,12 +519,15 @@ namespace {
     $given($pair, ['kim' => 'ldap'], [1, $one, 3]);
     $servers[2] = $none[2];
     $check('before the update of the plugin: every server is asked', 'kim' === $signIn('kim') && ['dc1', 'dc2'] === $asked());
-    $check('before the update of the plugin: the model has no domain', !isset((static function () {
-        $fields = new ReflectionProperty('FOG\Plugins\LDAP\Items\RealLDAP', 'databaseFields');
-        $fields->setAccessible(true);
-        return $fields->getValue(new LDAP(1));
-    })()['domain']));
+    // Core gives false for a field that the model does not have.
+    $check('before the update of the plugin: the model has no domain', false === (new LDAP(1))->get('domain'));
     $noDomains = false;
+    newRequest();
+    $check('after it the model has the domain', 'example1' === (new LDAP(1))->get('domain'));
+    $check(
+        'core reads the fields of the class for the API, the list and the import',
+        'lsDomain' === (new ReflectionClass(LDAP::class))->getDefaultProperties()['databaseFields']['domain']
+    );
     $solo = [1 => $dc(1, 'example1', ['kim' => $one]), 2 => $dc(2, null, [])];
     $given($solo);
     $check('one domain, a bare name: every server is asked', 'kim' === $signIn('kim') && ['dc1', 'dc2'] === $asked());
@@ -529,6 +552,20 @@ namespace {
         return $GLOBALS['savedRows'][0]['domain'];
     };
     $given([1 => $dc(1, 'example1', []), 2 => $dc(2, null, [])]);
+    // Another request gives the third server its domain while this one waits
+    // for the administrator lock. A request takes the lock once.
+    $held = new ReflectionProperty('FOG\Plugins\LDAP\Util\LDAPDatabase', '_held');
+    $held->setAccessible(true);
+    $held->setValue(null, false);
+    $given([1 => $dc(1, null, []), 2 => $dc(2, null, [])], ['kim' => 'ldap'], [1, $one, 3]);
+    $admins = [3];
+    $onLock = static function () use ($dc) {
+        $GLOBALS['servers'][3] = $dc(3, 'example3', []);
+    };
+    $check('two saves at once: the second one is refused', 409 === $store(2, 'example2'));
+    $given([1 => $dc(1, 'example1', []), 2 => $dc(2, null, [])]);
+    // A local administrator, who can sign in with any domains.
+    $admins = [99];
     foreach (['Corp.Example.COM' => 'corp.example.com', ' a-b ' => 'a-b', '1' => '1', '' => null, ' ' => null] as $typed => $stored) {
         $check("the domain '$typed' is stored in one spelling", $stored === $store(2, (string)$typed));
     }
@@ -548,13 +585,69 @@ namespace {
     $check('without full access a domain cannot be removed', 403 === $store(1, ''));
     $check('without full access another spelling is no change', 'example1' === $store(1, 'EXAMPLE1'));
     $notFull = false;
+    unset($row);
 
-    // The table.
-    $manager = file_get_contents(dirname(__DIR__) . '/ldap/src/Managers/LDAPManager.php');
-    $check(
-        'the last step adds the column, unique and nullable',
-        1 === preg_match('/`lsDomain` VARCHAR\(29\) NULL UNIQUE",\s*\];/', $manager)
-    );
+    /*
+     * Nobody is locked out by the save. Account 3 is of LDAP, 4 is local.
+     */
+    $people = ['kim' => 'ldap', 'loc' => ''];
+    $first = [1 => $dc(1, 'example1', []), 2 => $dc(2, null, []), 3 => $dc(3, null, [])];
+    $both = [2 => $dc(2, 'example2', [])] + $first;
+    $all = [3 => $dc(3, 'example3', [])] + $both;
+    list($you, $noAdmin) = ['you could not sign in', 'no administrator could sign in'];
+    foreach (
+        [
+            'a local administrator saves' => [$first, [4], 4, [], 2, 'example2', 'example2'],
+            'the only administrator is of LDAP, at a server without a domain' => [$first, [3], 4, [[3, $three, 3]], 2, 'example2', $noAdmin],
+            'the only administrator is of LDAP and has no link' => [$first, [3], 4, [], 2, 'example2', $noAdmin],
+            'the only administrator is of LDAP, at a server with a domain' => [$first, [3], 4, [[1, $one, 3]], 2, 'example2', 'example2'],
+            'the server of the person gets its domain now' => [$first, [3], 3, [[2, $two, 3]], 2, 'example2', 'example2'],
+            'the server of the person has no domain' => [$first, [4], 3, [[3, $three, 3]], 2, 'example2', $you],
+            'the person has no link' => [$first, [4], 3, [], 2, 'example2', $you],
+            'the first domain locks nobody out' => [[1 => $dc(1, null, [])] + $first, [3], 3, [], 1, 'example1', 'example1'],
+            'a save that changes no domain' => [$both, [3], 3, [[3, $three, 3]], 2, 'EXAMPLE2', 'example2'],
+            'another domain for the same server' => [$both, [3], 3, [[2, $two, 3]], 2, 'other', 'other'],
+            'the domain of the person goes, and two stay' => [$all, [4], 3, [[2, $two, 3]], 2, '', $you],
+            'the domain of the only administrator goes, and two stay' => [$all, [3], 4, [[2, $two, 3]], 2, '', $noAdmin],
+            'the domain of the person goes, and one stays' => [$both, [3], 3, [[2, $two, 3]], 2, '', null],
+            'nobody is signed in, and no administrator can sign in' => [$first, [3], 0, [], 2, 'example2', $noAdmin]
+        ] as $label => list($dcs, $admins, $saver, $rows, $server, $domain, $wanted)
+    ) {
+        $given($dcs, $people, ...$rows);
+        FOG\Base\FOGBase::$FOGUser = new TableUser($saver);
+        $savedRows = $connected = [];
+        $code = 0;
+        try {
+            (new LDAP($server))->set('domain', $domain)->save();
+            $got = $savedRows[0]['domain'];
+        } catch (Exception $e) {
+            $got = $e->getMessage();
+            $code = $e->getCode();
+        }
+        $refused = in_array($wanted, [$you, $noAdmin], true);
+        $check("$label: $got", $refused ? false !== strpos((string)$got, $wanted) : $wanted === $got);
+        $check("$label: the code, and nothing stored", ($refused ? [409, 0] : [0, 1]) === [$code, count($savedRows)]);
+    }
+    // An import stores one new server after the other.
+    foreach (['a local administrator' => [[4], [true, true]], 'an administrator of LDAP' => [[3], [true, false]]] as $label => list($admins, $wanted)) {
+        $given([1 => $dc(1, null, [])], $people, [1, $one, 3]);
+        FOG\Base\FOGBase::$FOGUser = new TableUser(4);
+        foreach (['one', 'two'] as $i => $domain) {
+            $savedRows = [];
+            $new = new LDAP(0);
+            foreach ($dc($i + 2, $domain, [])['row'] as $key => $value) {
+                $new->set($key, $value);
+            }
+            try {
+                $new->save();
+                $servers[$i + 2] = ['row' => ['id' => $i + 2] + $savedRows[0]];
+            } catch (Exception $e) {
+                $check("an import and $label: why", false !== strpos($e->getMessage(), $noAdmin));
+            }
+            $check("an import and $label: the domain $domain", $wanted[$i] === isset($servers[$i + 2]));
+        }
+    }
+    FOG\Base\FOGBase::$FOGUser = null;
 
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);
     $check('the same on FOG 1.6: ' . implode("\n", $out), 0 === $status);

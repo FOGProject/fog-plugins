@@ -180,7 +180,8 @@ class AddLDAPAPI extends \FOG\Base\Hook
      * keeps its create and update routes.
      *
      * 'ldapidentity' says which directory entry owns an account, so it has
-     * the same policy for the same reasons.
+     * the same policy for the same reasons. So has 'ldappastlink', which says
+     * which one owned it.
      *
      * @param mixed $arguments The arguments to modify.
      *
@@ -194,6 +195,10 @@ class AddLDAPAPI extends \FOG\Base\Hook
             'readDeleteOnly' => true
         ];
         $arguments['policies']['ldapidentity'] = [
+            'adminOnly' => true,
+            'readDeleteOnly' => true
+        ];
+        $arguments['policies']['ldappastlink'] = [
             'adminOnly' => true,
             'readDeleteOnly' => true
         ];
@@ -215,7 +220,8 @@ class AddLDAPAPI extends \FOG\Base\Hook
             'ldapgrouproleassociation',
             'ldapgroupusergroupassociation',
             'ldapusergrant',
-            'ldapidentity'
+            'ldapidentity',
+            'ldappastlink'
         );
     }
 }
