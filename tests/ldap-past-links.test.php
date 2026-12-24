@@ -152,7 +152,8 @@ namespace {
         $given($dcs, $kim);
         $remove();
         $check("a link removed $way", [] === $links() && [[3, $one, 'example1']] === $pasts());
-        $check("a link removed $way: kim of another domain", 'kim@example2' === $named($signIn('kim@example2')));
+        // Server 1 still has a kim, and FOG cannot tell that it is somebody else.
+        $check("a link removed $way: kim of another domain waits", 0 === $signIn('kim@example2') && false !== strpos(implode($GLOBALS['errorLog']), 'can remove the past link') && [3] === array_keys(TableUser::$rows));
         $check("a link removed $way: the same person", 3 === $signIn('kim@example1') && [] === $pasts());
     }
 

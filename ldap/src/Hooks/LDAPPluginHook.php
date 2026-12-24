@@ -913,7 +913,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         if (self::_isOwned(self::_byName($name))
             || self::_linkedServers($answer['external'])
-            || self::_byPastLink([$answer])
+            || self::_byPastLink($answers)
         ) {
             return $name;
         }
@@ -989,8 +989,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * Every other server has to answer. It can have another person with the
      * typed name, but then the ID of that entry is known. No account with one
-     * of the names is the person's, and no disabled account is linked to one
-     * of those entries.
+     * of the names is the person's, no disabled account is linked to one of
+     * those entries, and no account was linked to one before.
      *
      * @param array    $pick    the result of _nameAt()
      * @param array    $answers the servers that say who the person is
@@ -1005,20 +1005,36 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $first = self::_answerOf($pick['server'], $answers);
         $users = self::_namesakes($pick);
         self::_assertEnabled($users);
-        $ids = [];
+        $ids = [$first['external']];
+        $pasts = [];
         foreach ($answers as $answer) {
-            $ids[] = $answer['external'];
-            if ('' === $answer['external'] && $answer['server'] !== $first['server']) {
+            if ($answer['server'] === $first['server']) {
+                continue;
+            }
+            if ('' === $answer['external']) {
                 throw new \Exception($answer['server']->get('name') . ': ' . self::NO_ID, self::NOT_THEIRS);
             }
+            $ids[] = $answer['external'];
+            $pasts += self::_pastUsers($answer['server'], [$answer['external']]);
         }
         foreach ($others as $LDAP) {
-            $ids = array_merge($ids, self::_idsAt($LDAP, $pick['typed'], $ask));
+            $found = self::_idsAt($LDAP, $pick, $ask);
+            $ids = array_merge($ids, $found);
+            // The same ID is the same entry, also under another name there.
+            $pasts += self::_pastUsers($LDAP, array_merge([$first['external']], $found));
         }
         // By the link, because the account can have any name.
         self::_assertEnabled(array_map(static function ($link) {
             return new \FOG\Items\User($link['user']);
         }, LDAPIdentity::related(0, array_filter($ids, 'strlen'))));
+        self::_assertEnabled($pasts);
+        if ($pasts) {
+            throw new \Exception(
+                'FOG account ' . key($pasts) . ' was linked to an entry with the username and can be the same person\'s'
+                . '. An administrator can remove the past link. Then this person gets a new one',
+                self::NOT_THEIRS
+            );
+        }
         foreach (array_filter($users, [self::class, '_isOwned']) as $userId => $user) {
             $reason = self::_whyTheirs($pick, $userId, $first['external'], $ask);
             if ('' !== $reason) {
@@ -1044,7 +1060,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if ((int)$user->get('disabled')) {
                 throw new \Exception(
                     'FOG account ' . $user->get('id') . ' is disabled and can be the same person\'s. If it is, enable '
-                    . 'that account. Only when it belongs to another person, rename it and remove its links',
+                    . 'that account. Only when it belongs to another person, rename it and remove its links and its past links',
                     self::NOT_THEIRS
                 );
             }
@@ -1090,25 +1106,55 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return '';
     }
     /**
-     * The external IDs of the entries that have a name at a server.
+     * The accounts that were linked to an entry of a server before.
+     *
+     * @param LDAP  $LDAP the server
+     * @param array $ids  the external IDs of the entries
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array accounts, by id
+     */
+    private static function _pastUsers($LDAP, array $ids)
+    {
+        $domain = LDAPPastLink::isInstalled() ? LDAP::domains()[(int)$LDAP->get('id')] ?? '' : '';
+        $users = [];
+        foreach ('' === $domain ? [] : $ids as $external) {
+            foreach (LDAPPastLink::owners($domain, $external) as $userId) {
+                $user = new \FOG\Items\User($userId);
+                if ($user->isValid() && self::_isOwned($user)) {
+                    $users[$userId] = $user;
+                }
+            }
+        }
+        return $users;
+    }
+    /**
+     * The external IDs of the entries that have the username at a server, as
+     * typed or as the short name in the domain of that server.
      *
      * @param LDAP     $LDAP the server
-     * @param string   $name the username as typed
+     * @param array    $pick the result of _nameAt()
      * @param callable $ask  the result of _askOnce()
      *
      * @throws \Exception when the server does not say it
      * @return array
      */
-    private static function _idsAt($LDAP, $name, callable $ask)
+    private static function _idsAt($LDAP, array $pick, callable $ask)
     {
+        $name = $pick['typed'];
         // The other servers do not get the password then, see _askNext().
         list($asked, $answer) = self::_isForeign($name) ? [null, null] : $ask((int)$LDAP->get('id'), $name);
         $failed = 'could not check ' . $LDAP->get('name') . ': ';
         if ($answer && !$asked->answered()) {
             throw new \Exception($failed . 'no definite answer', self::NOT_THEIRS);
         }
+        $domain = LDAP::domains()[(int)$LDAP->get('id')] ?? '';
+        $inDomain = '' === $domain ? $name : $LDAP->nameInDomain($pick['short'], $domain);
         try {
             $entries = $LDAP->entriesFor($name);
+            if (null !== $entries && $inDomain !== $name) {
+                $entries = array_merge($entries, (array)$LDAP->entriesFor($inDomain));
+            }
         } catch (\Exception $e) {
             throw new \Exception($failed . $e->getMessage(), self::NOT_THEIRS);
         }
@@ -1283,6 +1329,32 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return null;
     }
     /**
+     * As _byPastLink(), when the server of the domain has no past link.
+     *
+     * A disabled account refuses, also when its server refused the groups or
+     * did not answer and has the same entry.
+     *
+     * @param LDAP  $server  the server of the domain
+     * @param array $answers the servers that accepted the person
+     * @param array $others  the servers that did not
+     *
+     * @throws \Exception with the reason when it is refused
+     * @return array|null the account and the answer, or null
+     */
+    private static function _byOtherPastLink($server, array $answers, array $others)
+    {
+        $same = self::_answerOf($server, $answers)['external'];
+        foreach ($answers as $answer) {
+            if ((int)$answer['server']->get('id') !== (int)$server->get('id')) {
+                self::_assertEnabled(self::_pastUsers($answer['server'], [$same, $answer['external']]));
+            }
+        }
+        foreach ($others as $LDAP) {
+            self::_assertEnabled(self::_pastUsers($LDAP, [$same, $LDAP->passwordProved() ? $LDAP->signedInID() : '']));
+        }
+        return self::_byPastLink($answers);
+    }
+    /**
      * Finds, or creates, the account of the person whom the servers accepted.
      *
      * The external ID of the directory entry decides (LDAPIdentity). The name
@@ -1312,6 +1384,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if ($server && !$past && !$user->isValid()) {
             // Now what the other servers say.
             $user = self::_linkedAccount($links, $answers, $named);
+            if (!$user->isValid() && null !== $others) {
+                $past = self::_byOtherPastLink($server, $answers, $others);
+                $first = $answers;
+            }
         }
         $byLink = $user->isValid();
         // Another case is the same name.
@@ -1345,7 +1421,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
             $user = $named;
             self::_assertNameDecides($name, $user, $links, $answers, $others);
         }
-        $accepted = self::_storeLinks($name, $answers, $ids, $byLink, $user, $tries > 1, $server);
+        // A past link of another server: the one of the domain counts from the
+        // next sign-in on.
+        $must = $server && self::_answerOf($server, $answers) ? $server : null;
+        $accepted = self::_storeLinks($name, $answers, $ids, $byLink, $user, $tries > 1, $must);
         if (null === $accepted) {
             // With a link the other servers were not asked yet.
             return self::_accountFor($name, $answers, $byLink ? $others : null, $tries - 1, $server);

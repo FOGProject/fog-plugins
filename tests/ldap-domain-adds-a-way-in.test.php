@@ -161,9 +161,13 @@ namespace {
     $check('a past link decides, although an account without one has the name', 'kimberly' === $enter('kim', 'one.com'));
     $given($pair, [4 => 'kim']);
     TableDb::past(4, $two, 'two.com');
-    $check('a past link keeps the account for its person', 'kim@one.com' === $enter('kim', 'one.com'));
-    TableDb::$links = [];
-    $check('who gets it back', 'kim' === $enter('kim', 'two.com'));
+    $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
+    $check('a past link keeps the account for its person', 'kim' !== $enter('kim', 'one.com') && [] === TableDb::$links && [4] === array_keys(TableUser::$rows));
+    $servers[2]['passwords']['uid=kim,dc=x'] = 'secret';
+    $check('who gets it back, also with the other domain', 'kim' === $enter('kim', 'one.com') && [2] === array_column(TableDb::$links, 'server'));
+    $given($pair, [4 => 'kim']);
+    TableDb::past(4, $two, 'two.com');
+    $check('and with its own', 'kim' === $enter('kim', 'two.com'));
     $given($pair, [4 => 'kim']);
     TableDb::past(4, $two, 'two.com');
     $check('and with the bare name, although server 1 accepts another kim first', 'kim' === $enter('kim') && 2 === TableDb::$links[0]['server']);

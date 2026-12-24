@@ -18,6 +18,8 @@ e4d9fc6713a6 jd and jd@a.com, no bind account
 97b082abf46b disabled, another name, linked at b, beside a local kim
 81f5dbae2d92 disabled kim@b.com beside a local kim, b is down
 83989f2da95a linked at b, b gives no ID now
+5c05c3d59018 disabled kim@b.com, b has the whole address, beside a local kim
+5c05c3d59018 enabled kim@b.com, b has the whole address, beside a local kim
 54922f22cb8d 1
 13ef9490a84b 2
 1cec3a734524 3

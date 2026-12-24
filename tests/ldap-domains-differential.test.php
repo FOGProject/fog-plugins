@@ -13,7 +13,10 @@
  *      the account of another person, unless the reference gives it too. A
  *      new account in place of a refusal never stands beside a disabled one
  *      with the name. Every other server answered, and an entry with the typed
- *      name there has an ID that no disabled account is linked to.
+ *      name there, or the short name in its domain, has an ID that no disabled
+ *      account is linked to. No past link of such an entry names an account:
+ *      an enabled one is the person's when the password fits there, and a
+ *      disabled one refuses, also who got in without a domain.
  *   3. Nobody gets in when the server of the chosen domain refuses them.
  *   4. No server gets a password that it did not get before, except the
  *      server of the domain.
@@ -209,6 +212,17 @@ namespace {
             'servers' => [2 => ['hasIDs' => false] + $two[2]] + $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'kim'), 'links' => $atB
         ]
     ];
+    foreach (['disabled' => '1', 'enabled' => '0'] as $state => $disabled) {
+        foreach (['pw', 'new'] as $password) {
+            $found["$state, another name, only a past link at b, $password at a"] = [
+                'servers' => $two, 'people' => $kim($password, 'pw'), 'users' => $userOf(3, 'boss', $disabled), 'pasts' => [[3, $id('2'), 2]]
+            ];
+        }
+        $found["$state kim@b.com, b has the whole address, beside a local kim"] = [
+            'servers' => [2 => $dcOf(1, 'userPrincipalName', 'dc=b,dc=com')] + $two, 'people' => $kim('pw', 'pw'),
+            'users' => $userOf(3, 'kim@b.com', $disabled) + $userOf(9, 'kim', '0', ''), 'links' => $atB
+        ];
+    }
 
     // The world as it is before each sign-in.
     $start = static function (array $world, $domains) use ($server) {
@@ -332,7 +346,7 @@ namespace {
     };
 
     $fails = [];
-    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'as recorded' => 0];
+    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'refused beside a past link' => 0, 'as recorded' => 0];
     $n = 0;
     $fixture = __DIR__ . '/fixtures/ldap-domains-reference.txt';
     $expected = [];
@@ -441,13 +455,63 @@ namespace {
                         }
                         $kindOf .= ", $account";
 
+                        // The entries that another server shows for the typed name,
+                        // or for the short one in its own domain, and the past
+                        // links of these entries.
+                        $beside = $before = [];
+                        foreach ($world['servers'] as $number => $one) {
+                            $isUp = $number !== $server && !in_array('dc' . $number, $world['down'], true);
+                            $inDomain = $server ? (new LDAP($number))->nameInDomain($isWhole ? $name : $known[1], $domains[$number]) : $name;
+                            foreach ($isUp ? $world['people'] : [] as $other) {
+                                $entry = $other['entries'][$one['directory']] ?? null;
+                                $has = $entry ? $entry['uid' === $one['attribute'] ? 'uid' : 'mail'] : null;
+                                $fits = $has === $name && $password === $entry['password'];
+                                // Who proves the typed name there is not the short one.
+                                $isAsked = $has === $name || ($has === $inDomain && !$accepts($number, [$name], $password));
+                                if (!$fits && (!$one['bind'] || !$isAsked)) {
+                                    // No such entry, or the server does not say it.
+                                    continue;
+                                }
+                                $external = $one['hasIDs'] ? $entry['id'] : '';
+                                $beside[] = $external;
+                                foreach ('' === $external ? [] : $world['pasts'] as list($id, $old, $domain)) {
+                                    if ($old === $external && ($domains[$domain] ?? $domain) === $domains[$number]) {
+                                        $isLinked = in_array($id, array_column($world['links'], 2), true);
+                                        // Without a group there the server does not
+                                        // count, so it gives no account back.
+                                        $counts = !$one['groups'] || $entry['inGroup'];
+                                        $before[] = ['fits' => $fits, 'counts' => $counts, 'linked' => $isLinked, 'disabled' => $world['users'][$id]['disabled']];
+                                    }
+                                }
+                            }
+                        }
+                        // A disabled account that one of them was linked to, or
+                        // the same entry at a server that does not answer.
+                        $isReserved = false;
+                        foreach ('' !== $chosen ? $before : [] as $past) {
+                            $isReserved = $isReserved || ($past['fits'] && $past['disabled']);
+                        }
+                        foreach ('' !== $chosen ? $world['people'] : [] as $other) {
+                            $of = $world['servers'][$server];
+                            $entry = $other['entries'][$of['directory']] ?? null;
+                            if (!$entry || !$of['hasIDs'] || $password !== $entry['password'] || !in_array($entry['uid' === $of['attribute'] ? 'uid' : 'mail'], $known, true)) {
+                                continue;
+                            }
+                            foreach ($world['pasts'] as list($id, $old, $domain)) {
+                                $isReserved = $isReserved || ('' !== $old && $old === $entry['id'] && $world['users'][$id]['disabled']
+                                    && in_array($domains[$domain] ?? $domain, array_diff($domains, [$chosen]), true));
+                            }
+                        }
+
                         // 1. The server of a chosen domain has to count for the
                         // account. When it did not in the reference, FOG refuses.
                         $counted = false === strpos(implode($was['log']), ": server$server: ");
                         $mustEnter = $was['id'] && ('' === $chosen || ($counted && $accepts($server, [$name], $password)));
                         $wasNew = $was['id'] && !isset($world['users'][$was['id']]);
                         $isNew = $now['id'] && !isset($world['users'][$now['id']]);
-                        if ($mustEnter && !$now['id']) {
+                        if ($mustEnter && !$now['id'] && $isReserved) {
+                            $cases['refused beside a past link']++;
+                        } elseif ($mustEnter && !$now['id']) {
                             $bad(1, 'refused now');
                         } elseif ($mustEnter && !$wasNew && $now['id'] !== $was['id'] && !$isBack) {
                             $bad(1, 'another account now');
@@ -491,28 +555,35 @@ namespace {
                                 }
                             }
                         }
-                        // Every other server answered, and an entry with the typed
-                        // name there is known, and of nobody who is disabled.
-                        foreach ($isNew && !$wasNew ? $world['servers'] : [] as $number => $one) {
-                            if ($number === $server) {
-                                continue;
-                            }
-                            if (in_array('dc' . $number, $world['down'], true)) {
-                                $bad(2, 'a new account while another server is down');
-                            }
-                            foreach ($world['people'] as $other) {
-                                $entry = $other['entries'][$one['directory']] ?? null;
-                                if (!$entry || $name !== $entry['uid' === $one['attribute'] ? 'uid' : 'mail'] || (!$one['bind'] && $password !== $entry['password'])) {
-                                    // No such entry, or the server does not say it.
-                                    continue;
+                        // Every other server answered, and these entries are known,
+                        // and of nobody who has an account that is disabled.
+                        if ($isNew && !$wasNew) {
+                            foreach (array_keys($world['servers']) as $number) {
+                                if ($number !== $server && in_array('dc' . $number, $world['down'], true)) {
+                                    $bad(2, 'a new account while another server is down');
                                 }
-                                if ('' === $entry['id'] || !$one['hasIDs']) {
+                            }
+                            foreach ($beside as $external) {
+                                if ('' === $external) {
                                     $bad(2, 'a new account beside an entry without an ID');
                                 }
                                 foreach ($world['links'] as $link) {
-                                    if ($link[1] === $entry['id'] && $world['users'][$link[2]]['disabled']) {
+                                    if ($link[1] === $external && $world['users'][$link[2]]['disabled']) {
                                         $bad(2, 'a new account beside the entry of a disabled one');
                                     }
+                                }
+                            }
+                        }
+                        if ($isNew && $isReserved) {
+                            $bad(2, 'a new account for a person who is disabled');
+                        }
+                        // Nor a past link, also when the person got in before.
+                        foreach ($isNew ? $before : [] as $past) {
+                            if (!$wasNew || ('' !== $chosen && $past['fits'])) {
+                                if ($past['disabled']) {
+                                    $bad(2, 'a new account beside a past link of a disabled one');
+                                } elseif (!$past['linked'] && (!$wasNew || $past['counts'])) {
+                                    $bad(2, 'a new account beside a past link');
                                 }
                             }
                         }

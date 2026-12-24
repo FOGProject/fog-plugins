@@ -374,6 +374,54 @@ namespace {
     $servers[2]['anonymous'] = 50;
     $servers[2]['passwords']['uid=kim,dc=x'] = 'secret';
     $check('also when server 2 has no bind account, and the password fits', 'refused' === $signIn('kim', 'example1') && ['boss'] === $names() && $log('is disabled'));
+    // The account has only a past link to the entry of server 2.
+    $plain = $mixed($one, ['kim' => $two]);
+    $plain[1]['row']['userNamAttr'] = 'uid';
+    $plain[1]['names']['kim'] = $plain[1]['names']['kim@example1'];
+    foreach (['by the address' => $mixed($one, ['kim' => $two]), 'by uid' => $plain] as $label => $dcs) {
+        foreach (['1', '0'] as $disabled) {
+            foreach (['secret', 'other'] as $password) {
+                $given($dcs, ['boss' => 'ldap']);
+                $servers[2]['passwords']['uid=kim,dc=x'] = $password;
+                TableUser::$rows[3]['disabled'] = $disabled;
+                TableDb::past(3, $two, 'example2');
+                $result = $signIn('kim', 'example1');
+                // The password under another name does not say who it is.
+                $isTheirs = 'secret' === $password && !$disabled && 'by uid' === $label;
+                $check(
+                    "a past link at server 2, $label, disabled $disabled, password $password",
+                    ['boss'] === $names() && ($isTheirs ? 'boss' === $result && [[2, $two, 3]] === $links() : 'refused' === $result
+                    && [] === $links() && $log($disabled ? 'rename it and remove its links and its past links' : 'can remove the past link'))
+                );
+                $check('and the second time', ($isTheirs ? 'boss' : 'refused') === $signIn('kim', 'example1') && ['boss'] === $names());
+            }
+        }
+    }
+    // Server 2 accepts the password and refuses the groups.
+    $given($plain, ['boss' => 'ldap']);
+    $servers[2]['row'] = ['useGroupMatch' => '1', 'grpSearchDN' => 'dc=x', 'grpNamAttr' => 'cn', 'grpMemberAttr' => 'member', 'nestedGroups' => 'off'] + $servers[2]['row'];
+    $servers[2]['groups'] = ['cn=staff,dc=x' => ['cn' => ['staff'], 'member' => ['uid=nobody']]];
+    $mapped = [2 => ['staff']];
+    TableUser::$rows[3]['disabled'] = '1';
+    TableDb::past(3, $two, 'example2');
+    $check('no group at server 2: a disabled account refuses', 'refused' === $signIn('kim', 'example1') && ['boss'] === $names() && $log('is disabled'));
+    $mapped = [];
+    // Server 2 has the entry of server 1 with another name.
+    foreach ([[], ['kim' => '']] as $local) {
+        $given([1 => $plain[1], 2 => $dc(2, 'example2', ['kimberly' => $one])], ['boss' => 'ldap'] + $local);
+        TableUser::$rows[3]['disabled'] = '1';
+        TableDb::past(3, $one, 'example2');
+        $check('the same entry at server 2: a disabled account refuses', 'refused' === $signIn('kim', 'example1') && 1 + count($local) === count($names()) && $log('is disabled'));
+    }
+    $given($mixed($one, ['kim' => $one]), ['boss' => 'ldap']);
+    TableDb::past(3, $one, 'example2');
+    $check('and an enabled one is the account', 'boss' === $signIn('kim', 'example1') && ['boss'] === $names());
+    // Server 2 knows the whole address, and a local account has the name.
+    $given($plain, ['kim@example2' => 'ldap', 'kim' => ''], [2, $two, 3]);
+    $servers[2]['row']['userNamAttr'] = 'mail';
+    $servers[2]['names'] = ['kim@example2' => ['uid=kim,dc=x']];
+    TableUser::$rows[3]['disabled'] = '1';
+    $check('kim@example2 is disabled, and server 2 knows no kim', 'refused' === $signIn('kim', 'example1') && 2 === count($names()) && $log('is disabled'));
     // Server 1 knows the typed name, so it is as without a domain.
     $given($mixed($one, []));
     $check('a new account has the name that the server knows as typed', 'kim@example1' === $signIn('kim@example1', 'example1'));
