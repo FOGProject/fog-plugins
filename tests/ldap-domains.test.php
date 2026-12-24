@@ -401,6 +401,40 @@ namespace {
             }
         }
     }
+    // A read that fails and gives no rows must not hide the disabled account.
+    // The database works again before the new account would be stored.
+    foreach (['a link', 'a past link'] as $has) {
+        foreach (['example1', ''] as $chosen) {
+            foreach (
+                [
+                    'nothing' => null,
+                    'which tables there are' => '/`information_schema`/',
+                    'the links' => '/^SELECT.*`ldapIdentity`/s',
+                    'the past links' => '/^SELECT.*`ldapPastLink`/s'
+                ] as $what => $part
+            ) {
+                $given($plain + [3 => $dc(3, 'example3', [])], ['boss' => 'ldap'], 'a link' === $has ? [2, $two, 3] : [3, $three, 3]);
+                TableUser::$rows[3]['disabled'] = '1';
+                if ('a link' === $has) {
+                    $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
+                } else {
+                    TableDb::past(3, $two, 'example2');
+                }
+                $was = [TableUser::$rows, TableDb::$links, TableDb::$pasts];
+                $unread = $part;
+                $before = ['START TRANSACTION' => static function () {
+                    $GLOBALS['unread'] = null;
+                }];
+                $result = $signIn('kim', $chosen);
+                $unread = null;
+                $before = [];
+                $check(
+                    "a disabled account with $has, chosen '$chosen', the read fails of $what: refused",
+                    in_array($result, ['refused', 'local'], true) && $was === [TableUser::$rows, TableDb::$links, TableDb::$pasts]
+                );
+            }
+        }
+    }
     // Past links to the entry of server 1 itself. Another account has the name
     // in the second round.
     foreach ([[], ['kim' => '']] as $local) {

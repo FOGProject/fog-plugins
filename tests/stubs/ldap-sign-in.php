@@ -619,7 +619,8 @@ namespace {
      * With 'noPasts' the step that makes ldapPastLink did not run. With
      * 'pastsFail' it holds the first word of a query of it that fails, and with
      * 'grantsFail' that of a query of ldapUserGrant. With 'failsEmpty' the last
-     * one gives no rows and not false.
+     * one gives no rows and not false. A query that matches the expression in
+     * 'unread' fails and gives no rows, as core does it.
      */
     class TableDb
     {
@@ -655,6 +656,11 @@ namespace {
             $this->_rows = [];
             if (!empty($GLOBALS['broken'])) {
                 return $this->_fail('gone away', 2006);
+            }
+            if (!empty($GLOBALS['unread']) && preg_match($GLOBALS['unread'], $sql)) {
+                $this->_fail('gone away', 2006);
+                $this->_rows = [];
+                return $this;
             }
             if (!empty($GLOBALS['deadlocks']) && 0 === strpos($sql, 'INSERT')) {
                 $GLOBALS['deadlocks']--;

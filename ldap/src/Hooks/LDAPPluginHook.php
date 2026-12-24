@@ -581,7 +581,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param \FOG\Items\User $tmpUser the account
      * @param array           $answers the servers that count
      *
-     * @return \FOG\Items\User the saved account
+     * @return \FOG\Items\User|null the saved account, or null when the group
+     *                              mappings cannot be read
      */
     private static function _syncAccount($tmpUser, array $answers)
     {
@@ -614,10 +615,15 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 }
                 continue;
             }
-            $targets = self::_targetsForGroups(
-                (int)$LDAP->get('id'),
-                (array)$answer['matched']
-            );
+            try {
+                $targets = self::_targetsForGroups(
+                    (int)$LDAP->get('id'),
+                    (array)$answer['matched']
+                );
+            } catch (\Exception $e) {
+                self::_logRefusal('could not read the group mappings: ' . $e->getMessage());
+                return null;
+            }
             $roleIds = array_merge($roleIds, $targets['roles']);
             $groupIds = array_merge($groupIds, $targets['usergroups']);
         }
@@ -2308,6 +2314,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param int   $serverId the LDAP server the names came from
      * @param array $groups   the matched directory group names
      *
+     * @throws \Exception when the database cannot answer
      * @return array ['roles' => [...], 'usergroups' => [...]]
      */
     private static function _targetsForGroups($serverId, array $groups)
@@ -2354,36 +2361,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param string $sql   the query to run
      * @param array  $binds the bound values
      *
+     * @throws \Exception when the database cannot answer. No ids would take
+     *                    away what the user has
      * @return array
      */
     private static function _targetIds($sql, array $binds)
     {
-        try {
-            $rows = self::$DB
-                ->query($sql, [], $binds)
-                ->fetch('', 'fetch_all')
-                ->get();
-        } catch (\Exception $e) {
-            error_log(
-                sprintf(
-                    '%s %s() %s: %s',
-                    _('Plugin'),
-                    __METHOD__,
-                    _('Could not read the group mappings'),
-                    $e->getMessage()
-                )
-            );
-            return [];
-        }
-        /**
-         * PDODB reports a failed query as false rather than throwing
-         * (throwOnQueryError is off), and (array)false is [false], not [].
-         */
-        if (!is_array($rows)) {
-            return [];
-        }
         $ids = [];
-        foreach ($rows as $row) {
+        foreach (LDAPDatabase::readRows($sql, $binds) as $row) {
             $id = trim((string)($row['target'] ?? ''));
             if ('' !== $id && '0' !== $id) {
                 $ids[] = $id;

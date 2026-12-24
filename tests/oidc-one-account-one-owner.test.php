@@ -117,6 +117,10 @@ namespace FOG\Plugins\OIDC\Hooks {
     {
         return $GLOBALS['rawPost'][$name] ?? null;
     }
+    function error_log($line)
+    {
+        $GLOBALS['errorLog'][] = $line;
+    }
 }
 
 namespace {
@@ -365,6 +369,8 @@ namespace {
         public $grantsFail = 'none';
         /** Core gives [] and not false for a query that fails in execute(). */
         public $failsEmpty = false;
+        /** A query that matches this expression fails and gives no rows. */
+        public $unread = '';
         /** What another request does before a query that starts with the key. */
         public $meanwhile = [];
         private $_rows = [];
@@ -383,7 +389,12 @@ namespace {
                 return false !== strpos($sql, $part);
             };
             $grant = [$bind['user'] ?? 0, $bind['type'] ?? '', (string)($bind['target'] ?? '')];
-            if ($has('`oidcUserGrant`') && 0 === strpos($sql, $this->grantsFail)) {
+            if ('' !== $this->unread && preg_match($this->unread, $sql)) {
+                $this->error = 'gone away';
+                if (self::$throwOnQueryError) {
+                    throw new \PDOException('gone away');
+                }
+            } elseif ($has('`oidcUserGrant`') && 0 === strpos($sql, $this->grantsFail)) {
                 $this->error = 'gone away';
                 $this->_rows = $this->failsEmpty ? [] : false;
                 if (self::$throwOnQueryError) {
@@ -1364,6 +1375,44 @@ namespace {
         $enters() && $holds(['1', '2', '5'], ['6', '8']) && [['role', '1'], ['role', '2'], ['usergroup', '6']] === $records()
         && 1 === count(preg_grep('/recorded grants/', $GLOBALS['errorLog']))
     );
+
+    /*
+     * 12. A read that fails and gives no rows is not "none".
+     */
+    foreach (['oidcGroupRoleAssoc', 'oidcGroupUserGroupAssoc'] as $table) {
+        foreach ([false, true] as $throws) {
+            ProofDb::$throwOnQueryError = $throws;
+            $given([['role', '1'], ['usergroup', '6']], ['1']);
+            FOGBase::$DB->unread = "/FROM `$table`/";
+            $check(
+                "FOG cannot read $table: refused, and nothing goes" . ($throws ? ' (the query throws)' : ''),
+                !$enters() && [] === ProofUser::$sessions && $holds(['1', '5'], ['6', '8']) && [['role', '1'], ['usergroup', '6']] === $records()
+                && 1 === count(preg_grep('/group mappings/', $GLOBALS['errorLog']))
+            );
+        }
+        ProofDb::$throwOnQueryError = false;
+    }
+    // Eve has the link, and the provider gives a new username.
+    $reset(['jitProvision' => '1']);
+    ProofUser::$rows[6]['authsource'] = 'oidc';
+    ProofUser::$rows[6]['disabled'] = '1';
+    $link('sub-eve', 6);
+    FOGBase::$DB->unread = '/^SELECT.*`oidcIdentity`/s';
+    $rows = ProofUser::$rows;
+    $check(
+        'FOG cannot read the links: refused, and no new account',
+        $login === $callback('sub-eve', 'eva') && $rows === ProofUser::$rows && ['sub-eve=6'] === $links() && [] === ProofUser::$sessions
+    );
+    $check('FOG cannot read the links: a second link is refused', '' !== (static function () {
+        try {
+            OIDCIdentity::assertOneAccount(1, 'sub-eve', 5, 0);
+        } catch (Exception $e) {
+            return $e->getMessage();
+        }
+        return '';
+    })());
+    FOGBase::$DB->unread = '/^SELECT.*`oidcIdentity`/s';
+    $check('FOG cannot read the links: the page of the user has no tab', '' === $tabOf() && 1 === count(preg_grep('/Identity Provider Links/', $GLOBALS['errorLog'])));
 
     if (!$old) {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);

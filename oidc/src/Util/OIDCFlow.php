@@ -1063,6 +1063,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param array $claims   the verified claims
      * @param User  $user     the account being signed in
      *
+     * @throws \Exception when the group mappings cannot be read
      * @return void
      */
     private static function _applyGrants($provider, array $claims, $user)
@@ -1134,6 +1135,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param int   $providerId the provider the values came from
      * @param array $groups     the claim values
      *
+     * @throws \Exception when the database cannot answer
      * @return array ['roles' => [...], 'usergroups' => [...]]
      */
     private static function _targetsForGroups($providerId, array $groups)
@@ -1176,28 +1178,21 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param string $sql   the query to run
      * @param array  $binds the bound values
      *
+     * @throws \Exception when the database cannot answer. No ids would take
+     *                    away what the user has
      * @return array
      */
     private static function _targetIds($sql, array $binds)
     {
         try {
-            $rows = self::$DB
-                ->query($sql, [], $binds)
-                ->fetch('', 'fetch_all')
-                ->get();
+            $rows = OIDCDatabase::readRows($sql, $binds);
         } catch (\Exception $e) {
             error_log(
                 'FOG OIDC: could not read the group mappings -- '
                 . $e->getMessage()
             );
-            return [];
-        }
-        /*
-         * PDODB reports a failed query as false rather than throwing
-         * (throwOnQueryError is off), and (array)false is [false], not [].
-         */
-        if (!is_array($rows)) {
-            return [];
+            // The person sees this text.
+            throw new \Exception(_('The database could not be read'));
         }
         $ids = [];
         foreach ($rows as $row) {

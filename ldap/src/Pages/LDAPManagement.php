@@ -2188,15 +2188,21 @@ class LDAPManagement extends \FOG\Base\FOGPage
             );
             echo '</div>';
         }
-        $dead = LDAP::deadMappings(
-            array_column(
-                LDAPDatabase::readRows(
-                    'SELECT `lgName` FROM `LDAPGroups` WHERE `lgServerID` = :server',
-                    ['server' => (int)$this->obj->get('id')]
-                ),
-                'lgName'
-            )
-        );
+        try {
+            $dead = LDAP::deadMappings(
+                array_column(
+                    LDAPDatabase::readRows(
+                        'SELECT `lgName` FROM `LDAPGroups` WHERE `lgServerID` = :server',
+                        ['server' => (int)$this->obj->get('id')]
+                    ),
+                    'lgName'
+                )
+            );
+        } catch (\Exception $e) {
+            // The tab must open without the warning.
+            error_log('FOG LDAP: could not read the group mappings: ' . $e->getMessage());
+            $dead = [];
+        }
         if ($dead) {
             echo '<div class="alert alert-warning">';
             echo \Initiator::e(

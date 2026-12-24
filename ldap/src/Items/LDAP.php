@@ -3463,12 +3463,12 @@ class LDAP extends \FOG\Base\FOGController
             return [];
         }
         /**
-         * PDODB reports a failed query as false rather than throwing
-         * (throwOnQueryError is off), and (array)false is [false], not [].
-         * Normalise before iterating or a missing table becomes a bogus
-         * row instead of no rows.
+         * PDODB reports a failed query as false, or as no rows and an
+         * error, rather than throwing (throwOnQueryError is off). And
+         * (array)false is [false], not []. Normalise before iterating or a
+         * missing table becomes a bogus row instead of no rows.
          */
-        if (!is_array($rows)) {
+        if (!is_array($rows) || self::$DB->error) {
             $this->_searchesDone = false;
             $this->_answered = false;
             return [];

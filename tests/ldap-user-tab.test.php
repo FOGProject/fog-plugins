@@ -199,6 +199,14 @@ namespace {
     $html = $shown();
     $check('the values are escaped', false === strpos($html, '<b>') && 3 === substr_count($html, '&quot;&gt;&lt;b&gt;'));
 
+    // The page of the user must open when the database cannot answer.
+    foreach (['/`ldapIdentity`/', '/`ldapPastLink`/', '/`LDAPServers` ORDER BY/', '/information_schema/'] as $unread) {
+        newRequest();
+        $errorLog = [];
+        $check("FOG cannot read $unread: no tab, and the log says it", null === $shown() && 1 === count(preg_grep('/Directory Links/', $errorLog)));
+    }
+    $unread = null;
+
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);
 }

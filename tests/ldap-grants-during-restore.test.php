@@ -154,6 +154,34 @@ namespace {
     $failsEmpty = false;
     $grantsFail = null;
 
+    // What a group gives cannot be read, so FOG cannot say what must go.
+    foreach (['ldapGroupRoleAssoc', 'ldapGroupUserGroupAssoc'] as $table) {
+        foreach ([false, true] as $throws) {
+            $given([['role', '1'], ['usergroup', '7']], ['1']);
+            $unread = "/FROM `$table`/";
+            $check(
+                "FOG cannot read $table: refused, and nothing goes" . ($throws ? ' (the query throws)' : ''),
+                0 === $signIn('kim') && $holds(['1', '5'], ['7', '8']) && [['role', '1'], ['usergroup', '7']] === $records()
+                && 1 === count(preg_grep('/group mappings/', $errorLog))
+            );
+        }
+        $throws = false;
+        $unread = null;
+    }
+    // The first read of the mapped groups fails, and the next one works. Then
+    // it looks as if kim is in none of them.
+    $admins = [99];
+    $given([['role', '1']], ['1']);
+    $before = ['SELECT `lgName`' => static function () {
+        $GLOBALS['unread'] = '/^SELECT `lgName`/';
+        $GLOBALS['before'] = ['SELECT `lgName`' => static function () {
+            $GLOBALS['unread'] = null;
+        }];
+    }];
+    $check('FOG cannot read the mapped groups: refused, and nothing goes', 0 === $signIn('kim') && $holds(['1', '5'], ['8']) && [['role', '1']] === $records());
+    $unread = null;
+    $before = [];
+
     // In no mapped group: what LDAP gave ends.
     $given([['role', '2'], ['usergroup', '7']], []);
     $servers[1]['groups']['cn=staff,dc=x']['member'] = ['uid=lee,dc=x'];

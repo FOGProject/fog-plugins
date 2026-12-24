@@ -119,7 +119,8 @@ class OIDCIdentity extends \FOG\Base\FOGController
      * @param int    $providerId the provider the subject came from
      * @param string $subject    the sub claim
      *
-     * @throws Exception also when the column cannot hold the subject
+     * @throws Exception also when the column cannot hold the subject, and when
+     *                   the database cannot answer
      * @return int the user id, or 0
      */
     public static function userIdFor($providerId, $subject)
@@ -131,16 +132,12 @@ class OIDCIdentity extends \FOG\Base\FOGController
         }
         $sql = 'SELECT DISTINCT `oiUserID`, `oiSubject` FROM `oidcIdentity` '
             . 'WHERE `oiProviderID` = :provider AND `oiSubject` = :subject';
-        $rows = self::$DB
-            ->query(
-                $sql,
-                [],
-                ['provider' => (int)$providerId, 'subject' => (string)$subject]
-            )
-            ->fetch('', 'fetch_all')
-            ->get();
+        $rows = OIDCDatabase::readRows(
+            $sql,
+            ['provider' => (int)$providerId, 'subject' => (string)$subject]
+        );
         $ids = [];
-        foreach ((array)$rows as $row) {
+        foreach ($rows as $row) {
             if (($row['oiSubject'] ?? null) !== (string)$subject) {
                 continue;
             }
