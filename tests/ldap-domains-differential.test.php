@@ -14,9 +14,10 @@
  *      new account in place of a refusal never stands beside a disabled one
  *      with the name. Every other server answered, and an entry with the typed
  *      name there, or the short name in its domain, has an ID that no disabled
- *      account is linked to. No past link of such an entry names an account:
- *      an enabled one is the person's when the password fits there, and a
- *      disabled one refuses, also who got in without a domain.
+ *      account is linked to. An enabled account with a past link to such an
+ *      entry is the person's when the password fits there. A disabled one
+ *      refuses, also at the server of the domain, and also who got in
+ *      without a domain.
  *   3. Nobody gets in when the server of the chosen domain refuses them.
  *   4. No server gets a password that it did not get before, except the
  *      server of the domain.
@@ -212,7 +213,20 @@ namespace {
             'servers' => [2 => ['hasIDs' => false] + $two[2]] + $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'kim'), 'links' => $atB
         ]
     ];
+    $three = $two + [3 => $dcOf(2, 'uid', 'dc=c,dc=com')];
+    $found['an enabled kim with only a past link at a, and the kim of b'] = [
+        'servers' => $two, 'people' => [2 => ['entries' => [1 => $entryOf(2, 'kim', 'kim@b.com', 'other', 'b')]]] + $twoKims,
+        'users' => $userOf(3, 'kim'), 'pasts' => [[3, $id('1'), 1]]
+    ];
     foreach (['disabled' => '1', 'enabled' => '0'] as $state => $disabled) {
+        $found["$state, another name, a past link at a, linked at c"] = [
+            'servers' => $three, 'people' => $kim('pw', 'pw') + [2 => ['entries' => [2 => $entryOf(3, 'lee', 'lee@c.com', 'pw3', 'c')]]],
+            'users' => $userOf(3, 'boss', $disabled), 'links' => [[3, $id('3'), 3]], 'pasts' => [[3, $id('1'), 1]]
+        ];
+        $found["two past links to one entry at a, the first $state"] = [
+            'servers' => $two, 'people' => $kim('pw', 'pw') + [2 => ['entries' => [$entryOf(3, 'lee', 'lee@a.com', 'pw3')]]],
+            'users' => $userOf(3, 'boss', $disabled) + $userOf(4, 'old'), 'pasts' => [[3, $id('1'), 1], [4, $id('1'), 1]]
+        ];
         foreach (['pw', 'new'] as $password) {
             $found["$state, another name, only a past link at b, $password at a"] = [
                 'servers' => $two, 'people' => $kim($password, 'pw'), 'users' => $userOf(3, 'boss', $disabled), 'pasts' => [[3, $id('2'), 2]]
@@ -419,7 +433,8 @@ namespace {
                         }
                         $suffix = substr((string)strrchr($name, '@'), 1);
                         $server = array_search($chosen ?: $suffix, $domains, true);
-                        if ('' === $chosen && $user && 'ldap' !== $user['authsource']) {
+                        $isLocal = $user && 'ldap' !== $user['authsource'];
+                        if ('' === $chosen && $isLocal) {
                             // A local account wins over a typed domain.
                             $server = false;
                         }
@@ -480,7 +495,7 @@ namespace {
                                         // Without a group there the server does not
                                         // count, so it gives no account back.
                                         $counts = !$one['groups'] || $entry['inGroup'];
-                                        $before[] = ['fits' => $fits, 'counts' => $counts, 'linked' => $isLinked, 'disabled' => $world['users'][$id]['disabled']];
+                                        $before[] = ['external' => $external, 'fits' => $fits,'counts' => $counts, 'linked' => $isLinked, 'disabled' => $world['users'][$id]['disabled']];
                                     }
                                 }
                             }
@@ -488,18 +503,20 @@ namespace {
                         // A disabled account that one of them was linked to, or
                         // the same entry at a server that does not answer.
                         $isReserved = false;
-                        foreach ('' !== $chosen ? $before : [] as $past) {
+                        $mine = '';
+                        foreach ($server ? $before : [] as $past) {
                             $isReserved = $isReserved || ($past['fits'] && $past['disabled']);
                         }
-                        foreach ('' !== $chosen ? $world['people'] : [] as $other) {
+                        foreach ($server ? $world['people'] : [] as $other) {
                             $of = $world['servers'][$server];
                             $entry = $other['entries'][$of['directory']] ?? null;
-                            if (!$entry || !$of['hasIDs'] || $password !== $entry['password'] || !in_array($entry['uid' === $of['attribute'] ? 'uid' : 'mail'], $known, true)) {
+                            if (!$entry || !$of['hasIDs'] || $password !== $entry['password'] || !in_array($entry['uid' === $of['attribute'] ? 'uid' : 'mail'], $isWhole ? [$name] : $known, true)) {
                                 continue;
                             }
+                            $mine = $entry['id'];
                             foreach ($world['pasts'] as list($id, $old, $domain)) {
-                                $isReserved = $isReserved || ('' !== $old && $old === $entry['id'] && $world['users'][$id]['disabled']
-                                    && in_array($domains[$domain] ?? $domain, array_diff($domains, [$chosen]), true));
+                                $isReserved = $isReserved || ('' !== $old && $old === $mine && $world['users'][$id]['disabled']
+                                    && in_array($domains[$domain] ?? $domain, $domains, true));
                             }
                         }
 
@@ -509,7 +526,15 @@ namespace {
                         $mustEnter = $was['id'] && ('' === $chosen || ($counted && $accepts($server, [$name], $password)));
                         $wasNew = $was['id'] && !isset($world['users'][$was['id']]);
                         $isNew = $now['id'] && !isset($world['users'][$now['id']]);
-                        if ($mustEnter && !$now['id'] && $isReserved) {
+                        // Two accounts had the entry, and the reference has no
+                        // domains to see it.
+                        $isDouble = false;
+                        foreach ($world['pasts'] as $i => $row) {
+                            foreach (array_slice($world['pasts'], $i + 1) as $next) {
+                                $isDouble = $isDouble || ($row[0] !== $next[0] && array_slice($row, 1) === array_slice($next, 1));
+                            }
+                        }
+                        if ($mustEnter && !$now['id'] && ($isDouble || ($isReserved && '' !== $chosen))) {
                             $cases['refused beside a past link']++;
                         } elseif ($mustEnter && !$now['id']) {
                             $bad(1, 'refused now');
@@ -574,7 +599,7 @@ namespace {
                                 }
                             }
                         }
-                        if ($isNew && $isReserved) {
+                        if ($isNew && $isReserved && ('' !== $chosen || !$wasNew)) {
                             $bad(2, 'a new account for a person who is disabled');
                         }
                         // Nor a past link, also when the person got in before.
@@ -582,7 +607,9 @@ namespace {
                             if (!$wasNew || ('' !== $chosen && $past['fits'])) {
                                 if ($past['disabled']) {
                                     $bad(2, 'a new account beside a past link of a disabled one');
-                                } elseif (!$past['linked'] && (!$wasNew || $past['counts'])) {
+                                } elseif (!$past['linked'] && (!$wasNew || $past['counts']) && (($past['fits'] && !$isLocal) || $past['external'] === $mine)) {
+                                    // Another password there is another person. It is
+                                    // not asked when a local account has the name.
                                     $bad(2, 'a new account beside a past link');
                                 }
                             }

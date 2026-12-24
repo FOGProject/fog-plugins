@@ -388,6 +388,10 @@ namespace {
                 $result = $signIn('kim', 'example1');
                 // The password under another name does not say who it is.
                 $isTheirs = 'secret' === $password && !$disabled && 'by uid' === $label;
+                if ('other' === $password && !$disabled) {
+                    $check("a past link at server 2, $label: another password is another person", 'kim' === $result && ['boss', 'kim'] === $names());
+                    continue;
+                }
                 $check(
                     "a past link at server 2, $label, disabled $disabled, password $password",
                     ['boss'] === $names() && ($isTheirs ? 'boss' === $result && [[2, $two, 3]] === $links() : 'refused' === $result
@@ -395,6 +399,25 @@ namespace {
                 );
                 $check('and the second time', ($isTheirs ? 'boss' : 'refused') === $signIn('kim', 'example1') && ['boss'] === $names());
             }
+        }
+    }
+    // Past links to the entry of server 1 itself. Another account has the name
+    // in the second round.
+    foreach ([[], ['kim' => '']] as $local) {
+        $given($plain + [3 => $dc(3, 'example3', [])], ['boss' => 'ldap'] + $local, [3, $three, 3]);
+        TableUser::$rows[3]['disabled'] = '1';
+        TableDb::past(3, $one, 'example1');
+        $check('a disabled account with a past link here and a link elsewhere refuses', 'refused' === $signIn('kim', 'example1') && 1 + count($local) === count($names()) && $log('is disabled'));
+        foreach (['1', '0'] as $disabled) {
+            $given([1 => $plain[1]], ['boss' => 'ldap', 'old' => 'ldap'] + $local);
+            TableUser::$rows[4]['disabled'] = $disabled;
+            TableDb::past(3, $one, 'example1');
+            TableDb::past(4, $one, 'example1');
+            $result = $signIn('kim', 'example1');
+            $check(
+                "two accounts with a past link to one entry, disabled $disabled",
+                $disabled ? 'refused' === $result && 2 + count($local) === count($names()) && $log('is disabled') : ($local ? 'kim@example1' : 'kim') === $result
+            );
         }
     }
     // Server 2 accepts the password and refuses the groups.

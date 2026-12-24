@@ -989,8 +989,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * Every other server has to answer. It can have another person with the
      * typed name, but then the ID of that entry is known. No account with one
-     * of the names is the person's, no disabled account is linked to one of
-     * those entries, and no account was linked to one before.
+     * of the names is the person's, and no disabled account is or was linked to
+     * one of those entries. An enabled account that was linked to one is
+     * another person's, unless the password fits there or it has the same ID.
      *
      * @param array    $pick    the result of _nameAt()
      * @param array    $answers the servers that say who the person is
@@ -1006,7 +1007,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $users = self::_namesakes($pick);
         self::_assertEnabled($users);
         $ids = [$first['external']];
-        $pasts = [];
+        $pasts = self::_pastUsers($first['server'], $ids);
+        $theirs = [];
         foreach ($answers as $answer) {
             if ($answer['server'] === $first['server']) {
                 continue;
@@ -1015,22 +1017,26 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 throw new \Exception($answer['server']->get('name') . ': ' . self::NO_ID, self::NOT_THEIRS);
             }
             $ids[] = $answer['external'];
-            $pasts += self::_pastUsers($answer['server'], [$answer['external']]);
+            $theirs += self::_pastUsers($answer['server'], [$answer['external']]);
         }
+        $isForeign = self::_isForeign($pick['typed']);
         foreach ($others as $LDAP) {
             $found = self::_idsAt($LDAP, $pick, $ask);
             $ids = array_merge($ids, $found);
-            // The same ID is the same entry, also under another name there.
-            $pasts += self::_pastUsers($LDAP, array_merge([$first['external']], $found));
+            $pasts += self::_pastUsers($LDAP, $found);
+            // The same ID is the same entry, also under another name there. And
+            // the password can fit, although the server does not count.
+            $asked = $isForeign ? $LDAP : $ask((int)$LDAP->get('id'), $pick['typed'])[0];
+            $theirs += self::_pastUsers($LDAP, [$first['external'], $asked->passwordProved() ? $asked->signedInID() : '']);
         }
         // By the link, because the account can have any name.
         self::_assertEnabled(array_map(static function ($link) {
             return new \FOG\Items\User($link['user']);
         }, LDAPIdentity::related(0, array_filter($ids, 'strlen'))));
-        self::_assertEnabled($pasts);
-        if ($pasts) {
+        self::_assertEnabled($pasts + $theirs);
+        if ($theirs) {
             throw new \Exception(
-                'FOG account ' . key($pasts) . ' was linked to an entry with the username and can be the same person\'s'
+                'FOG account ' . key($theirs) . ' was linked to an entry with the username and can be the same person\'s'
                 . '. An administrator can remove the past link. Then this person gets a new one',
                 self::NOT_THEIRS
             );
@@ -1345,9 +1351,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
     {
         $same = self::_answerOf($server, $answers)['external'];
         foreach ($answers as $answer) {
-            if ((int)$answer['server']->get('id') !== (int)$server->get('id')) {
-                self::_assertEnabled(self::_pastUsers($answer['server'], [$same, $answer['external']]));
-            }
+            self::_assertEnabled(self::_pastUsers($answer['server'], [$same, $answer['external']]));
         }
         foreach ($others as $LDAP) {
             self::_assertEnabled(self::_pastUsers($LDAP, [$same, $LDAP->passwordProved() ? $LDAP->signedInID() : '']));
