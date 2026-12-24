@@ -284,12 +284,18 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
      * - the FOG_DIRECTORY_* connection becomes the first domain, so placement
      *   keeps working the moment the plugin hides those settings;
      * - the ou plugin's OUs and host links become directory groups, so
-     *   nothing an admin entered there is lost. This has to run while the ou
-     *   plugin is still installed: uninstalling it drops its tables.
+     *   nothing an admin entered there is lost. FOG 1.9 removes the ou plugin
+     *   and keeps its `ou` and `ouAssoc` tables for this.
+     *
+     * A link is imported only when the host's Organizational Unit is empty or
+     * is the DN of that OU. The FOG 1.9 upgrade copies the OU onto the host,
+     * so the host value is the current one and `ouAssoc` is an old copy. A
+     * link to another OU would put the old DN back on the host, and that can
+     * move the computer in the directory. Such a host keeps its value and
+     * stays unlinked. Its OU is still imported as a group.
      *
      * Idempotent. The domain is seeded only into an empty table, and the ou
      * rows keep their ids, so INSERT IGNORE skips what a previous run copied.
-     * The ou plugin is left installed; retiring it is a separate step.
      *
      * @return true|string true, or the database error
      */
@@ -302,6 +308,9 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
         if (!self::_tableExists('ou') || !self::_tableExists('ouAssoc')) {
             return true;
         }
+        // A DN ignores case. The two tables can have different collations on
+        // an old database, and a plain "=" then fails with error 1267.
+        $dn = 'LOWER(TRIM(CONVERT(%s USING utf8mb4))) COLLATE utf8mb4_bin';
         $statements = [
             'INSERT IGNORE INTO `directoryOUs`'
             . ' (`doID`, `doName`, `doDesc`, `doCreatedBy`, `doCreatedTime`, `doDN`)'
@@ -313,6 +322,8 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
             . ' SELECT `oa`.`oaID`, `oa`.`oaOUID`, `oa`.`oaHostID` FROM `ouAssoc` `oa`'
             . ' JOIN `directoryOUs` `d` ON `d`.`doID` = `oa`.`oaOUID`'
             . ' JOIN `hosts` `h` ON `h`.`hostID` = `oa`.`oaHostID`'
+            . ' WHERE TRIM(COALESCE(`h`.`hostADOU`, \'\')) = \'\''
+            . ' OR ' . sprintf($dn, '`h`.`hostADOU`') . ' = ' . sprintf($dn, '`d`.`doDN`')
         ];
         foreach ($statements as $sql) {
             if (false !== self::$DB->query($sql)->error) {

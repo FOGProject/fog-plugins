@@ -273,6 +273,17 @@ namespace FOG\Base {
          */
         public static $inserted = [];
         /**
+         * Reads a setting from FOGController's fixture.
+         *
+         * @param string $key the setting name
+         *
+         * @return mixed
+         */
+        public static function getSetting($key)
+        {
+            return FOGController::$settings[$key] ?? '';
+        }
+        /**
          * Records the rows instead of storing them.
          *
          * @param array  $fields the fields
