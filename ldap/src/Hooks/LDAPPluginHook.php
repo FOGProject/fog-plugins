@@ -159,6 +159,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
      */
     public function checkAddUser($arguments)
     {
+        // "This FOG server" on the sign-in form: core checks the local account.
+        // Plugin 1.6.49 asks its servers then, but it gives the form no list.
+        if (':local' === ($arguments['domain'] ?? '')) {
+            return;
+        }
         $user = trim($arguments['username']);
         $pass = trim($arguments['password']);
         /**
@@ -183,11 +188,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
                     }
                 ];
             },
-            $foreign
+            $foreign,
+            // From the list on the sign-in form. An older FOG has none.
+            $arguments['domain'] ?? ''
         );
         if (null === $tmpUser) {
             // A row this plugin does not own is left for core's own local
-            // compare; anything else means no server accepted the user.
+            // compare; anything else means no server accepted the user. With
+            // a chosen domain provisionFromDirectory() never sets $foreign.
             if (!$foreign) {
                 $arguments['user'] = new \FOG\Items\User(-1);
             }

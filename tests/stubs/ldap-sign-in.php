@@ -24,6 +24,12 @@ namespace FOG\Base {
         public function __construct()
         {
         }
+        protected function registerInstalled(array $registrations)
+        {
+            foreach ($registrations as list($event, $method)) {
+                $GLOBALS['listeners'][$event][] = [$this, $method];
+            }
+        }
         public static function checkAuthAndCSRF()
         {
         }

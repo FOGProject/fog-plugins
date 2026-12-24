@@ -303,6 +303,17 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 . 'Default: 0 (off)',
                 '0',
                 $category
+            ],
+            [
+                'FOG_PLUGIN_LDAP_LOGIN_LIST',
+                'Show the list of domains on the sign-in form when two or '
+                . 'more LDAP servers have a domain. The list shows the domain '
+                . 'names to everybody who can open the sign-in page. When it '
+                . 'is off, people type the domain, for example '
+                . 'kim@example1. The list needs FOG 1.9 or later. '
+                . 'Default: on',
+                '1',
+                $category
             ]
         ];
         $SettingManager = new \FOG\Managers\SettingManager();
@@ -1090,6 +1101,11 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                     return $res;
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
+            },
+            // 38 - seedSettings() again, so an existing install picks up
+            // FOG_PLUGIN_LDAP_LOGIN_LIST. It only inserts what is missing.
+            function () {
+                return $this->seedSettings();
             },
         ];
     }
