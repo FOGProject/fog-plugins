@@ -62,7 +62,7 @@ $check('a server without a domain is not in the list', $both === $list($two + [3
 $check('what another plugin gave stays', ['other', 'example1', 'example2'] === $list($two, ['other']));
 $check('no server', [] === $list([]));
 $check('no domain', [] === $list([1 => $dc(1, null, []), 2 => $dc(2, null, [])]));
-$check('one domain and two servers: the others could not sign in', [] === $list([1 => $two[1], 2 => $dc(2, null, [])]) && [] === $list([1 => $two[1], 2 => $dc(2, null, []), 3 => $dc(3, '', [])]));
+$check('one domain and two servers', ['example1'] === $list([1 => $two[1], 2 => $dc(2, null, [])]));
 $check('one server', ['example1'] === $list([1 => $two[1]]));
 $check('the stored domain, and not the one of the search base', ['example1'] === $list([1 => $dc(1, 'example1', [], ['searchDN' => 'dc=other,dc=com'])]));
 $check('nothing in the log', [] === $errorLog);

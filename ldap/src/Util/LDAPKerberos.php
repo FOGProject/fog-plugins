@@ -139,22 +139,11 @@ class LDAPKerberos extends \FOG\Base\FOGBase
                 );
             }
 
-            // With two or more domains the realm has to say which one.
-            $domain = '';
+            // The one server with a domain that accepts the realm. Without
+            // exactly one, each server that accepts it is asked.
             $domains = \FOG\Plugins\LDAP\Items\LDAP::domains();
-            if (count($domains) > 1) {
-                $theirs = array_values(array_intersect_key($domains, $allowed));
-                if (1 !== count($theirs)) {
-                    throw new \Exception(
-                        sprintf(
-                            '%d LDAP servers with a domain accept the realm %s, and it must be one',
-                            count($theirs),
-                            $realm
-                        )
-                    );
-                }
-                $domain = $theirs[0];
-            }
+            $theirs = array_values(array_intersect_key($domains, $allowed));
+            $domain = count($domains) > 1 && 1 === count($theirs) ? $theirs[0] : null;
 
             $foreign = false;
             $account = LDAPPluginHook::provisionFromDirectory(

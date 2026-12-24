@@ -802,17 +802,6 @@ namespace {
                 self::$pasts = array_values(array_filter(self::$pasts, static function ($row) use ($bind) {
                     return $row['user'] !== $bind['user'];
                 }));
-            } elseif (0 === strpos($sql, 'SELECT COUNT(*) AS `n` FROM `users` LEFT JOIN `ldapIdentity`')) {
-                if (!empty($GLOBALS['countFails'])) {
-                    return $this->_fail('gone away', 2006);
-                }
-                $known = array_column(self::$links, 'user');
-                foreach (false !== strpos($sql, '`plDomain` IS NOT NULL') ? self::$pasts : [] as $row) {
-                    $known[] = null === $row['domain'] ? 0 : $row['user'];
-                }
-                $this->_rows = [['n' => count(array_filter(TableUser::$rows, static function ($row) use ($bind, $known) {
-                    return $bind['source'] === $row['authsource'] && !in_array($row['id'], $known, true);
-                }))]];
             } elseif (false !== strpos($sql, "'ldappastlink'")) {
                 $this->_rows = [['n' => empty($GLOBALS['noTable']) && empty($GLOBALS['noPasts']) ? 1 : 0]];
             } elseif ('SELECT `lsID` AS `id` FROM `LDAPServers`' === $sql) {
@@ -844,8 +833,7 @@ namespace {
                 foreach ($GLOBALS['servers'] as $id => $one) {
                     $this->_rows[] = [
                         'id' => (string)$id, 'name' => $one['row']['name'] ?? '',
-                        'base' => $one['row']['searchDN'] ?? '', 'domain' => $one['row']['domain'] ?? null,
-                        'kerberos' => $one['row']['kerberos'] ?? '0', 'realms' => $one['row']['kerberosRealms'] ?? ''
+                        'base' => $one['row']['searchDN'] ?? '', 'domain' => $one['row']['domain'] ?? null
                     ];
                 }
             } elseif (preg_match('/^UPDATE `LDAPServers` SET `lsDomain` = CASE `lsID`((?: WHEN \d+ THEN :d\d+)+) END WHERE `lsID` IN \(([\d,]+)\)$/', $sql, $part)) {

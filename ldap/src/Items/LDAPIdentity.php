@@ -150,65 +150,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
         ));
     }
     /**
-     * How many LDAP accounts no directory entry owns once two or more servers
-     * have a domain: no link, and no past link with a domain.
-     *
-     * @throws \Exception when the database cannot answer
-     * @return int
-     */
-    public static function withoutLink()
-    {
-        $rows = !self::isInstalled() ? [] : LDAPDatabase::readRows(
-            'SELECT COUNT(*) AS `n` FROM `users` LEFT JOIN `ldapIdentity` ON `liUserID` = `uId` '
-            . 'WHERE `uAuthSource` = :source AND `liID` IS NULL'
-            . (LDAPPastLink::isInstalled()
-                ? ' AND `uId` NOT IN (SELECT `plUserID` FROM `ldapPastLink` WHERE `plDomain` IS NOT NULL)'
-                : ''),
-            ['source' => LDAPPluginHook::AUTH_SOURCE]
-        );
-        return (int)($rows[0]['n'] ?? 0);
-    }
-    /**
-     * What two or more domains mean for the accounts of withoutLink().
-     *
-     * @throws \Exception when the database cannot answer
-     * @return string '' when there is none
-     */
-    public static function withoutLinkText()
-    {
-        $count = self::withoutLink();
-        return $count > 0 ? sprintf(
-            /* translators: %d is a number of accounts */
-            _('LDAP accounts that are not linked to a directory entry yet: %d. With two or more domains these people must sign in with the domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.'),
-            $count
-        ) : '';
-    }
-    /**
-     * Whether an LDAP account is linked to no server, or to more than one.
-     * With two or more domains its name alone does not say the server.
-     *
-     * @throws \Exception when the database cannot answer
-     * @return bool
-     */
-    public static function needsDomain()
-    {
-        if (!self::isInstalled()) {
-            return false;
-        }
-        $links = LDAPDatabase::readRows(
-            'SELECT `liServerID` AS `server`, `liUserID` AS `user` FROM `ldapIdentity`',
-            []
-        );
-        $servers = array_count_values(array_column($links, 'user'));
-        foreach (self::_ldapAccounts() as $userId) {
-            // An account has one link at most for a server.
-            if (1 !== ($servers[$userId] ?? 0)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    /**
      * The kind of an external ID: a key of LDAP::ID_ATTRIBUTES.
      *
      * @param string $externalId the external ID
@@ -406,9 +347,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
      * goes, FOG cannot know that another server has the person. Without any
      * server no account of LDAP counts.
      *
-     * While two or more servers have a domain, a link to a server without one
-     * is no way in. So it does not count, before the delete or after it.
-     *
      * Call it before the delete. The administrator lock stays until the
      * request ends, so the delete is under it too. An install that has no
      * administrator who can sign in has nothing left to protect. A run with
@@ -435,7 +373,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
             []
         );
         $servers = array_column(LDAPDatabase::readRows('SELECT `lsID` AS `id` FROM `LDAPServers`', []), 'id');
-        $domains = LDAP::domains();
         $lose = $keep = [];
         foreach ($rows as $row) {
             if (!$row['goes']) {
@@ -445,15 +382,14 @@ class LDAPIdentity extends \FOG\Base\FOGController
             }
         }
         $ldap = self::_ldapAccounts();
-        // The accounts whose links are no way in already. A past link that
-        // counts is none either, because the name does not let the person in.
+        // A past link that counts is no way in, because the name does not let
+        // the person in.
         $out = array_diff(
-            array_merge(array_column($rows, 'user'), LDAPPastLink::users(count($domains) < 2)),
-            self::_usersLetIn($rows, $domains)
+            LDAPPastLink::users(count(LDAP::domains()) < 2),
+            array_column($rows, 'user')
         );
         if ('liServerID' === $column) {
-            $left = array_diff_key($domains, array_flip($ids));
-            $users = array_diff($ldap, self::_usersLetIn($keep, $left));
+            $users = array_diff($ldap, array_column($keep, 'user'));
         } else {
             $users = $servers ? array_intersect($ldap, array_merge($lose, $out)) : $ldap;
         }
@@ -485,7 +421,8 @@ class LDAPIdentity extends \FOG\Base\FOGController
      */
     public static function assertDomainsLetIn(array $domains)
     {
-        if (count($domains) < 2) {
+        // With the Directory sign-in page a domain shuts out nobody.
+        if (LDAP::hasSignInList() || count($domains) < 2) {
             return;
         }
         $rows = LDAPDatabase::readRows(

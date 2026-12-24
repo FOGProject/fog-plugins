@@ -64,7 +64,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         ]);
     }
     /**
-     * Adds the stored domains. One is enough when it is the only server.
+     * Adds the stored domains.
      *
      * Everybody who can open the sign-in page sees them.
      *
@@ -75,7 +75,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
     public function loginDomains($arguments)
     {
         try {
-            $domains = LDAP::listedDomains();
+            $domains = LDAP::domains();
         } catch (\Exception $e) {
             error_log('FOG LDAP: no list of domains for the Directory sign-in page: ' . $e->getMessage());
             return;

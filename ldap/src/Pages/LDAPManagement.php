@@ -16,7 +16,6 @@
 namespace FOG\Plugins\LDAP\Pages;
 
 use FOG\Plugins\LDAP\Items\LDAP;
-use FOG\Plugins\LDAP\Items\LDAPIdentity;
 use FOG\Plugins\LDAP\Util\LDAPDatabase;
 
 /**
@@ -251,12 +250,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
             if (!LDAP::hasDomains() || !LDAP::keepsAccount()) {
                 return [];
             }
-            $domain = (string)$this->obj->get('domain');
-            if ((int)$this->obj->get('id') < 1) {
+            $text = (string)$this->obj->get('domain');
+            if ('' === $text && (LDAP::hasSignInList() || ((int)$this->obj->get('id') < 1 && count(LDAP::domains()) > 1))) {
                 $text = _('FOG sets the domain from the search base when you save.');
-            } elseif ('' !== $domain) {
-                $text = $domain;
-            } else {
+            } elseif ('' === $text) {
                 $text = _('None yet.') . (LDAP::canSetDomains()
                     ? ' ' . _('"Set the domains" on the list of LDAP servers sets it.')
                     : '');
@@ -270,50 +267,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'domain',
                 _('Domain')
             ) => '<output class="form-control-plaintext" id="domain">' . \Initiator::e($text) . '</output>'
-            . ('' === $domain ? '<div class="alert alert-info mt-2 mb-0">' . \Initiator::e(trim(self::_domainEffect() . ' ' . self::_withoutLinkText())) . '</div>' : '')
         ];
-    }
-    /**
-     * What the domains will do, for a page that shows the way to set them.
-     *
-     * @return string
-     */
-    private static function _domainEffect()
-    {
-        return LDAP::hasSignInList()
-            ? _('When every LDAP server has a domain, people choose their domain on the Directory sign-in page.')
-            : _('When two or more LDAP servers have a domain, people sign in with their name and the domain, for example kim@example.com.');
-    }
-    /**
-     * Names the servers that nobody can use, because they have no domain.
-     *
-     * @return string '' when there is none
-     */
-    private static function _leftOutText()
-    {
-        try {
-            $names = LDAP::leftOut();
-        } catch (\Throwable $e) {
-            // The page works without the message.
-            return '';
-        }
-        return $names ? sprintf(
-            /* translators: %s is a list of server names */
-            _('Nobody can sign in through these LDAP servers, because they have no domain and other servers do: %s.'),
-            implode(', ', $names)
-        ) : '';
-    }
-    /**
-     * Shows that text above a form or the list.
-     *
-     * @return void
-     */
-    private static function _showLeftOut()
-    {
-        $text = self::_leftOutText();
-        if ('' !== $text) {
-            echo '<div class="alert alert-warning">' . \Initiator::e($text) . '</div>';
-        }
     }
     /**
      * Shows the button that gives a domain to each server without one.
@@ -326,18 +280,26 @@ class LDAPManagement extends \FOG\Base\FOGPage
             if (!\FOG\Auth\Authorization::can('*') || !LDAP::canSetDomains()) {
                 return;
             }
-            $text = array_merge([
-                _('Not every LDAP server has a domain. FOG can set the missing ones from the search base of each server.'),
-                self::_domainEffect()
-            ], LDAP::domainWarnings());
         } catch (\Throwable $e) {
-            // No button without its warnings.
+            // The page works without the button.
             return;
         }
-        echo '<div class="alert alert-info clearfix">'
-            . \Initiator::e(implode(' ', $text))
+        echo '<div class="alert alert-warning">'
+            . \Initiator::e(_('FOG can set the missing domains from the search base of each LDAP server.'))
+            . '<ul class="mt-2 mb-2"><li>' . \Initiator::e(_('FOG cannot remove the domains again.')) . '</li></ul>'
+            . '<div class="clearfix">'
             . self::makeButton('ldap-set-domains', _('Set the domains'), 'btn btn-primary float-end', 'type="button"')
-            . '</div>';
+            . '</div></div>';
+    }
+    /**
+     * Core runs setDomainsPost() only when this method exists. A GET goes to
+     * the list of servers.
+     *
+     * @return void
+     */
+    public function setDomains()
+    {
+        self::redirect('../management/index.php?node=ldap&sub=list', 302);
     }
     /**
      * Gives a domain to each server that has none.
@@ -368,8 +330,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
         );
     }
     /**
-     * Saves servers, and says what FOG did with the domains and what that
-     * changes for the people who sign in.
+     * Saves servers, and says what FOG did with the domains.
      *
      * The text goes into the answer of the event, because core takes the
      * message before the save.
@@ -382,28 +343,13 @@ class LDAPManagement extends \FOG\Base\FOGPage
      */
     private static function _saveAndTell(callable $save, $event)
     {
-        $count = static function () {
-            try {
-                return [count(LDAP::domains()), count(LDAP::listedDomains())];
-            } catch (\Throwable $e) {
-                return null;
-            }
-        };
-        $before = $count();
         try {
             $saved = $save();
         } catch (\PDOException $e) {
             throw new \Exception(_('The database did not store the change. Try again.'), 0, $e);
         }
-        if (!$saved) {
-            return $saved;
-        }
         $text = LDAP::domainNotes();
-        $after = $count();
-        if ($before && $after) {
-            $text = array_merge($text, self::_domainsOnText($before, $after));
-        }
-        if ($text) {
+        if ($saved && $text) {
             self::$HookManager->register($event, static function ($args) use ($text) {
                 $body = json_decode((string)$args['msg'], true);
                 if (isset($body['msg'])) {
@@ -415,45 +361,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
         return $saved;
     }
     /**
-     * What an administrator has to know when sign-in with a domain starts.
-     *
-     * @param array $was how many servers had a domain, and how many were listed
-     * @param array $is  the same now
-     *
-     * @return array sentences
-     */
-    private static function _domainsOnText(array $was, array $is)
-    {
-        list($before, $listedBefore) = $was;
-        list($after, $listed) = $is;
-        $text = [];
-        if (LDAP::hasSignInList()) {
-            $text[] = !$listedBefore && $listed ? _('People choose their domain on the Directory sign-in page.') : '';
-        } elseif ($before < 2 && $after > 1) {
-            $text[] = _('Two or more servers now have a domain, so people sign in with their name and the domain, for example kim@example.com.');
-        }
-        if ($before < 2 && $after > 1) {
-            $text[] = self::_leftOutText();
-            $text[] = self::_withoutLinkText();
-        }
-        return array_filter($text);
-    }
-    /**
-     * Says how many LDAP accounts are not linked to a directory entry.
-     *
-     * @return string '' when there is none
-     */
-    private static function _withoutLinkText()
-    {
-        try {
-            return LDAPIdentity::withoutLinkText();
-        } catch (\Throwable $e) {
-            return '';
-        }
-    }
-    /**
-     * Shows the list, with a warning about servers that nobody can use, and
-     * the button that sets the missing domains.
+     * Shows the list, with the button that sets the missing domains.
      *
      * @param mixed ...$args what core passes
      *
@@ -464,7 +372,6 @@ class LDAPManagement extends \FOG\Base\FOGPage
         // As core: an AJAX request gets JSON, and it can want no HTML at all.
         if (!self::$ajax && false !== self::$showhtml) {
             echo '<div id="ldap-domains">';
-            self::_showLeftOut();
             self::_showSetDomains();
             echo '</div>';
         }
@@ -1853,7 +1760,6 @@ class LDAPManagement extends \FOG\Base\FOGPage
         );
         echo '<div class="card">';
         echo '<div class="card-body">';
-        self::_showLeftOut();
         echo $rendered;
         echo '</div>';
         echo '<div class="card-footer">';

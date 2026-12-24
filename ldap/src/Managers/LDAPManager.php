@@ -1093,39 +1093,24 @@ class LDAPManager extends \FOG\Base\FOGManagerController
             },
             // 38 - the domains of the servers that have none, for the list
             // on the Directory sign-in page. A FOG without that page changes
-            // nothing here: people would have to type the domain.
+            // nothing here.
             function () {
                 return \FOG\Plugins\LDAP\Items\LDAP::hasSignInList() ? $this->_setDomains() : true;
             },
         ];
     }
     /**
-     * Sets the domains in the update of the plugin.
-     *
-     * A refusal, or domains that could take a sign-in away, do not stop the
-     * update. "Set the domains" on the list of servers sets them later. After
-     * an error of the database, or while another request has the lock, the
-     * step runs again.
+     * Sets the domains in the update of the plugin. After an error, or while
+     * another request has the lock, the step runs again.
      *
      * @return bool|string true, or the error
      */
     private function _setDomains()
     {
         try {
-            \FOG\Plugins\LDAP\Util\LDAPDatabase::holdAdminLock();
+            \FOG\Plugins\LDAP\Items\LDAP::setDomains();
         } catch (\Exception $e) {
-            // Another request has it, which refuses nothing.
-            return $e->getMessage() ?: 'the administrator lock is busy';
-        }
-        try {
-            if (!\FOG\Plugins\LDAP\Items\LDAP::setDomains(true)) {
-                error_log('FOG LDAP: the update: ' . implode(' ', \FOG\Plugins\LDAP\Items\LDAP::domainNotes()));
-            }
-        } catch (\Exception $e) {
-            if (409 !== $e->getCode()) {
-                return $e->getMessage() ?: 'database error';
-            }
-            error_log('FOG LDAP: the update set no domains: ' . $e->getMessage());
+            return $e->getMessage() ?: 'database error';
         }
         return true;
     }

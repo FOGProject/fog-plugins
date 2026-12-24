@@ -75,6 +75,14 @@ namespace {
         {
         }
 
+        /** Where the last redirect goes, and its status. */
+        public static $redirect = [];
+
+        public static function redirect($url = '', $status = 308)
+        {
+            self::$redirect = [$url, $status];
+        }
+
         protected function handleAddPost($entity, $hook, $done, $title, $failed, callable $build)
         {
             $this->_answer($hook, $done, $title, $failed, $build);
