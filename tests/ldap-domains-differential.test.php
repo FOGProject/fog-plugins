@@ -6,15 +6,24 @@
  * links. Every person signs in twice from the same start: while no server has
  * a domain (the reference), and after FOG set the domains.
  *
- *   1. Who got in still gets in, to the same account, when the server of the
- *      domain accepts the person.
+ *   1. Who got in without a choice still gets in, to the same account. With a
+ *      chosen domain that holds when its server accepts the typed name, and
+ *      counted for the account in the reference.
  *   2. Who gets in has the account that they had, or a new one. Nobody gets
- *      the account of another person, unless the reference gives it too.
- *   3. Nobody gets in when the server of the domain refuses them.
+ *      the account of another person, unless the reference gives it too. A
+ *      new account never stands beside a disabled one with the name, or one
+ *      whose servers did not all answer.
+ *   3. Nobody gets in when the server of the chosen domain refuses them.
  *   4. No server gets a password that it did not get before, except the
  *      server of the domain.
  *   5. API access and rights are as before. A refusal ends no right that the
  *      reference keeps.
+ *   6. No account gets a link to an entry of another person, unless the
+ *      reference does the same.
+ *
+ * tests/fixtures/ldap-domains-reference.txt holds what the reference did in
+ * the first worlds when there were no domains in the code. So a change of the
+ * reference fails too. "reference" as the first argument prints that file.
  *
  * Usage: php tests/ldap-domains-differential.test.php [worlds [first seed]]
  * Exit status 0 = pass, 1 = fail.
@@ -27,7 +36,8 @@ namespace {
     use FOG\Plugins\LDAP\Hooks\LDAPPluginHook;
     use FOG\Plugins\LDAP\Items\LDAP;
 
-    $worlds = (int)($argv[1] ?? 1500);
+    $record = 'reference' === ($argv[1] ?? '');
+    $worlds = $record ? 300 : (int)($argv[1] ?? 1500);
     $first = (int)($argv[2] ?? 1);
     $admins = [99];
     $groupCodes = [];
@@ -65,6 +75,8 @@ namespace {
                 $world['down'][] = 'dc' . $number;
             }
         }
+        // Two people can have one password, such as the one for new people.
+        $shared = $chance(30);
         foreach (range(1, mt_rand(1, 3)) as $person) {
             $short = $pick(['kim', 'kim', 'lee', 'jd']);
             $same = $chance(60);
@@ -79,7 +91,7 @@ namespace {
                     'uid' => $chance(25) ? $address : $short,
                     'mail' => $address,
                     'dn' => 'uid=' . $person . ',ou=staff,dc=' . $directory['suffix'][0] . ',dc=com',
-                    'password' => 'pw' . $person . ($same ? '' : 'd' . $of),
+                    'password' => 'pw' . ($shared ? '' : $person) . ($same ? '' : 'd' . $of),
                     'inGroup' => $chance(70)
                 ];
             }
@@ -105,12 +117,15 @@ namespace {
             $id = 2 + $person;
             $world['users'][$id] = [
                 'id' => $id, 'name' => $name, 'authsource' => 'ldap', 'password' => 'x', 'display' => '',
-                'api' => $chance(50) ? '1' : '0', 'roles' => ['50'], 'usergroups' => [], 'disabled' => $chance(10) ? '1' : '0'
+                'api' => $chance(50) ? '1' : '0', 'roles' => ['50'], 'usergroups' => [], 'disabled' => $chance(20) ? '1' : '0'
             ];
             $links = $pick(['none', 'one', 'some', 'all', 'past']);
             $linked = [];
+            // The entry of the person was made again, so it has a new ID.
+            $isRemade = $chance(15);
             foreach ($world['servers'] as $number => $one) {
                 $external = $one['hasIDs'] ? $entries[$one['directory']]['id'] ?? '' : '';
+                $external = $isRemade && '' !== $external ? substr_replace($external, '9', 5, 1) : $external;
                 if ('' === $external || 'none' === $links || ('one' === $links && $linked) || ('all' !== $links && !$chance(60))) {
                     continue;
                 }
@@ -125,11 +140,63 @@ namespace {
         if ($chance(15) && !in_array('kim', array_column($world['users'], 'name'), true)) {
             $world['users'][9] = [
                 'id' => 9, 'name' => 'kim', 'authsource' => '', 'password' => 'x', 'display' => '',
-                'api' => '1', 'roles' => ['60'], 'usergroups' => [], 'disabled' => '0'
+                'api' => '1', 'roles' => ['60'], 'usergroups' => [], 'disabled' => $chance(20) ? '1' : '0'
             ];
         }
         return $world;
     };
+
+    /*
+     * Worlds that a review found.
+     */
+    $dcOf = static function ($directory, $attribute, $base, $bind = true) {
+        return ['directory' => $directory, 'attribute' => $attribute, 'base' => $base, 'bind' => $bind, 'groups' => false, 'api' => '0', 'hasIDs' => true];
+    };
+    $entryOf = static function ($number, $uid, $mail, $password, $suffix = 'a') use ($id) {
+        return ['id' => $id((string)$number), 'uid' => $uid, 'mail' => $mail, 'dn' => "uid=$number,dc=$suffix,dc=com", 'password' => $password, 'inGroup' => true];
+    };
+    $userOf = static function ($userId, $name, $disabled = '0', $source = 'ldap') {
+        return [$userId => [
+            'id' => $userId, 'name' => $name, 'authsource' => $source, 'password' => 'x', 'display' => '', 'api' => '0',
+            'roles' => ['50'], 'usergroups' => [], 'disabled' => $disabled
+        ]];
+    };
+    $two = [1 => $dcOf(0, 'uid', 'dc=a,dc=com'), 2 => $dcOf(1, 'uid', 'dc=b,dc=com')];
+    $mixed = [1 => $dcOf(0, 'userPrincipalName', 'dc=a,dc=com')] + $two;
+    $alone = [1 => $dcOf(0, 'uid', 'dc=a,dc=com', false)];
+    $kim = static function ($atA, $atB) use ($entryOf) {
+        return [1 => ['entries' => [$entryOf(1, 'kim', 'kim@a.com', $atA), $entryOf(2, 'kim', 'kim@b.com', $atB, 'b')]]];
+    };
+    $twoKims = [1 => ['entries' => [$entryOf(1, 'kim', 'kim@a.com', 'pw')]], 2 => ['entries' => [1 => $entryOf(2, 'kim', 'kim@b.com', 'pw', 'b')]]];
+    $wholeName = static function ($short) use ($entryOf) {
+        return [1 => ['entries' => [$entryOf(1, $short, 'one@a.com', 'pw')]], 2 => ['entries' => [$entryOf(2, "$short@a.com", 'two@a.com', 'pw')]]];
+    };
+    $atB = [[2, $id('2'), 3]];
+    $found = [
+        'disabled, linked at b' => ['servers' => $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'kim', '1'), 'links' => $atB],
+        'disabled, linked at b, b is down' => ['servers' => $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'kim', '1'), 'links' => $atB, 'down' => ['dc2']],
+        'linked at b, b is down' => ['servers' => $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'kim'), 'links' => $atB, 'down' => ['dc2']],
+        'disabled, linked at b, a new password at a' => ['servers' => $two, 'people' => $kim('new', 'pw'), 'users' => $userOf(3, 'kim', '1'), 'links' => $atB],
+        'disabled, the entry has a new ID' => ['servers' => [1 => $two[1]], 'people' => [1 => ['entries' => [$entryOf(5, 'kim', 'kim@a.com', 'pw')]]], 'users' => $userOf(3, 'kim', '1'), 'links' => [[1, $id('1'), 3]]],
+        'a disabled local account' => ['servers' => $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(9, 'kim', '1', '')],
+        'two people, one password, the first has an account' => ['servers' => $mixed, 'people' => $twoKims, 'users' => $userOf(3, 'kim@a.com'), 'links' => [[1, $id('1'), 3]]],
+        'two people, one password, the second has an account' => ['servers' => $mixed, 'people' => $twoKims, 'users' => $userOf(4, 'kim'), 'links' => [[2, $id('2'), 4]]],
+        'the mail address has the domain of another server' => [
+            'servers' => [1 => $two[1], 2 => $dcOf(1, 'mail', 'dc=b,dc=com')], 'people' => [1 => ['entries' => [1 => $entryOf(2, 'kim', 'kim@a.com', 'pw', 'b')]]],
+            'users' => $userOf(3, 'kim@a.com')
+        ],
+        'the linked server has another name attribute' => [
+            'servers' => [1 => $mixed[1], 2 => $dcOf(0, 'uid', 'ou=x,dc=a,dc=com')], 'people' => [1 => ['entries' => [$entryOf(1, 'kim', 'kim@corp.com', 'pw')]]],
+            'users' => $userOf(3, 'kim'), 'links' => [[1, $id('1'), 3]]
+        ],
+        'kim and kim@a.com, no bind account' => ['servers' => $alone, 'people' => $wholeName('kim'), 'users' => $userOf(3, 'kim') + $userOf(4, 'kim@a.com')],
+        'kim and kim@a.com, no bind account, with links' => [
+            'servers' => $alone, 'people' => $wholeName('kim'), 'users' => $userOf(3, 'kim') + $userOf(4, 'kim@a.com'), 'links' => [[1, $id('1'), 3], [1, $id('2'), 4]]
+        ],
+        'kim and kim@a.com, no bind account, no accounts' => ['servers' => $alone, 'people' => $wholeName('kim')],
+        'jd and jd@a.com, no bind account' => ['servers' => $alone, 'people' => $wholeName('jd'), 'users' => $userOf(4, 'jd@a.com')],
+        'jd and jd@a.com, no bind account, no accounts' => ['servers' => $alone, 'people' => $wholeName('jd')]
+    ];
 
     // The world as it is before each sign-in.
     $start = static function (array $world, $domains) use ($server) {
@@ -231,11 +298,20 @@ namespace {
         }
         return false;
     };
-    // Whether a server says nothing certain: it is down, or maps no group.
-    $undecided = static function ($number, $name, $password) {
-        $LDAP = new LDAP($number);
-        $LDAP->authLDAP($name, $password);
-        return !$LDAP->answered() || $LDAP->inNoMappedGroup();
+    // The links as rows of $world['links']: some are of TableDb.
+    $linkOf = static function (array $rows) {
+        return array_map(static function ($row) {
+            return isset($row['server']) ? [$row['server'], $row['external'], $row['user']] : $row;
+        }, $rows);
+    };
+    // A sign-in as text, without what is random.
+    $asText = static function (array $result) use ($linkOf) {
+        foreach ($result['users'] as &$row) {
+            unset($row['password'], $row['disabled']);
+            ksort($row);
+        }
+        unset($row);
+        return json_encode([$result['id'], $result['told'], $result['core'], $result['users'], $linkOf($result['links'])]);
     };
     $rights = static function (array $row) {
         $roles = array_filter(array_map('strval', $row['roles'] ?? []), 'strlen');
@@ -244,11 +320,25 @@ namespace {
     };
 
     $fails = [];
-    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0];
+    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'as recorded' => 0];
     $n = 0;
-    for ($seed = $first; $seed < $first + $worlds; $seed++) {
-        $world = $make($seed);
-        $domains = $world['domains'] = $start($world, true);
+    $fixture = __DIR__ . '/fixtures/ldap-domains-reference.txt';
+    $expected = [];
+    foreach ($record ? [] : file($fixture, FILE_IGNORE_NEW_LINES) as $line) {
+        list($hash, $seed) = explode(' ', $line, 2);
+        $expected[$seed] = $hash;
+    }
+    foreach (array_merge(array_keys($found), range($first, $first + $worlds - 1)) as $seed) {
+        $world = is_int($seed) ? $make($seed) : $found[$seed] + ['users' => [], 'links' => [], 'pasts' => [], 'down' => []];
+        $domains = $world['domains'] = $record ? [] : $start($world, true);
+        // Whose entry an ID is. A remade entry had the other one before.
+        $personOf = [];
+        foreach ($world['people'] as $person => $who) {
+            foreach (array_filter(array_column($who['entries'], 'id')) as $external) {
+                $personOf[$external] = $personOf[substr_replace($external, '9', 5, 1)] = $person;
+            }
+        }
+        $text = '';
         foreach ($world['people'] as $person => $who) {
             $names = $passwords = [];
             foreach ($who['entries'] as $entry) {
@@ -258,6 +348,7 @@ namespace {
                 $passwords[] = $entry['password'];
             }
             $names[] = $world['users'][2 + $person]['name'] ?? 'kim';
+            $recorded = $names;
             foreach ($domains as $domain) {
                 $names[] = strstr($names[1], '@', true) . '@' . $domain;
             }
@@ -272,8 +363,9 @@ namespace {
                 foreach ($names as $name) {
                     $start($world, false);
                     $reference[$name] = $enter($name, $password, '');
+                    $text .= in_array($name, $recorded, true) ? $name . $asText($reference[$name]) : '';
                 }
-                foreach ($names as $name) {
+                foreach ($record ? [] : $names as $name) {
                     $was = $reference[$name];
                     $cases[$was['id'] ? 'in before' : 'refused before']++;
                     foreach (array_merge([''], array_values($domains)) as $chosen) {
@@ -299,37 +391,35 @@ namespace {
                         foreach ($world['users'] as $row) {
                             $user = $row['name'] === $name ? $row : $user;
                         }
-                        $linkedTo = [];
-                        foreach ($world['links'] as $row) {
-                            if ($user && $row[2] === $user['id']) {
-                                $linkedTo[] = $row[0];
-                            }
-                        }
                         $suffix = substr((string)strrchr($name, '@'), 1);
                         $server = array_search($chosen ?: $suffix, $domains, true);
-                        $byLink = '' === $chosen && $linkedTo && ($server || count($domains) > 1) && 'ldap' === $user['authsource'];
-                        if ($byLink && !in_array($server, $linkedTo, true)) {
-                            $server = 1 === count($linkedTo) ? $linkedTo[0] : false;
-                        }
                         if ('' === $chosen && $user && 'ldap' !== $user['authsource']) {
                             // A local account wins over a typed domain.
                             $server = false;
                         }
                         $knows = false;
-                        $known = [$name];
+                        $known = $taken = [$name];
                         if ($server) {
                             $end = '@' . $domains[$server];
                             $short = substr($name, -strlen($end)) === $end ? substr($name, 0, -strlen($end)) : $name;
                             $known = [$name, $short, (new LDAP($server))->nameInDomain($short, $domains[$server])];
+                            // A server that has the whole name knows no short one.
+                            $isWhole = $known[2] === $short && $accepts($server, [$name], $password);
+                            $taken = $isWhole ? [$name, $name . $end] : [$name, $short, $short . $end];
                             $knows = $accepts($server, $known, $password);
                         }
                         $theirs = 2 + $person;
-                        // A past link with a domain gives the account back.
-                        $pasts = array_filter($world['pasts'], static function ($row) use ($theirs) {
-                            return $row[0] === $theirs && null !== $row[2];
-                        });
+                        // A past link of this entry and this domain gives the
+                        // account back. The reference has no domains to see it.
+                        $isBack = false;
+                        foreach ($world['pasts'] as list($id, $external, $domain)) {
+                            foreach ($linkOf($now['links']) as $link) {
+                                $isBack = $isBack || ([$link[1], $link[2]] === [$external, $id] && $id === $now['id']
+                                    && $domains[$link[0]] === ($domains[$domain] ?? $domain));
+                            }
+                        }
                         // For the report: how the world is.
-                        $kindOf = ', ' . ('' !== $chosen ? 'chosen' : ($byLink ? 'by link' : ($server ? 'typed' : 'no domain')));
+                        $kindOf = ', ' . ('' !== $chosen ? 'chosen' : ($server ? 'typed' : 'no domain'));
                         $account = isset($world['users'][$theirs]) ? 'unlinked' : 'no account';
                         foreach ($world['pasts'] as $row) {
                             $account = $row[0] === $theirs ? (null === $row[2] ? 'past link without a domain' : 'past link') : $account;
@@ -339,28 +429,54 @@ namespace {
                         }
                         $kindOf .= ", $account";
 
-                        // 1. When the reference let the person in although this
-                        // server did not count for the account, FOG refuses now.
+                        // 1. The server of a chosen domain has to count for the
+                        // account. When it did not in the reference, FOG refuses.
                         $counted = false === strpos(implode($was['log']), ": server$server: ");
-                        $mustEnter = $was['id'] && $counted && ($server
-                            ? $accepts($server, [$name], $password) || ($byLink && !(new LDAP($server))->authLDAP($name, $password) && $undecided($server, $name, $password))
-                            : true);
+                        $mustEnter = $was['id'] && ('' === $chosen || ($counted && $accepts($server, [$name], $password)));
                         $wasNew = $was['id'] && !isset($world['users'][$was['id']]);
                         $isNew = $now['id'] && !isset($world['users'][$now['id']]);
                         if ($mustEnter && !$now['id']) {
                             $bad(1, 'refused now');
-                        } elseif ($mustEnter && !$wasNew && $now['id'] !== $was['id'] && !($now['id'] === $theirs && $pasts)) {
+                        } elseif ($mustEnter && !$wasNew && $now['id'] !== $was['id'] && !$isBack) {
                             $bad(1, 'another account now');
+                        } elseif ($wasNew && '' === $chosen && $now['name'] !== $was['name'] && !$isBack) {
+                            $bad(1, 'another new account now');
                         }
                         // 2.
+                        foreach ($known as $each) {
+                            if (!isset($reference[$each]) && 1 === preg_match(FOG\Items\User::PATTERN, $each)) {
+                                $start($world, false);
+                                $reference[$each] = $enter($each, $password, '');
+                            }
+                        }
                         $given = array_intersect_key($reference, array_flip($known));
-                        if ($now['id'] && !$isNew && $now['id'] !== $theirs && !in_array($now['id'], array_column($given, 'id'), true)) {
+                        // With the password of another person, their entry.
+                        $isOwner = $isBack;
+                        foreach ($linkOf($now['links']) as $link) {
+                            $isOwner = $isOwner || ($link[2] === $now['id'] && $link[0] === $server && $personOf[$link[1]] === $now['id'] - 2);
+                        }
+                        if ($now['id'] && !$isNew && $now['id'] !== $theirs && !$isOwner && !in_array($now['id'], array_column($given, 'id'), true)) {
                             $bad(2, 'the account of another person');
                         }
                         if ($isNew) {
                             $cases['a new account in place of a refusal'] += !$was['id'];
                             if (array_diff($rights($now['users'][$now['id']])[0], array_keys($domains))) {
                                 $bad(2, 'rights of another account');
+                            }
+                        }
+                        foreach ($isNew && !$wasNew ? $world['users'] : [] as $row) {
+                            if (!in_array($row['name'], $taken, true)) {
+                                continue;
+                            }
+                            if ($row['disabled']) {
+                                $bad(2, 'a new account beside a disabled one');
+                            }
+                            foreach ($world['links'] as $link) {
+                                if ($link[2] === $row['id'] && in_array('dc' . $link[0], $world['down'], true)) {
+                                    $bad(2, 'a new account while a server of the other one is down');
+                                } elseif ($link[2] === $row['id'] && $link[0] === $server) {
+                                    $bad(2, 'a new account beside one with a link at the server');
+                                }
                             }
                         }
                         if ($now['id'] && $again['id'] !== $now['id']) {
@@ -370,7 +486,7 @@ namespace {
                             $bad(2, 'core compares the password');
                         }
                         // 3.
-                        if ($now['id'] && $server && !$byLink && !$knows) {
+                        if ($now['id'] && $server && !$knows && ('' !== $chosen || (!$was['id'] && !$isBack))) {
                             $bad(3, 'the server of the domain refuses');
                         }
                         // 4. A copy that the account is linked to had it before.
@@ -383,7 +499,7 @@ namespace {
                             }
                         }
                         if (array_diff($now['told'], $was['told'], $may)
-                            || ($server && !$byLink && !$knows && array_diff($now['told'], ['dc' . $server]))
+                            || ('' !== $chosen && !$knows && array_diff($now['told'], ['dc' . $server]))
                         ) {
                             $bad(4, 'the password went to ' . implode(', ', $now['told']));
                         }
@@ -441,10 +557,42 @@ namespace {
                                 $bad(5, "API access: $id " . json_encode([$then, $is, $api]));
                             }
                         }
+                        // 6.
+                        $had = [];
+                        foreach (array_merge([$world['links']], array_column($given, 'links')) as $rows) {
+                            foreach ($linkOf($rows) as list(, $external, $id)) {
+                                $had[] = [$external, $id];
+                            }
+                        }
+                        $owners = [];
+                        foreach ($linkOf($now['links']) as $row) {
+                            list(, $external, $id) = $row;
+                            $owners[$id] = $owners[$id] ?? (isset($world['users'][$id]) ? $id - 2 : $personOf[$external]);
+                            // The reference can know the entry at a copy only.
+                            if (!in_array([$external, $id], $had, true) && $owners[$id] !== $personOf[$external]) {
+                                $bad(6, "a link to an entry of another person: $id " . json_encode($row));
+                            }
+                        }
                     }
                 }
             }
         }
+        if (in_array(true, array_map('is_int', array_column($world['pasts'], 2)), true)) {
+            // It needs the domains of the servers, and the reference has none.
+            continue;
+        }
+        $hash = substr(md5($text), 0, 12);
+        if ($record) {
+            echo "$hash $seed\n";
+        } elseif (isset($expected[$seed])) {
+            $cases['as recorded']++;
+            if ($hash !== $expected[$seed]) {
+                $fails["the reference is not as recorded, world $seed"] = [1, $text];
+            }
+        }
+    }
+    if ($record) {
+        exit(0);
     }
 
     ksort($fails);

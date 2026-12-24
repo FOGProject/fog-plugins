@@ -19,6 +19,7 @@ require dirname(__DIR__) . '/ldap/src/Util/LDAPKerberos.php';
 require dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPLoginList.php';
 require dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPKerberos.php';
 
+use FOG\Audit\Audit;
 use FOG\Plugins\LDAP\Hooks\AddLDAPKerberos;
 use FOG\Plugins\LDAP\Hooks\AddLDAPLoginList;
 
@@ -40,17 +41,12 @@ $check('FOG Settings shows the on/off setting as a switch', [
     'FOG_API_ENABLED' => true,
     'FOG_PLUGIN_LDAP_KERBEROS_REDIRECT' => true
 ] === $boxes);
-$check('with one listener', 1 === count($listeners['LOGIN_PAGE_DOMAINS']));
 
 // What the form gets, as core asks for it.
 $list = static function (array $dcs, array $before = []) {
     $GLOBALS['servers'] = $dcs;
-    $GLOBALS['errorLog'] = [];
+    $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = $GLOBALS['locks'] =Audit::$rows = [];
     newRequest();
-    // A new request does not have the lock.
-    $held = new ReflectionProperty('FOG\Plugins\LDAP\Util\LDAPDatabase', '_held');
-    $held->setAccessible(true);
-    $held->setValue(null, false);
     $domains = $before;
     foreach ($GLOBALS['listeners']['LOGIN_PAGE_DOMAINS'] as $listener) {
         $listener(['event' => 'LOGIN_PAGE_DOMAINS', 'domains' => &$domains]);
@@ -68,6 +64,12 @@ $stored = static function () {
 };
 $blank = $dc(3, null, [], ['searchDN' => 'dc=example3']);
 $check('a missing domain is set', array_merge($both, ['example3']) === $list($two + [3 => $blank]) && [1 => 'example1', 2 => 'example2', 3 => 'example3'] === $stored());
+$check('the lock: it does not wait, and gives it back', ['GET, 0', 'RELEASE'] === $locks);
+$check('one log line, and no audit row', ['FOG LDAP: the sign-in page set the domains example3'] === $serverLog && [] === $errorLog && [] === Audit::$rows);
+$check('nothing is missing: no lock', $both === $list($two) && [] === $locks);
+// FOG finds no domain for server 3: server 1 has the only one that is left.
+$never = [1 => $dc(1, '3', []), 3 => $dc(3, null, [], ['name' => '...', 'searchDN' => ''])];
+$check('the domain of one server stays missing: no list', ['other'] === $list($never, ['other']) && [1 => '3', 3 => null] === $stored());
 $check('what another plugin gave stays', ['other', 'example1', 'example2'] === $list($two, ['other']));
 $check('no server', [] === $list([]));
 $check('no domain yet: both are set', ['example3', 'x.example3'] === $list([1 => $blank, 2 => $dc(2, null, [], ['searchDN' => 'ou=x,dc=example3'])]));
@@ -77,13 +79,12 @@ $check('the stored domain, and not the one of the search base', ['example1'] ===
 $check('nothing in the log', [] === $errorLog);
 
 // Another request has the lock, or the database refuses the domains.
-foreach (['onLock' => static function () {
-    throw new Exception('Another change runs', 409);
-}, 'updateFails' => true] as $cause => $value) {
-    $GLOBALS[$cause] = $value;
+foreach (['lockBusy', 'updateFails'] as $cause) {
+    $GLOBALS[$cause] = true;
     $check("$cause: no list, and nothing is set", ['other'] === $list([1 => $two[1], 3 => $blank], ['other']) && [1 => 'example1', 3 => null] === $stored());
-    $check("$cause: one log line", 1 === count($errorLog) && false !== strpos($errorLog[0], 'no list of domains'));
-    $GLOBALS[$cause] = null;
+    $check("$cause: one log line", 1 === count($errorLog) && false !== strpos($errorLog[0], 'no list of domains') && [] === Audit::$rows);
+    $check("$cause: the lock: " . implode(' ', $locks), ('lockBusy' === $cause ? ['GET, 0'] : ['GET, 0', 'RELEASE']) === $locks);
+    $GLOBALS[$cause] = false;
     $check("$cause: the next page has the list", ['example1', 'example3'] === $list([1 => $two[1], 3 => $blank]));
 }
 

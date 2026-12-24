@@ -10,8 +10,7 @@
  *   - each way to remove a link keeps it as a past link, or is refused;
  *   - an account that is deleted leaves no past link;
  *   - the same holds when one domain is left, or none;
- *   - a past link without a domain changes nothing while fewer than two
- *     servers have one;
+ *   - a past link without a domain reserves nothing;
  *   - a link counts for the last administrator, also without a domain.
  *
  * Usage: php tests/ldap-past-links.test.php
@@ -120,7 +119,9 @@ namespace {
     $check('a server without a domain: the name decides, as before', 3 === $signIn('kim@example1'));
     $servers[5] = $dc(5, 'example3', ['kim' => $three]);
     $check('a server without a domain: it comes back with one', 'kim@example3' === $named($signIn('kim@example3')));
-    $check('a server without a domain: the account has one link', [[1, $one, 3]] === array_slice($links(), 0, 1));
+    $check('a server without a domain: the account has one link', [[1, $one, 3]] === array_values(array_filter($links(), static function ($link) {
+        return 3 === $link[2];
+    })));
 
     // Recently Deleted puts the server and the link back, not through link().
     $given($dcs, $kim);
@@ -503,7 +504,7 @@ namespace {
         [
             'one domain, and a past link with a domain' => [[2 => $dcs[2]], 'example1', true],
             'two domains, and a past link with a domain' => [[2 => $dcs[2], 3 => $dcs[3]], 'example1', true],
-            'two domains, and a past link without one' => [[2 => $dcs[2], 3 => $dcs[3]], null, true],
+            'two domains, and a past link without one' => [[2 => $dcs[2], 3 => $dcs[3]], null, false],
             'one domain, and a past link without one' => [[2 => $dcs[2]], null, false]
         ] as $label => list($left, $domain, $refuses)
     ) {

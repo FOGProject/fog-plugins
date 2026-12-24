@@ -735,15 +735,23 @@ class LDAP extends \FOG\Base\FOGController
     /**
      * The domains for the Directory sign-in page. It sets the missing ones.
      *
+     * Anybody can open that page. So it does not wait for another change, and
+     * it writes a line to the log and no audit row.
+     *
      * @throws \Exception when it cannot
      * @return array the domains, or none until every server has one
      */
     public static function listedDomains()
     {
-        if (self::_missingDomains(self::_domainRows())) {
-            self::setDomains();
-        }
         $rows = self::_domainRows();
+        if (self::hasSignInList() && self::_missingDomains($rows)) {
+            LDAPDatabase::underFreeAdminLock(static function () {
+                self::_storeMissing(false);
+            });
+            $before = self::_withDomain($rows);
+            $rows = self::_domainRows();
+            error_log('FOG LDAP: the sign-in page set the domains ' . implode(', ', array_diff(self::_withDomain($rows), $before)));
+        }
         $domains = self::_withDomain($rows);
         return count($domains) === count($rows) ? array_values($domains) : [];
     }
@@ -890,11 +898,23 @@ class LDAP extends \FOG\Base\FOGController
             return;
         }
         LDAPDatabase::holdAdminLock();
-        LDAPDatabase::inTransaction(static function () {
+        self::_storeMissing(true);
+    }
+    /**
+     * Stores the missing domains. Call it under the administrator lock.
+     *
+     * @param bool $audit whether to write audit rows
+     *
+     * @throws \Exception when it fails. Then nothing changed
+     * @return void
+     */
+    private static function _storeMissing($audit)
+    {
+        LDAPDatabase::inTransaction(static function () use ($audit) {
             $rows = self::_domainRows(true);
             $set = self::_missingDomains($rows);
             if ($set) {
-                self::_storeDomains($set, array_column($rows, 'name', 'id'));
+                self::_storeDomains($set, array_column($rows, 'name', 'id'), $audit);
             }
         });
     }
@@ -921,11 +941,12 @@ class LDAP extends \FOG\Base\FOGController
      *
      * @param array $set   the domains, by server id
      * @param array $names the names of the servers, by id
+     * @param bool  $audit whether to write audit rows
      *
      * @throws \PDOException when the database refuses it
      * @return void
      */
-    private static function _storeDomains(array $set, array $names)
+    private static function _storeDomains(array $set, array $names, $audit)
     {
         $when = '';
         $binds = [];
@@ -941,7 +962,7 @@ class LDAP extends \FOG\Base\FOGController
         );
         self::_noteDomains($set, $names);
         // Core writes such a row for a save of a server, and this is none.
-        foreach ($set as $id => $domain) {
+        foreach ($audit ? $set : [] as $id => $domain) {
             \FOG\Audit\Audit::record([
                 'type' => 'ldap.domain.set',
                 'subjectType' => 'ldap',

@@ -213,6 +213,7 @@ namespace FOG\Auth {
     /** The administrators are the account ids in $GLOBALS['admins']. */
     class Authorization
     {
+        const ADMIN_GUARD_LOCK = "CONCAT('fog_admin_guard_', MD5(DATABASE()))";
         public static function adminExistsGiven(array $changes)
         {
             $admins = array_diff($GLOBALS['admins'] ?? [], $changes['excludeUsers'] ?? []);
@@ -857,6 +858,10 @@ namespace {
                 foreach ($new as $id => $domain) {
                     $GLOBALS['servers'][$id]['row']['domain'] = $domain;
                 }
+            } elseif (preg_match('/^SELECT (GET|RELEASE)_LOCK\(CONCAT\(\'fog_admin_guard_\', MD5\(DATABASE\(\)\)\)(, \d+)?\)/', $sql, $part)) {
+                // $GLOBALS['locks'] has what was asked of the lock.
+                $GLOBALS['locks'][] = $part[1] . ($part[2] ?? '');
+                $this->_rows = [['got' => empty($GLOBALS['lockBusy']) ? '1' : '0']];
             } elseif (false !== strpos($sql, 'information_schema')) {
                 $this->_rows = [['n' => empty($GLOBALS['noTable']) ? 1 : 0]];
             } elseif (false !== strpos($sql, 'FOR UPDATE')) {

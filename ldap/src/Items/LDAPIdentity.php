@@ -374,10 +374,7 @@ class LDAPIdentity extends \FOG\Base\FOGController
         $ldap = self::_ldapAccounts();
         // A past link that counts is no way in, because the name does not let
         // the person in.
-        $out = array_diff(
-            LDAPPastLink::users(count(LDAP::domains()) < 2),
-            array_column($rows, 'user')
-        );
+        $out = array_diff(LDAPPastLink::users(), array_column($rows, 'user'));
         if ('liServerID' === $column) {
             $users = array_diff($ldap, array_column($keep, 'user'));
         } else {

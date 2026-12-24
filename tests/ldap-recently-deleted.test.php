@@ -291,7 +291,8 @@ namespace {
     // Server 1 has nobody with the name, so it is certain who kim is.
     $servers[1]['names'] = [];
     $signIn('kim@example2');
-    $check('a server without a domain, and the account is released', '' === $restore('ldap', 4) && [[2, $two, 3]] === $links());
+    // Its past link reserved nothing, so FOG cannot tell a release.
+    $check('a server without a domain, and the account is released: as with no domain', '' === $restore('ldap', 4) && [[2, $two, 3], [4, $three, 3]] === $links());
 
     /*
      * No domain: core decides.

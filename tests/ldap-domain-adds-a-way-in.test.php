@@ -118,11 +118,7 @@ namespace {
                         $got = $enter($name, $chosen);
                         $after[$how] = $got;
                         // In another directory the link is the one of another person.
-                        if ('a copy without a bind account' === $other && 'linked to the other one' === $account && '' === $chosen) {
-                            // Server 2 looks under its own base and refuses the
-                            // password. The linked server decides.
-                            $check("$label, $how: a definite refusal stays one: '$got'", '' === $got);
-                        } elseif ($isIn && 'the other domain' !== $how && ('linked to the other one' !== $account || $external === $one)) {
+                        if ($isIn && 'the other domain' !== $how && ('linked to the other one' !== $account || $external === $one)) {
                             // A new account can get the name without the domain.
                             $check("$label, $how: in as before ('$today', now '$got'): " . implode($errorLog), $got === $today || (null === $rows && 'kim' === $got));
                         }
@@ -230,10 +226,10 @@ namespace {
         return $rows;
     };
     $linked($one);
-    $check('the linked server answers first, and then the copy', 'kim' === $enter('kim') && ['dc2', 'dc1'] === $told() && [1 => 3, 2 => 3] === $servedBy());
+    $check('a bare name: every server in its order, also when one is linked', 'kim' === $enter('kim') && ['dc1', 'dc2'] === $told() && [1 => 3, 2 => 3] === $servedBy());
     $linked($one);
     $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
-    $check('the linked server refuses the password: no other one gets it', '' === $enter('kim') && ['dc2'] === $told());
+    $check('the linked server refuses the password: the copy lets the person in, as without domains', 'kim' === $enter('kim') && ['dc1', 'dc2'] === $told());
     $linked($one);
     $down = ['dc2'];
     $check('the linked server is down, the same ID under another search base', 'kim' === $enter('kim') && ['dc1'] === $told() && [1 => 3, 2 => 3] === $servedBy());
@@ -251,7 +247,7 @@ namespace {
             'lists' => [$LDAP, 'listsController']
         ];
     });
-    $check('each server is asked once: ' . json_encode($asks), [2, 1] === $asks);
+    $check('each server is asked once: ' . json_encode($asks), [1, 2] === $asks);
     $down = [];
     $linked($one);
     $servers[3] = $dc(3, 'three.com', ['kim' => $one]);
@@ -266,7 +262,8 @@ namespace {
         $linked($at);
         $down = ['dc2'];
         $now = $enter('kim');
-        $check("the linked server is down, the same name with $label: '$now'", '' === $now && [2 => 3] === $servedBy());
+        // As without domains, core compares the random password of the account.
+        $check("the linked server is down, the same name with $label: '$now'", 'core' === $now &&[2 => 3] === $servedBy());
     }
     $linked($two);
     TableDb::link(1, $two, 4);
@@ -298,12 +295,14 @@ namespace {
     $school = [1 => $dc(1, 'one.com', ['ann@one.com' => $two], $mail), 2 => $dc(2, 'students.one.com', ['kim@one.com' => $one], $mail)];
     $given($school, [3 => 'kim@one.com']);
     TableDb::link(2, $one, 3);
-    $check('a linked student: the link comes before the typed domain', 'kim@one.com' === $enter('kim@one.com'));
+    $check('a linked student signs in with the mail address', 'kim@one.com' === $enter('kim@one.com'));
     $given($school, [3 => 'kim@one.com']);
-    $check('a student without a link: the typed domain decides', '' === $enter('kim@one.com') && [] === TableDb::$links);
+    $check('a student without a link too, as without domains', 'kim@one.com' === $enter('kim@one.com') && 2 === TableDb::$links[0]['server']);
+    $given($school, [3 => 'kim@one.com']);
+    $check('the domain of the staff chosen: refused', '' === $enter('kim@one.com', 'one.com') && [] === TableDb::$links);
     $check('and with the own domain chosen', 'kim@one.com' === $enter('kim@one.com', 'students.one.com') && 2 === TableDb::$links[0]['server']);
     $given($school, []);
-    $check('no account has the name: the server of the typed domain', '' === $enter('kim@one.com') && 'ann' === $enter('ann@one.com'));
+    $check('no account has the name: both get one, as without domains', 'kim@one.com' === $enter('kim@one.com') && 'ann@one.com' === $enter('ann@one.com'));
 
     // An account that is linked to a server without a domain.
     $given($pair + [3 => $dc(3, null, ['lee' => $one])], [3 => 'lee']);

@@ -52,6 +52,30 @@ class LDAPDatabase extends \FOG\Base\FOGBase
         register_shutdown_function([\FOG\Auth\Authorization::class, 'unlockAdminGuard']);
     }
     /**
+     * Runs the work under the administrator lock, or not at all.
+     *
+     * For a page that anybody can open: it does not wait for the lock, and
+     * a busy lock writes no audit row.
+     *
+     * @param callable $work the work
+     *
+     * @throws \Exception when another request has the lock
+     * @return void
+     */
+    public static function underFreeAdminLock(callable $work)
+    {
+        $lock = '(' . \FOG\Auth\Authorization::ADMIN_GUARD_LOCK;
+        $rows = self::readRows('SELECT GET_LOCK' . $lock . ', 0) AS `got`', []);
+        if ('1' !== (string)($rows[0]['got'] ?? '')) {
+            throw new \Exception('another request has the administrator lock');
+        }
+        try {
+            $work();
+        } finally {
+            self::$DB->query('SELECT RELEASE_LOCK' . $lock . ')');
+        }
+    }
+    /**
      * Runs a read and returns its rows.
      *
      * @param string $sql   the query

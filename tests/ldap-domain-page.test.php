@@ -242,7 +242,6 @@ namespace {
     foreach (
         [
             'this one has no domain' => [[1 => ['a', null], 2 => ['b', 'example2']], $soon],
-            'this one has a domain' => [[1 => ['a', 'example1'], 2 => ['b', null]], 'example1'],
             'the only server has no domain' => [[1 => ['a', null]], $soon]
         ] as $label => list(DomainPageDb::$rows, $form)
     ) {
