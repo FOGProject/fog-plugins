@@ -714,16 +714,23 @@ namespace FOG\Router {
          */
         public static $ids = [];
         /**
+         * The conditions of every getIds() call.
+         *
+         * @var array
+         */
+        public static $idsWhere = [];
+        /**
          * Returns the ids a test put in $ids for the class.
          *
          * @param string $class the class name
-         * @param array  $where the conditions, ignored
+         * @param array  $where the conditions, recorded in $idsWhere
          * @param string $field the field, ignored
          *
          * @return array
          */
         public static function getIds($class, $where = [], $field = 'id')
         {
+            self::$idsWhere[] = $where;
             return self::$ids[$class] ?? [];
         }
     }

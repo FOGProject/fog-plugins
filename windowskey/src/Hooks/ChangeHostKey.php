@@ -74,7 +74,17 @@ class ChangeHostKey extends \FOG\Base\Hook
         if (!$arguments['Task']->isDeploy()) {
             return;
         }
-        $find = ['imageID' => $arguments['Task']->getImage()->get('id')];
+        // The task of an edition names the image that holds the WIM file. The
+        // key belongs to the image that was picked (fogproject#3571). An older
+        // core has no editions. An edition that is deleted has no key.
+        $Image = method_exists('\\FOG\\Util\\WimEdition', 'shownImage')
+            ? \FOG\Util\WimEdition::shownImage($arguments['Task'])
+            : $arguments['Task']->getImage();
+        $imageID = (int)$Image->get('id');
+        if ($imageID < 1) {
+            return;
+        }
+        $find = ['imageID' => $imageID];
         $windowskeys = \FOG\Router\Route::getIds(
             'windowskeyassociation',
             $find,
