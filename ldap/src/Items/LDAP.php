@@ -280,7 +280,7 @@ class LDAP extends \FOG\Base\FOGController
      *
      * @var array
      */
-    const NEXT_ADDRESS = [-1, -5, 51, 52];
+    const NEXT_ADDRESS = [...self::NO_ANSWER, 51, 52];
     /**
      * The LDAP results of a bind that refuse the person: noSuchObject and
      * invalidCredentials.
@@ -1174,7 +1174,8 @@ class LDAP extends \FOG\Base\FOGController
         return $this->_mayMoveOn() && !$this->_rootEntry() && $this->_noAnswer($server, self::NEXT_ADDRESS);
     }
     /**
-     * Whether the settings permit the port of this server.
+     * Whether the settings permit the port of this server. If not, it logs
+     * that, and it counts as a definite answer.
      *
      * @return bool
      */
@@ -1320,13 +1321,13 @@ class LDAP extends \FOG\Base\FOGController
         if (empty($pass)) {
             return $user;
         }
+        $method = __METHOD__;
         /**
          * Server is not reachable. False, so that the caller keeps the
          * name it has.
          *
          * @return bool
          */
-        $method = __METHOD__;
         return $this->_walk(function ($server) use ($method, $user, $pass) {
             return $this->_displayNameAt($method, $server, $user, $pass);
         });
@@ -1339,8 +1340,8 @@ class LDAP extends \FOG\Base\FOGController
      * @param string $user   the username
      * @param string $pass   the password of the person
      *
-     * @return string|bool|null as getDisplayName(). null when the address
-     *                          gave no answer before the password was sent
+     * @return string|bool|null as getDisplayName(). null to go on to the
+     *                          next address
      */
     private function _displayNameAt($method, $server, $user, $pass)
     {
@@ -1419,7 +1420,7 @@ class LDAP extends \FOG\Base\FOGController
              */
             $bind = @$this->bind($bindDN, $bindPass);
             /**
-             * If we cannot bind return immediately
+             * If we cannot bind go on to the next address, or stop
              */
             if (!$bind) {
                 $code = $this->_bindResult();
@@ -1655,8 +1656,8 @@ class LDAP extends \FOG\Base\FOGController
      * @param string $user   the username to authenticate
      * @param string $pass   the password to authenticate with
      *
-     * @return array|bool|null as authLDAP(). null when the address gave no
-     *                         answer before the password was sent
+     * @return array|bool|null as authLDAP(). null to go on to the next
+     *                         address
      */
     private function _authAt($method, $server, $user, $pass)
     {
@@ -2080,11 +2081,12 @@ class LDAP extends \FOG\Base\FOGController
         }
         error_log(
             sprintf(
-                '%s %s() %s: %s',
+                '%s %s() %s: %s (%d)',
                 _('Plugin'),
                 __METHOD__,
                 _('The LDAP server did not answer'),
-                $server
+                $server,
+                $this->errno()
             )
         );
         @$this->unbind();
