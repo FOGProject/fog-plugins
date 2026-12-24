@@ -162,7 +162,7 @@ class LDAPRecycleBin extends \FOG\Base\Hook
         $live = array_merge($live, LDAPPastLink::locked([$userId]));
         foreach ($owned as $row) {
             if (!self::_find($row, $live)) {
-                LDAPPastLink::add($userId, $row);
+                LDAPPastLink::putBack($userId, $row);
             }
         }
     }

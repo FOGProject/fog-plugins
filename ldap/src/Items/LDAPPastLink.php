@@ -202,7 +202,7 @@ class LDAPPastLink extends \FOG\Base\FOGController
         );
     }
     /**
-     * Adds a past link from a saved row. Call it in a transaction, where a
+     * Puts a past link back from a saved row. Call it in a transaction, where a
      * failed query throws.
      *
      * @param int   $userId the FOG account
@@ -211,7 +211,7 @@ class LDAPPastLink extends \FOG\Base\FOGController
      *
      * @return void
      */
-    public static function add($userId, array $row)
+    public static function putBack($userId, array $row)
     {
         self::$DB->query(
             'INSERT INTO `ldapPastLink` (`plName`, `plUserID`, `plExternalID`, `plDomain`, `plCreatedTime`) '
