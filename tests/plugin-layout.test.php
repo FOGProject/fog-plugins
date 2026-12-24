@@ -54,7 +54,7 @@ $root = dirname(__DIR__);
 // the moment those filenames went away it matched nothing, printed
 // "ok: 0 plugin class file(s)" and exited 0 -- green, and testing nothing.
 const MIN_FILES = 150;
-const MIN_PLUGINS = 14;
+const MIN_PLUGINS = 12;
 
 const LEGACY_DIRS = [
     'class', 'pages', 'hooks', 'events', 'reports', 'tasks', 'reg-task',

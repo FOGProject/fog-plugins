@@ -54,9 +54,9 @@ $primary = [
     'LDAPGroups.lgID', 'LDAPServers.lsID', 'OIDCGroups.ogID',
     'OIDCProviders.opID', 'helloWorld.hwID',
     'ldapGroupRoleAssoc.lgraID', 'ldapGroupUserGroupAssoc.lgugID',
-    'ldapIdentity.liID', 'ldapPastLink.plID', 'ldapUserGrant.lugID', 'location.lID', 'locationAssoc.laID', 'ntfy.nID',
+    'ldapIdentity.liID', 'ldapPastLink.plID', 'ldapUserGrant.lugID', 'ntfy.nID',
     'oidcGroupRoleAssoc.ograID', 'oidcGroupUserGroupAssoc.ogugID',
-    'oidcIdentity.oiID', 'oidcUserGrant.ougID', 'ou.ouID', 'ouAssoc.oaID',
+    'oidcIdentity.oiID', 'oidcUserGrant.ougID',
     'directoryOUs.doID', 'directoryOUAssoc.doaID', 'directoryDomains.ddID',
     'pushbullet.pID', 'slack.sID', 'subnetgroup.sgID', 'windowsKeys.wkID',
     'windowsKeysAssoc.wkaID', 'wolbroadcast.wbID',
@@ -67,9 +67,6 @@ $primary = [
  * declared for each of these; the group name is the plugin's directory.
  */
 $classified = [
-    'locationAssoc.laLocationID', 'locationAssoc.laHostID',
-    'location.lStorageGroupID', 'location.lStorageNodeID',
-    'ouAssoc.oaOUID', 'ouAssoc.oaHostID',
     'directoryOUAssoc.doaOUID', 'directoryOUAssoc.doaHostID',
     'directoryOUs.doDomainID', 'directoryOUs.doGroupID',
     'windowsKeysAssoc.wkaImageID', 'windowsKeysAssoc.wkaKeyID',

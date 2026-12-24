@@ -1,10 +1,10 @@
 <?php
 /**
- * The location and ou plugins no longer push a value across a group.
+ * A value for many hosts is a mass edit, never a group push.
  *
- * Both shipped a second hook file -- AddLocationGroup, AddOUGroup -- whose
- * only job was to set one value on every member of a group. ADR 0038
- * decision 13 replaces them with a HOST_MASSEDIT_* contribution, and the
+ * The ou plugin, which Directory Groups is a port of, shipped a second hook
+ * file whose only job was to set one value on every member of a group. ADR
+ * 0038 decision 13 replaces it with a HOST_MASSEDIT_* contribution, and the
  * reason is not tidiness:
  *
  *   1. It was a COPY, not a grant. The hook read the membership at the
@@ -14,240 +14,217 @@
  *   2. It ALWAYS CLOBBERED. Every save ran a deletemass over every member
  *      before inserting, so there was no way to express "leave this host
  *      alone" -- the form had no such state to offer. Saving the tab to
- *      change one host's location wiped it from all of them.
+ *      change one host's value wiped it from all of them.
  *
- * They are not grants because a location and an OU are single-valued per
- * host: the write path has always been delete-then-insert-one. A grant is a
- * SET that several groups union into, and unioning two locations means
- * nothing.
+ * It is not a grant because an OU is single-valued per host. A grant is a SET
+ * that several groups union into, and unioning two OUs means nothing.
  *
  * WHAT THIS DRIVES:
  *
- *   1. Neither plugin ships a group hook again, and no hook writes an
- *      association across a group's membership. Re-adding one would restore
- *      both defects at once and would look, from the group page, exactly
- *      like the tab that used to be there.
- *   2. Each host hook registers BOTH mass-edit events. Registering only the
+ *   1. Directory Groups ships no group hook, and no hook writes an
+ *      association across a group's membership. Adding one would restore
+ *      both defects at once.
+ *   2. The host hook registers BOTH mass-edit events. Registering only the
  *      field event ships a control that renders, submits, and silently does
  *      nothing.
- *   3. 'leave' writes nothing at all -- not an empty delete, not a no-op
- *      insert. This is the whole point of the three-state model, and the one
- *      state the old hook could not express.
+ *   3. 'leave' writes nothing at all. This is the whole point of the
+ *      three-state model, and the one state the old hook could not express.
  *   4. 'set' with an id that does not exist THROWS. Treating it as a clear
  *      would strip the value off every selected host, which is the old
  *      clobber arriving by a new route.
- *   5. 'clear' deletes and inserts nothing.
- *   6. The value control is rendered empty and named `value[<key>]`, and no
- *      plugin draws its own action control -- a two-state field in a mass
- *      edit is the defect the design exists to prevent.
+ *   5. 'clear' removes the selected hosts and adds nothing.
+ *   6. The value control is rendered empty and named `value[<key>]`, and the
+ *      plugin draws no action control of its own -- a two-state field in a
+ *      mass edit is the defect the design exists to prevent.
  *
  * Usage: php tests/group-push-became-mass-edit.test.php
  * Exit status 0 = pass, 1 = fail.
  */
 
-$root = dirname(__DIR__);
-$fails = [];
-
-if (!function_exists('_')) {
+namespace FOG\Items {
     /**
-     * Stand-in for gettext.
-     *
-     * @param string $s the string
-     *
-     * @return string
+     * Records what a mass edit does to a core group's hosts.
      */
-    function _($s)
+    class Group
     {
-        return $s;
+        public static $calls = [];
+        private $_id;
+
+        public function __construct($id = 0)
+        {
+            $this->_id = (int)$id;
+        }
+        public function isValid()
+        {
+            return $this->_id > 0;
+        }
+        public function addHost($hostIDs)
+        {
+            self::$calls[] = ['add', $this->_id, $hostIDs];
+            return $this;
+        }
+        public function removeHost($hostIDs)
+        {
+            self::$calls[] = ['remove', $this->_id, $hostIDs];
+            return $this;
+        }
+        public function save()
+        {
+            return true;
+        }
     }
 }
 
-/**
- * Records a failure.
- *
- * @param string $why what went wrong
- *
- * @return void
- */
-function fail($why)
-{
-    global $fails;
-    $fails[] = $why;
-}
+namespace {
+    $root = dirname(__DIR__);
+    $fails = [];
 
-/**
- * Asserts a condition.
- *
- * @param string $label what is being checked
- * @param bool   $cond  the condition
- *
- * @return bool
- */
-function check($label, $cond)
-{
-    if (!$cond) {
-        fail($label);
+    if (!function_exists('_')) {
+        /**
+         * Stand-in for gettext.
+         *
+         * @param string $s the string
+         *
+         * @return string
+         */
+        function _($s)
+        {
+            return $s;
+        }
     }
 
-    return (bool)$cond;
-}
+    /**
+     * Asserts a condition.
+     *
+     * @param string $label what is being checked
+     * @param bool   $cond  the condition
+     *
+     * @return bool
+     */
+    function check($label, $cond)
+    {
+        global $fails;
+        if (!$cond) {
+            $fails[] = $label;
+        }
 
-require_once __DIR__ . '/stubs/fog-stubs.php';
-
-// ------------------------------------------------------- 1. the hooks are gone
-
-$gone = [
-    'location/src/Hooks/AddLocationGroup.php',
-    'ou/src/Hooks/AddOUGroup.php',
-    'location/js/fog.location.group.edit.js',
-    'ou/js/fog.ou.group.edit.js',
-];
-foreach ($gone as $rel) {
-    check(
-        "$rel is not shipped any more",
-        !file_exists($root . '/' . $rel)
-    );
-}
-
-// No hook anywhere may write an association over a group's membership again.
-// Both old hooks did it the same way: resolve the members, then deletemass.
-$hookFiles = [];
-foreach (glob($root . '/*/src/Hooks/*.php') as $file) {
-    $hookFiles[$file] = (string)file_get_contents($file);
-}
-foreach ($hookFiles as $file => $src) {
-    $code = preg_replace('#/\*.*?\*/#s', '', $src);
-    $code = (string)preg_replace('#//[^\n]*#', '', (string)$code);
-    $readsMembers = (
-        false !== strpos($code, "get('hosts')")
-        || false !== strpos($code, "'groupassociation'")
-    );
-    if (!$readsMembers) {
-        continue;
+        return (bool)$cond;
     }
-    check(
-        basename($file) . ' does not deletemass over a group membership',
-        false === strpos($code, 'deletemass')
-    );
-}
 
-// ------------------------------------------- 2. both events, on both plugins
+    require_once __DIR__ . '/stubs/fog-stubs.php';
 
-$cases = [
-    [
-        'file'  => 'location/src/Hooks/AddLocationHost.php',
-        'class' => 'FOG\Plugins\Location\Hooks\AddLocationHost',
-        'key'   => 'location',
-        'assoc' => 'locationassociation',
-        'col'   => 'locationID',
-    ],
-    [
-        'file'  => 'ou/src/Hooks/AddOUHost.php',
-        'class' => 'FOG\Plugins\OU\Hooks\AddOUHost',
-        'key'   => 'ou',
-        'assoc' => 'ouassociation',
-        'col'   => 'ouID',
-    ],
-    // directorygroups is not here: its hosts are a core group's members, so
-    // a set goes through Group::save(). tests/directorygroups-membership
-    // pins what that changes.
-];
+    // --------------------------------------------------- 1. no group push
 
-foreach ($cases as $case) {
-    require_once $root . '/' . $case['file'];
-    $hook = new $case['class']();
-    $key = $case['key'];
-
-    $events = [];
-    foreach ($hook->registered as $pair) {
-        $events[] = $pair[0];
+    foreach (
+        [
+            'directorygroups/src/Hooks/AddDirectoryGroupsGroup.php',
+            'directorygroups/js/fog.directorygroups.group.edit.js',
+        ] as $rel
+    ) {
+        check("$rel is not shipped", !file_exists($root . '/' . $rel));
     }
-    check(
-        "$key registers HOST_MASSEDIT_FIELDS",
-        in_array('HOST_MASSEDIT_FIELDS', $events, true)
-    );
-    check(
-        "$key registers HOST_MASSEDIT_APPLY",
-        in_array('HOST_MASSEDIT_APPLY', $events, true)
-    );
+
+    // No hook may write an association over a group's membership. The old hook
+    // did it this way: resolve the members, then deletemass.
+    foreach (glob($root . '/*/src/Hooks/*.php') as $file) {
+        $code = preg_replace('#/\*.*?\*/#s', '', (string)file_get_contents($file));
+        $code = (string)preg_replace('#//[^\n]*#', '', (string)$code);
+        if (false === strpos($code, "get('hosts')")
+            && false === strpos($code, "'groupassociation'")
+        ) {
+            continue;
+        }
+        check(
+            basename($file) . ' does not deletemass over a group membership',
+            false === strpos($code, 'deletemass')
+        );
+    }
+
+    // ----------------------------------------------------- 2. both events
+
+    require_once $root . '/directorygroups/src/Hooks/AddDirectoryGroupsHost.php';
+    $hook = new \FOG\Plugins\DirectoryGroups\Hooks\AddDirectoryGroupsHost();
+    $key = 'directorygroups';
+
+    $events = array_column($hook->registered, 0);
+    check('registers HOST_MASSEDIT_FIELDS', in_array('HOST_MASSEDIT_FIELDS', $events, true));
+    check('registers HOST_MASSEDIT_APPLY', in_array('HOST_MASSEDIT_APPLY', $events, true));
+
+    /**
+     * The membership queries of the hook. The selection is in core group 21.
+     */
+    $db = new class {
+        public $shared = ['n' => 0, 'd' => 0, 'v' => ''];
+        private $_sql = '';
+
+        public function query($sql, $data = [], $binds = [])
+        {
+            $this->_sql = $sql;
+            return $this;
+        }
+        public function fetch($type = '', $all = '')
+        {
+            return $this;
+        }
+        public function get($field = '')
+        {
+            if (false !== strpos($this->_sql, 'COUNT(DISTINCT')) {
+                return $this->shared[$field];
+            }
+            return [['g' => '21']];
+        }
+    };
+    \FOG\Base\Hook::$DB = $db;
 
     // ------------------------------------------------- 3. the field it offers
 
-    \FOG\Util\SharedHostValues::$rows = [
-        $key => ['uniform' => false, 'value' => ''],
-    ];
-    $fields = [];
     $hostIDs = [1, 2, 3];
-    $args = ['fields' => &$fields, 'hostIDs' => &$hostIDs];
-    $hook->massEditFields($args);
+    $render = static function () use ($hook, &$hostIDs) {
+        $fields = [];
+        $args = ['fields' => &$fields, 'hostIDs' => &$hostIDs];
+        $hook->massEditFields($args);
+        return $fields;
+    };
 
-    if (check("$key contributes a field", isset($fields[$key]))) {
-        $field = $fields[$key];
-        check(
-            "$key names its control value[$key]",
-            false !== strpos((string)$field['input'], 'name="value[' . $key . ']"')
-        );
-        check(
-            "$key reports a mixed selection as (varies)",
-            '(varies)' === $field['hint']
-        );
-        // Core draws the action control. A plugin drawing its own could ship
-        // a two-state field, which is the defect this design prevents.
-        check(
-            "$key does not draw its own action control",
-            false === strpos((string)$field['input'], 'action[')
-        );
-        // Rendered empty: there is no honest value when the selection differs.
-        check(
-            "$key renders its control with no value preselected",
-            false === strpos((string)$field['input'], 'selected')
-        );
+    // SharedHostValues::hint() of the stub reads the info that the hook made.
+    $fields = $render();
+    if (check('contributes a field', isset($fields[$key]))) {
+        $input = (string)$fields[$key]['input'];
+        check("names its control value[$key]", false !== strpos($input, 'name="value[' . $key . ']"'));
+        check('reports a mixed selection as (varies)', '(varies)' === $fields[$key]['hint']);
+        check('does not draw its own action control', false === strpos($input, 'action['));
+        check('renders its control with no value preselected', false === strpos($input, 'selected'));
     }
 
     // A uniform selection reports the NAME, not the raw id.
-    \FOG\Util\SharedHostValues::$rows = [
-        $key => ['uniform' => true, 'value' => '7'],
-    ];
-    $fields = [];
-    $args = ['fields' => &$fields, 'hostIDs' => &$hostIDs];
-    $hook->massEditFields($args);
+    $db->shared = ['n' => 3, 'd' => 1, 'v' => '7'];
+    $fields = $render();
     check(
-        "$key reports a uniform selection by name rather than by id",
+        'reports a uniform selection by name rather than by id',
         isset($fields[$key]) && 'StubName' === $fields[$key]['hint']
     );
 
     // ------------------------------------------------------- 4. applying it
 
     /**
-     * Runs one apply and returns what it wrote.
+     * Runs one apply and returns what it did to the core groups.
      *
-     * @param object $hook   the hook
-     * @param string $key    the field key
-     * @param array  $action the resolved instruction
-     *
-     * @return array [deletes, batches, threw]
+     * @return array [calls, threw]
      */
-    $apply = function ($hook, $key, $action) {
-        \FOG\Router\Route::$deleted = [];
-        $manager = new \FOG\Base\StubItem();
+    $apply = static function (array $action, array $hostIDs = [1, 2, 3], $missing = false) use ($hook, $key) {
+        \FOG\Items\Group::$calls = [];
         \FOG\Base\Hook::$classes = [
-            'LocationAssociationManager' => $manager,
-            'OUAssociationManager' => $manager,
-            'DirectoryGroupsAssociationManager' => $manager,
-        ];
-        if (isset($action['invalid'])) {
-            \FOG\Base\Hook::$classes['Location'] = function ($id) {
-                $item = new \FOG\Base\StubItem($id);
-                $item->valid = false;
-
+            'DirectoryGroups' => static function ($id) use ($missing) {
+                $item = new class ($id) extends \FOG\Base\StubItem {
+                    public function get($field)
+                    {
+                        return 'groupID' === $field ? 11 : parent::get($field);
+                    }
+                };
+                $item->valid = !$missing;
                 return $item;
-            };
-            \FOG\Base\Hook::$classes['OU'] =
-                \FOG\Base\Hook::$classes['Location'];
-            \FOG\Base\Hook::$classes['DirectoryGroups'] =
-                \FOG\Base\Hook::$classes['Location'];
-        }
-        $hostIDs = [1, 2, 3];
+            },
+        ];
         $actions = [$key => $action];
         $args = ['hostIDs' => &$hostIDs, 'actions' => &$actions];
         $threw = false;
@@ -258,95 +235,40 @@ foreach ($cases as $case) {
         }
         \FOG\Base\Hook::$classes = [];
 
-        return [\FOG\Router\Route::$deleted, $manager->batches, $threw];
+        return [\FOG\Items\Group::$calls, $threw];
     };
 
     // 'leave' writes NOTHING. The state the old hook could not express.
-    list($deleted, $batches, $threw) = $apply(
-        $hook,
-        $key,
-        ['action' => 'leave', 'value' => '']
-    );
-    check("$key leave deletes nothing", 0 === count($deleted));
-    check("$key leave inserts nothing", 0 === count($batches));
-    check("$key leave does not throw", !$threw);
+    list($calls, $threw) = $apply(['action' => 'leave', 'value' => '']);
+    check('leave writes nothing', [] === $calls && !$threw);
 
-    // 'set' replaces: one delete over the selection, one row per host.
-    list($deleted, $batches, $threw) = $apply(
-        $hook,
-        $key,
-        ['action' => 'set', 'value' => '5']
+    list($calls, $threw) = $apply(['action' => 'set', 'value' => '5']);
+    check(
+        'set adds the selection to the core group of the OU',
+        [['add', 11, [1, 2, 3]]] === $calls && !$threw
     );
-    check("$key set does not throw", !$threw);
-    if (check("$key set deletes once", 1 === count($deleted))) {
-        check(
-            "$key set deletes from " . $case['assoc'],
-            $case['assoc'] === $deleted[0][0]
-        );
-        check(
-            "$key set scopes the delete to the selection",
-            isset($deleted[0][1]['hostID'])
-            && [1, 2, 3] === $deleted[0][1]['hostID']
-        );
-    }
-    if (check("$key set inserts once", 1 === count($batches))) {
-        check(
-            "$key set names hostID and " . $case['col'],
-            ['hostID', $case['col']] === $batches[0][0]
-        );
-        check(
-            "$key set writes one row per selected host",
-            3 === count($batches[0][1])
-            && [1, 5] === $batches[0][1][0]
-        );
-    }
 
     // 'set' naming something that does not exist THROWS. Falling through to
-    // the delete would clear the value on every selected host.
-    list($deleted, $batches, $threw) = $apply(
-        $hook,
-        $key,
-        ['action' => 'set', 'value' => '99', 'invalid' => true]
-    );
-    check("$key set of a missing record throws", $threw);
-    check(
-        "$key set of a missing record deletes nothing",
-        0 === count($deleted)
-    );
-    check(
-        "$key set of a missing record inserts nothing",
-        0 === count($batches)
-    );
+    // the remove would clear the value on every selected host.
+    list($calls, $threw) = $apply(['action' => 'set', 'value' => '99'], [1, 2, 3], true);
+    check('set of a missing record throws', $threw);
+    check('set of a missing record writes nothing', [] === $calls);
 
-    // 'clear' deletes and inserts nothing.
-    list($deleted, $batches, $threw) = $apply(
-        $hook,
-        $key,
-        ['action' => 'clear', 'value' => '']
-    );
-    check("$key clear does not throw", !$threw);
-    check("$key clear deletes once", 1 === count($deleted));
-    check("$key clear inserts nothing", 0 === count($batches));
+    list($calls, $threw) = $apply(['action' => 'clear', 'value' => '']);
+    check('clear removes the selection and adds nothing', [['remove', 21, [1, 2, 3]]] === $calls && !$threw);
 
-    // An empty selection is not an instruction to delete everything.
-    \FOG\Router\Route::$deleted = [];
-    $none = [];
-    $actions = [$key => ['action' => 'set', 'value' => '5']];
-    $args = ['hostIDs' => &$none, 'actions' => &$actions];
-    $hook->massEditApply($args);
-    check(
-        "$key writes nothing when the selection is empty",
-        0 === count(\FOG\Router\Route::$deleted)
-    );
-}
+    // An empty selection is not an instruction to change every host.
+    list($calls, $threw) = $apply(['action' => 'set', 'value' => '5'], []);
+    check('writes nothing when the selection is empty', [] === $calls);
 
-if (count($fails)) {
-    echo "FAIL (" . count($fails) . "):\n";
-    foreach ($fails as $why) {
-        echo "  - $why\n";
+    if (count($fails)) {
+        echo 'FAIL (' . count($fails) . "):\n";
+        foreach ($fails as $why) {
+            echo "  - $why\n";
+        }
+        exit(1);
     }
-    exit(1);
-}
 
-echo "ok  group push became mass edit\n";
-exit(0);
+    echo "ok  group push became mass edit\n";
+    exit(0);
+}

@@ -52,8 +52,6 @@ $checks = 0;
  * ADD A ROW HERE IN THE SAME COMMIT THAT LANDS A PLUGIN'S STEP.
  */
 $expected = [
-    'location' => 'location/src/Managers/LocationManager.php',
-    'ou' => 'ou/src/Managers/OUManager.php',
     'directorygroups' => 'directorygroups/src/Managers/DirectoryGroupsManager.php',
     'windowskey' => 'windowskey/src/Managers/WindowsKeyManager.php',
     'ldap' => 'ldap/src/Managers/LDAPManager.php',
@@ -141,47 +139,19 @@ foreach ($expected as $plugin => $relative) {
 }
 
 /*
- * location.lStorageNodeID has to be nullable, and a fresh install has to
- * build it that way.
+ * directoryOUs.doDomainID has to be nullable on a fresh install.
  *
- * The column is a tri-state -- Location::getStorageNode() returns the named
- * node when it is truthy and falls through to the storage group's optimal
- * node when it is not -- and it spelled "no node" as 0. A foreign key
- * accepts NULL for "no reference" and nothing else, so a constraint over a
- * column still holding 0 demands a storage node with ngmID = 0 and refuses
- * every location that has not pinned one.
+ * An OU can belong to no domain. A foreign key accepts NULL for "no
+ * reference" and nothing else, so a NOT NULL column would refuse that OU.
  *
- * schema() step 4 converts an existing install. This checks the OTHER half:
- * createSql() builds the column nullable, so a fresh install does not have
- * to be migrated the moment it is created. The two are easy to separate --
- * step 4 alone passes every upgrade test and fails only on a brand new
- * server.
+ * createSql() is read rather than grepped. createTableSql() takes parallel
+ * arrays -- fields, types, nulls, defaults -- and renders NOT NULL for a
+ * `nulls` entry that is `=== false`. So the check is positional: find
+ * doDomainID's index in the field list and require the matching nulls entry
+ * to be true. A grep for "true" anywhere in the method would pass on the
+ * `$exists` argument.
  */
-$src = fkStrip($root . '/location/src/Managers/LocationManager.php');
-$tight = preg_replace('/\s+/', '', $src);
-$checks++;
-if (strpos($tight, "MODIFYCOLUMN`lStorageNodeID`") === false
-    || strpos($tight, 'NULLDEFAULTNULL') === false
-) {
-    $failures[] = 'location: schema() does not make lStorageNodeID nullable;'
-        . ' a foreign key cannot accept its 0 sentinel';
-}
-$checks++;
-if (strpos($tight, "SET`lStorageNodeID`=NULL") === false) {
-    $failures[] = 'location: schema() does not convert lStorageNodeID = 0 to'
-        . ' NULL, so existing rows still name a storage node that does not'
-        . ' exist';
-}
-
-/*
- * The fresh-install half, read out of createSql() rather than grepped for.
- *
- * createTableSql() takes parallel arrays -- fields, types, nulls, defaults --
- * and renders NOT NULL for a `nulls` entry that is `=== false`. So the check
- * is positional: find lStorageNodeID's index in the field list and require
- * the matching nulls entry to be true. A grep for "true" anywhere in the
- * method would pass on the `$exists` argument.
- */
+$src = fkStrip($root . '/directorygroups/src/Managers/DirectoryGroupsManager.php');
 $body = '';
 $at = strpos($src, 'function createSql(');
 if (false !== $at) {
@@ -202,14 +172,14 @@ if (false !== $at) {
 }
 $checks++;
 if (!preg_match_all('/\[([^\[\]]*)\]/s', $body, $m)) {
-    $failures[] = 'location: could not read createSql()\'s argument arrays';
+    $failures[] = 'directorygroups: could not read createSql()\'s argument arrays';
 } else {
     $fields = null;
     $nulls = null;
     foreach ($m[1] as $group) {
         $items = array_map('trim', explode(',', $group));
         $items = array_values(array_filter($items, 'strlen'));
-        if (null === $fields && in_array("'lStorageNodeID'", $items, true)) {
+        if (null === $fields && in_array("'doDomainID'", $items, true)) {
             $fields = $items;
             continue;
         }
@@ -229,13 +199,13 @@ if (!preg_match_all('/\[([^\[\]]*)\]/s', $body, $m)) {
     }
     $index = null === $fields
         ? false
-        : array_search("'lStorageNodeID'", $fields, true);
+        : array_search("'doDomainID'", $fields, true);
     if (false === $index || null === $nulls) {
-        $failures[] = 'location: could not locate lStorageNodeID in'
+        $failures[] = 'directorygroups: could not locate doDomainID in'
             . ' createSql()\'s field and nulls arrays';
     } elseif (($nulls[$index] ?? '') !== 'true') {
-        $failures[] = 'location: createSql() builds lStorageNodeID NOT NULL,'
-            . ' so a fresh install cannot take its foreign key';
+        $failures[] = 'directorygroups: createSql() builds doDomainID NOT NULL,'
+            . ' so an OU with no domain cannot be stored';
     }
 }
 

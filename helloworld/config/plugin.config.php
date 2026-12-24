@@ -46,6 +46,6 @@ $fog_plugin['fog_min'] = '1.6.0';
 // Other plugins that must be installed and active before this one can be.
 // Names are directory names. Plugins turned on in the same batch count as
 // satisfying each other, so ordering in the UI doesn't matter.
-// $fog_plugin['requires'] = ['location'];
+// $fog_plugin['requires'] = ['ldap'];
 $fog_plugin['author'] = 'FOG Project';
 $fog_plugin['homepage'] = 'https://fogproject.org';

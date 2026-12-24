@@ -18,37 +18,6 @@
  * Exit status 0 = pass, 1 = fail.
  */
 
-namespace FOG\Managers {
-    // Both storage lists, with core's buildSelectBox() signature.
-    class StorageGroupManager
-    {
-        public function buildSelectBox(
-            $matchID = '',
-            $elementName = '',
-            $orderBy = 'name',
-            $filter = '',
-            $template = false,
-            $useKey = 'id',
-            $elementId = '',
-            $extra = ''
-        ) {
-            return '<select class="form-control" name="storagegroup" id="storagegroup"' . $extra . '>'
-                . '<option value="">- Please select an option -</option><option value="1"'
-                . (1 == $matchID ? ' selected' : '') . '>default</option></select>';
-        }
-    }
-
-    class StorageNodeManager
-    {
-        public function buildSelectBox($matchID = '')
-        {
-            return '<select class="form-control" name="storagenode" id="storagenode">'
-                . '<option value="">- Please select an option -</option><option value="2"'
-                . (2 == $matchID ? ' selected' : '') . '>node</option></select>';
-        }
-    }
-}
-
 namespace {
     $root = dirname(__DIR__);
 
@@ -122,14 +91,6 @@ namespace {
         require $root . '/oidc/src/Items/OIDC.php';
         require $root . '/oidc/src/Pages/OIDCManagement.php';
         require $root . '/directorygroups/src/Pages/DirectoryDomainManagement.php';
-        if ('core' === $mode) {
-            // Core finds an installed plugin's model by itself. Here the
-            // manager needs the short name.
-            require $root . '/location/src/Items/Location.php';
-            class_alias('FOG\Plugins\Location\Items\Location', 'Location');
-        }
-        require $root . '/location/src/Managers/LocationManager.php';
-        require $root . '/location/src/Pages/LocationManagement.php';
 
         $page = static function ($class, array $stored) {
             $page = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
@@ -172,7 +133,6 @@ namespace {
         $ldap = 'FOG\Plugins\LDAP\Pages\LDAPManagement';
         $oidc = 'FOG\Plugins\OIDC\Pages\OIDCManagement';
         $domain = 'FOG\Plugins\DirectoryGroups\Pages\DirectoryDomainManagement';
-        $location = 'FOG\Plugins\Location\Pages\LocationManagement';
         $server = [
             'id' => 1, 'name' => 'dc', 'address' => 'dc.example', 'port' => 636,
             'searchDN' => 'dc=example', 'isLdaps' => 1, 'useGroupMatch' => 1,
@@ -199,9 +159,7 @@ namespace {
             'oidc-edit-on' => $call($page($oidc, ['id' => 1, 'name' => 'idp', 'enabled' => '1', 'singleLogout' => '1', 'autoRedirect' => '1']), 'oidcGeneral'),
             'domain-add' => $call($page($domain, []), '_fields', [], false),
             'domain-edit' => $call($page($domain, $domainRow), 'directorydomainGeneral'),
-            'domain-edit-passwords' => $call($page($domain, ['bindPwd' => 'secret', 'joinPwd' => 'secret'] + $domainRow), 'directorydomainGeneral'),
-            'location-add' => $call($page($location, []), '_addFields'),
-            'location-edit' => $call($page($location, ['id' => 1, 'name' => 'site', 'storagegroupID' => 1, 'storagenodeID' => 2]), 'locationGeneral')
+            'domain-edit-passwords' => $call($page($domain, ['bindPwd' => 'secret', 'joinPwd' => 'secret'] + $domainRow), 'directorydomainGeneral')
         ];
     }
 
@@ -304,9 +262,6 @@ namespace {
         'bindPwd' => ['show' => $bind],
         'joinUser' => ['require' => ['joinPwd' => $set]]
     ];
-    $locationRules = [
-        'storagegroup' => ['show' => ['storagenode' => ['']], 'require' => ['storagenode' => ['']]]
-    ];
     $noRealmRules = $ldapRules;
     unset($noRealmRules['kerberosRealms']['require']);
     $noBindRules = $ldapRules;
@@ -322,9 +277,7 @@ namespace {
         'oidc-edit-on' => $oidcRules,
         'domain-add' => $domainRules,
         'domain-edit' => $domainRules,
-        'domain-edit-passwords' => $domainRules,
-        'location-add' => $locationRules,
-        'location-edit' => $locationRules
+        'domain-edit-passwords' => $domainRules
     ];
     $sorted = static function (array $rules) {
         ksort($rules);
