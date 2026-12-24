@@ -101,7 +101,9 @@ namespace {
                 unset($arguments);
                 $n++;
                 $wanted = $key ? [$first, $clash, $clash ? 1 : 0] : [$old, false, $oldLines];
-                if ($wanted !== [$redirect, $conflict, count($log)]) {
+                // The log says what happens: only a core with the key redirects nobody.
+                $says = $key ? 'FOG redirects nobody' : 'leaving the first one in place';
+                if ($wanted !== [$redirect, $conflict, count($log)] || ($log && false === strpos($log[0], $says))) {
                     $fails++;
                     echo "FAIL: $label wants it, order " . implode(' ', $order) . ($key ? ', with' : ', without')
                         . ' the key: ' . json_encode([$redirect, $conflict, $log]) . "\n";

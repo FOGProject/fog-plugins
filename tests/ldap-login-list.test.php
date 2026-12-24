@@ -17,7 +17,9 @@
 require __DIR__ . '/stubs/ldap-sign-in.php';
 require dirname(__DIR__) . '/ldap/src/Util/LDAPKerberos.php';
 require dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPLoginList.php';
+require dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPKerberos.php';
 
+use FOG\Plugins\LDAP\Hooks\AddLDAPKerberos;
 use FOG\Plugins\LDAP\Hooks\AddLDAPLoginList;
 
 $fails = 0;
@@ -30,7 +32,8 @@ $check = static function ($label, $ok) use (&$fails, &$n) {
     }
 };
 new AddLDAPLoginList();
-$check('the plugin listens to two events', ['LOGIN_PAGE_DOMAINS', 'NEEDSTOBECHECKBOX'] === array_keys($listeners));
+$check('the hook listens to one event', ['LOGIN_PAGE_DOMAINS'] === array_keys($listeners));
+new AddLDAPKerberos();
 $boxes = ['FOG_API_ENABLED' => true];
 $listeners['NEEDSTOBECHECKBOX'][0](['needstobecheckbox' => &$boxes]);
 $check('FOG Settings shows the on/off setting as a switch', [

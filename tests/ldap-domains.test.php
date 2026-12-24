@@ -208,7 +208,7 @@ namespace {
     $servers[1]['passwords']['uid=kim,dc=x'] = 'other';
     $check('a chosen domain, the only server, a wrong password', 'refused' === $signIn('kim', 'example1') && [] === TableUser::$rows);
     $given($pair);
-    $check('a chosen domain that no server has','refused' === $signIn('kim', 'example3') && [] === $asked() && $log('chosen domain'));
+    $check('a chosen domain that no server has', 'refused' === $signIn('kim', 'example3') && [] === $asked() && $log('chosen domain'));
     $given([1 => $dc(1, null, ['kim' => $one])]);
     $check('a chosen domain when no server has one', 'refused' === $signIn('kim', 'example1') && [] === $asked());
     $given([2 => $pair[2]]);

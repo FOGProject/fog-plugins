@@ -269,7 +269,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 $labelClass,
                 'domain',
                 _('Domain')
-            ) => '<p class="form-control-plaintext mb-0" id="domain">' . \Initiator::e($text) . '</p>'
+            ) => '<output class="form-control-plaintext" id="domain">' . \Initiator::e($text) . '</output>'
             . ('' === $domain ? '<div class="alert alert-info mt-2 mb-0">' . \Initiator::e(self::_domainEffect()) . '</div>' : '')
         ];
     }

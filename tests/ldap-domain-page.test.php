@@ -232,14 +232,14 @@ namespace {
             $check("$form " . ($has ? 'has' : 'has not') . ' the domain', $has === (false !== strpos($html, 'id="domain"')));
             $check("$form has no input for it", false === strpos($html, 'name="domain"'));
             $says = $id ? 'example.org' : 'FOG sets the domain from the search base when you save.';
-            $check("$form shows the stored domain, or who sets it", $has === (false !== strpos($html, 'id="domain">' . $says . '</p>')));
+            $check("$form shows the stored domain, or who sets it", $has === (false !== strpos($html, 'id="domain">' . $says . '</output>')) && $has === (false !== strpos($html, 'for="domain"')));
         }
     }
     FOGController::$stored[LDAP::class][1]['domain'] = '<b>';
     DomainPageDb::$column = true;
     $reset();
     $page->obj = new LDAP(1);
-    $check('the domain is escaped', false !== strpos($shown('ldapGeneral'), 'id="domain">&lt;b&gt;</p>'));
+    $check('the domain is escaped', false !== strpos($shown('ldapGeneral'), 'id="domain">&lt;b&gt;</output>'));
     DomainPageDb::$column = true;
     $reset();
     $text = 'Nobody can sign in through these LDAP servers, because they have no domain and other servers do: old &lt;one&gt;, new.';

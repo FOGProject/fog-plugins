@@ -62,8 +62,20 @@ class AddLDAPKerberos extends \FOG\Base\Hook
             ['API_PLUGIN_ROUTES', 'routes'],
             ['LOGIN_PAGE_PROVIDERS', 'loginButtons'],
             ['LOGIN_PAGE_REDIRECT', 'loginRedirect'],
-            ['USER_LOGGING_OUT', 'logout']
+            ['USER_LOGGING_OUT', 'logout'],
+            ['NEEDSTOBECHECKBOX', 'addCheckbox']
         ]);
+    }
+    /**
+     * FOG Settings shows the setting of the redirect as a switch.
+     *
+     * @param mixed $arguments the settings to add to
+     *
+     * @return void
+     */
+    public function addCheckbox($arguments)
+    {
+        $arguments['needstobecheckbox'][LDAPKerberos::REDIRECT_SETTING] = true;
     }
     /**
      * Declares the sign-in endpoint.
@@ -125,12 +137,13 @@ class AddLDAPKerberos extends \FOG\Base\Hook
             return;
         }
         if ('' !== (string)$arguments['redirect']) {
+            $conflict = array_key_exists('conflict', $arguments);
             error_log(
                 'FOG LDAP Kerberos: another provider already redirects the'
-                . ' login page, and two providers want the redirect; leaving'
-                . ' the first one in place'
+                . ' login page, and two providers want the redirect; '
+                . ($conflict ? 'FOG redirects nobody' : 'leaving the first one in place')
             );
-            if (array_key_exists('conflict', $arguments)) {
+            if ($conflict) {
                 $arguments['conflict'] = true;
             }
             return;

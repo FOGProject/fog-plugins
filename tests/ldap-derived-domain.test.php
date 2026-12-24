@@ -387,7 +387,7 @@ namespace {
     ) {
         $given([1 => [$old, $domain], 2 => ['dc=b', 'b']]);
         $why = $change(1, $new);
-        $check("$label: " . json_encode([$domains(), $servers[1]['row']['searchDN'], $why]),'' === $why && [1 => $wanted, 2 => 'b'] === $domains() && strtolower($new) === $servers[1]['row']['searchDN']);
+        $check("$label: " . json_encode([$domains(), $servers[1]['row']['searchDN'], $why]), '' === $why && [1 => $wanted, 2 => 'b'] === $domains() && strtolower($new) === $servers[1]['row']['searchDN']);
         $check("$label: the answer", ($domain === $wanted ? '' : "FOG set the domain of these LDAP servers: server1 ($wanted).") === $notes());
     }
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b']]);

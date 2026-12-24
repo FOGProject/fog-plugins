@@ -725,7 +725,7 @@ class LDAP extends \FOG\Base\FOGController
      */
     public static function domains($lock = false)
     {
-        return array_filter(array_column(self::_domainRows($lock), 'domain', 'id'), 'strlen');
+        return self::_withDomain(self::_domainRows($lock));
     }
     /**
      * The domains for the list on the Directory sign-in page.
@@ -740,7 +740,7 @@ class LDAP extends \FOG\Base\FOGController
     public static function listedDomains()
     {
         $rows = self::_domainRows();
-        $domains = array_filter(array_column($rows, 'domain', 'id'), 'strlen');
+        $domains = self::_withDomain($rows);
         return 1 === count($domains) && count($rows) > 1 ? [] : $domains;
     }
     /**
@@ -753,7 +753,7 @@ class LDAP extends \FOG\Base\FOGController
     public static function leftOut()
     {
         $rows = self::_domainRows();
-        return count(array_filter(array_column($rows, 'domain'), 'strlen')) < 2
+        return count(self::_withDomain($rows)) < 2
             ? []
             : array_column(self::_withoutDomain($rows), 'name');
     }
@@ -789,6 +789,17 @@ class LDAP extends \FOG\Base\FOGController
         return array_map(static function ($row) {
             return ['id' => (int)$row['id'], 'domain' => strtolower(trim((string)$row['domain']))] + $row;
         }, $rows);
+    }
+    /**
+     * The domains of the servers that have one.
+     *
+     * @param array $rows rows of _domainRows()
+     *
+     * @return array the domains, by server id
+     */
+    private static function _withDomain(array $rows)
+    {
+        return array_filter(array_column($rows, 'domain', 'id'), 'strlen');
     }
     /**
      * The servers that have no domain.
@@ -942,7 +953,7 @@ class LDAP extends \FOG\Base\FOGController
     private static function _giveDomains($new = 0)
     {
         $rows = self::_domainRows(true);
-        $before = array_filter(array_column($rows, 'domain', 'id'), 'strlen');
+        $before = self::_withDomain($rows);
         $have = array_filter($rows, static function ($row) {
             return '' !== $row['domain'];
         });

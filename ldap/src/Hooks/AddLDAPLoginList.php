@@ -1,6 +1,6 @@
 <?php
 /**
- * Gives the domains of the LDAP servers to the sign-in form.
+ * Gives the domains of the LDAP servers to the Directory sign-in page.
  *
  * PHP version 7.4+
  *
@@ -14,10 +14,9 @@
 namespace FOG\Plugins\LDAP\Hooks;
 
 use FOG\Plugins\LDAP\Items\LDAP;
-use FOG\Plugins\LDAP\Util\LDAPKerberos;
 
 /**
- * Gives the domains of the LDAP servers to the sign-in form.
+ * Gives the domains of the LDAP servers to the Directory sign-in page.
  *
  * @category AddLDAPLoginList
  * @package  FOGProject
@@ -38,7 +37,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
      *
      * @var string
      */
-    public $description = 'Add the list of domains to the sign-in form.';
+    public $description = 'Add the domains to the Directory sign-in page.';
     /**
      * For posterity.
      *
@@ -61,20 +60,8 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         parent::__construct();
         // FOG 1.8 never fires this event, so nothing changes there.
         $this->registerInstalled([
-            ['LOGIN_PAGE_DOMAINS', 'loginDomains'],
-            ['NEEDSTOBECHECKBOX', 'addCheckbox']
+            ['LOGIN_PAGE_DOMAINS', 'loginDomains']
         ]);
-    }
-    /**
-     * FOG Settings shows the plugin's on/off setting as a switch.
-     *
-     * @param mixed $arguments the settings to add to
-     *
-     * @return void
-     */
-    public function addCheckbox($arguments)
-    {
-        $arguments['needstobecheckbox'][LDAPKerberos::REDIRECT_SETTING] = true;
     }
     /**
      * Adds the stored domains. One is enough when it is the only server.
@@ -90,7 +77,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         try {
             $domains = LDAP::listedDomains();
         } catch (\Exception $e) {
-            error_log('FOG LDAP: no list of domains on the sign-in form: ' . $e->getMessage());
+            error_log('FOG LDAP: no list of domains for the Directory sign-in page: ' . $e->getMessage());
             return;
         }
         foreach ($domains as $domain) {

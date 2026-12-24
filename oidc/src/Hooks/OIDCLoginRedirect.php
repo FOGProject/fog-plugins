@@ -104,8 +104,7 @@ class OIDCLoginRedirect extends \FOG\Base\Hook
         ) {
             error_log(
                 'FOG OIDC: another provider already redirects the login page,'
-                . ' and two providers want the redirect; leaving the first one'
-                . ' in place'
+                . ' and two providers want the redirect; FOG redirects nobody'
             );
             $arguments['conflict'] = true;
             return;
