@@ -111,9 +111,9 @@ half-failed upgrade could remove, the wrong home for it. Site moved into
 converts the rules of an active Capone. FOG 1.8 pins a release that still has it: v1.6.49 or older.
 
 `location` and `ou` are gone too ([fogproject#3688](https://github.com/FOGProject/fogproject/issues/3688)).
-FOG 1.9 replaces `location` with sites, and `ou` with the host's own Organizational Unit field or
-Directory Groups, and its upgrade converts the data of an active plugin. FOG 1.8 pins a release that
-still has them: v1.6.49 or older.
+FOG 1.9 replaces `location` with sites. It replaces `ou` with the Organizational Unit field of the
+host, or with Directory Groups. The upgrade converts the data of an active plugin. FOG 1.8 pins a
+release that still has them: v1.6.49 or older.
 
 ## Writing a plugin
 

@@ -488,8 +488,8 @@ namespace FOG\Base {
      * Hook::getClass() above answers a name from that registry, and for a
      * long time that was the only way a plugin reached a collaborator -- so a
      * test could write `Hook::$classes['DirectoryGroupsManager'] =
-     * $manager` and then assert on $manager->batches, because the plugin was
-     * handed that very object.
+     * $manager` and then read what the plugin did to $manager, because the
+     * plugin was handed that very object.
      *
      * Plugins now write `new \FOG\Plugins\DirectoryGroups\Managers\
      * DirectoryGroupsManager()` (fogproject ADR 0043), which PHP resolves
@@ -753,21 +753,6 @@ namespace FOG\Util {
      */
     class SharedHostValues
     {
-        /**
-         * What forHostRows() returns, keyed by friendly key.
-         *
-         * @var array
-         */
-        public static $rows = [];
-        /**
-         * Returns the fixture.
-         *
-         * @return array
-         */
-        public static function forHostRows(...$args)
-        {
-            return self::$rows;
-        }
         /**
          * Renders the info as text a test can assert on.
          *

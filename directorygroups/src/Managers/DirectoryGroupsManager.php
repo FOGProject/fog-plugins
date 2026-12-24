@@ -287,12 +287,13 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
      *   nothing an admin entered there is lost. FOG 1.9 removes the ou plugin
      *   and keeps its `ou` and `ouAssoc` tables for this.
      *
-     * A link is imported only when the host's Organizational Unit is empty or
-     * is the DN of that OU. The FOG 1.9 upgrade copies the OU onto the host,
-     * so the host value is the current one and `ouAssoc` is an old copy. A
-     * link to another OU would put the old DN back on the host, and that can
-     * move the computer in the directory. Such a host keeps its value and
-     * stays unlinked. Its OU is still imported as a group.
+     * A link is imported only when the host's Organizational Unit is the DN
+     * of that OU. The FOG 1.9 upgrade copies the OU onto the host, so the host
+     * value is the current one and `ouAssoc` is an old copy. A link to another
+     * OU would put the old DN back on the host, and that can move the computer
+     * in the directory. An empty value counts as another one: an admin cleared
+     * it. Such a host keeps its value and stays unlinked. Its OU is still
+     * imported as a group.
      *
      * Idempotent. The domain is seeded only into an empty table, and the ou
      * rows keep their ids, so INSERT IGNORE skips what a previous run copied.
@@ -322,8 +323,8 @@ class DirectoryGroupsManager extends \FOG\Base\FOGManagerController
             . ' SELECT `oa`.`oaID`, `oa`.`oaOUID`, `oa`.`oaHostID` FROM `ouAssoc` `oa`'
             . ' JOIN `directoryOUs` `d` ON `d`.`doID` = `oa`.`oaOUID`'
             . ' JOIN `hosts` `h` ON `h`.`hostID` = `oa`.`oaHostID`'
-            . ' WHERE TRIM(COALESCE(`h`.`hostADOU`, \'\')) = \'\''
-            . ' OR ' . sprintf($dn, '`h`.`hostADOU`') . ' = ' . sprintf($dn, '`d`.`doDN`')
+            . ' WHERE TRIM(`d`.`doDN`) <> \'\''
+            . ' AND ' . sprintf($dn, '`h`.`hostADOU`') . ' = ' . sprintf($dn, '`d`.`doDN`')
         ];
         foreach ($statements as $sql) {
             if (false !== self::$DB->query($sql)->error) {

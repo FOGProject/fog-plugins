@@ -4,9 +4,9 @@
  *
  * The FOG 1.9 upgrade copies the OU of each host onto the host and keeps the
  * `ou` and `ouAssoc` tables. An admin can change the OU after that. So the
- * install imports a link only when the host's OU is empty or is the DN of that
- * OU. Without that rule the install writes the old DN back, and the computer
- * can be moved in the directory.
+ * install imports a link only when the host's OU is the DN of that OU. Without
+ * that rule the install writes the old DN back, and the computer can be moved
+ * in the directory. An empty OU stays empty: an admin cleared it.
  *
  * The rule is SQL, so the cases need a real server. They run migrate() and
  * then moveToCoreGroups(), as the install does. They run twice: with the
@@ -174,11 +174,13 @@ namespace {
             // The import writes the OU's own spelling on a host it links.
             2 => ['  ou=sales,dc=LAB,dc=local ', [1], $sales, [1]],
             3 => [$newer, [1], $newer, []],
-            4 => [null, [1], $sales, [1]],
-            5 => ['   ', [1], $sales, [1]],
+            4 => [null, [1], null, []],
+            5 => ['   ', [1], '   ', []],
             // Several links: only the one that matches, though it is not first.
             6 => [$labs, [1, 2], $labs, [2]],
             7 => [$newer, [1, 2], $newer, []],
+            // An OU with no DN is not "the same" as a host with no OU.
+            8 => ['', [3], '', []],
         ];
         $layouts = [
             // hosts, ou, the plugin's tables
@@ -213,7 +215,8 @@ namespace {
                 . ' UNIQUE (`gmHostID`, `gmGroupID`))');
 
             $pdo->exec("INSERT INTO `ou` (`ouID`, `ouName`, `ouDesc`, `ouCreatedBy`, `ouDN`) VALUES"
-                . " (1, 'Sales', '', 'fog', '$sales'), (2, 'Labs', '', 'fog', '$labs')");
+                . " (1, 'Sales', '', 'fog', '$sales'), (2, 'Labs', '', 'fog', '$labs'),"
+                . " (3, 'No DN', '', 'fog', '')");
             $host = $pdo->prepare('INSERT INTO `hosts` (`hostID`, `hostADOU`) VALUES (?, ?)');
             $link = $pdo->prepare('INSERT INTO `ouAssoc` VALUES (?, ?, ?)');
             $linkID = 0;
@@ -241,7 +244,7 @@ namespace {
             $first = $snapshot();
             $check("$layout: a second migrate() succeeds", true === Manager::migrate());
             $check("$layout: a second migrate() changes nothing", $first === $snapshot());
-            $check("$layout: both OUs are imported", 2 === count($first['directoryOUs']));
+            $check("$layout: every OU is imported", 3 === count($first['directoryOUs']));
 
             $res = Manager::moveToCoreGroups();
             $check("$layout: moveToCoreGroups() succeeds: " . var_export($res, true), true === $res);
