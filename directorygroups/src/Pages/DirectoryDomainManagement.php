@@ -59,6 +59,35 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
         ];
     }
     /**
+     * The conditional rules of the domain form (fogproject#3385), by field.
+     *
+     * A core without FOGPage::fieldWhen() (FOG 1.8) gets '', and its form
+     * does not change.
+     *
+     * The join fields never hide: each one asks for the other. A stored join
+     * password does not ask for a user, so a blank user still turns the join
+     * account off.
+     *
+     * @param bool $hasBindPwd whether a bind password is stored
+     * @param bool $hasJoinPwd whether a join password is stored
+     *
+     * @return array
+     */
+    private static function _rules($hasBindPwd, $hasJoinPwd)
+    {
+        $when = static function (array $show, array $require = []) {
+            return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
+                ? \FOG\Base\FOGPage::fieldWhen($show, $require)
+                : '';
+        };
+        $bind = ['bindDN' => ['not' => ['']]];
+        return [
+            'bindPwd' => $when($bind, $hasBindPwd ? [] : $bind),
+            'joinUser' => $when([], ['joinPwd' => ['not' => ['']]]),
+            'joinPwd' => $when([], $hasJoinPwd ? [] : ['joinUser' => ['not' => ['']]])
+        ];
+    }
+    /**
      * The connection fields, shared by the create form and the General tab.
      *
      * The bind password is never rendered back. An empty one on edit keeps
@@ -72,7 +101,12 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
     private function _fields(array $values, $isEdit)
     {
         $labelClass = 'col-sm-3 col-form-label';
-        $text = function ($name, $label, $placeholder, $required = false) use ($values, $labelClass) {
+        // A stored password is not on the page, so blank keeps it.
+        $rules = self::_rules(
+            $isEdit && '' !== (string)$this->obj->get('bindPwd'),
+            $isEdit && '' !== (string)$this->obj->get('joinPwd')
+        );
+        $text = function ($name, $label, $placeholder, $required = false, $rule = '') use ($values, $labelClass) {
             return [
                 self::makeLabel($labelClass, $name, $label) => self::makeInput(
                     'form-control',
@@ -81,7 +115,11 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
                     'text',
                     $name,
                     $values[$name] ?? '',
-                    $required
+                    $required,
+                    false,
+                    -1,
+                    -1,
+                    $rule
                 )
             ];
         };
@@ -106,13 +144,18 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
                     $isEdit ? _('Leave blank to keep the current password') : '',
                     'password',
                     'bindPwd',
-                    ''
+                    '',
+                    false,
+                    false,
+                    -1,
+                    -1,
+                    $rules['bindPwd']
                 )
             ]
             + $text('caCert', _('CA Certificate Path'), '/etc/ssl/certs/example-ca.pem')
             + $text('baseDN', _('Computer Search Base'), 'DC=example,DC=com')
             + $text('ouBase', _('OU Browse Base'), _('Blank starts at the domain root'))
-            + $text('joinUser', _('Join Username'), _('Blank: each host joins with its own account'))
+            + $text('joinUser', _('Join Username'), _('Blank: each host joins with its own account'), false, $rules['joinUser'])
             + [
                 self::makeLabel($labelClass, 'joinPwd', _('Join Password'))
                 => self::makeInput(
@@ -121,7 +164,12 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
                     $isEdit ? _('Leave blank to keep the current password') : '',
                     'password',
                     'joinPwd',
-                    ''
+                    '',
+                    false,
+                    false,
+                    -1,
+                    -1,
+                    $rules['joinPwd']
                 )
             ];
     }

@@ -16,7 +16,9 @@
                 return;
             }
             $.each(['userNameAttr', 'groupNameAttr', 'grpMemberAttr'], function(i, field) {
-                form.find('#' + field).val(template[field]);
+                // A script fires no change of its own. The conditional rules
+                // of the form (FOG 1.9) wait for one.
+                form.find('#' + field).val(template[field]).trigger('change');
             });
         });
 })(jQuery);

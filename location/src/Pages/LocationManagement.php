@@ -90,6 +90,24 @@ class LocationManagement extends \FOG\Base\FOGPage
         return parent::index(...$args);
     }
     /**
+     * The conditional rule of the storage group (fogproject#3385).
+     *
+     * A storage node brings its own group, and the save uses that group. So
+     * the field shows, and is required, only while no node is set.
+     *
+     * A core without FOGPage::fieldWhen() (FOG 1.8) gets '', and its form
+     * does not change.
+     *
+     * @return string
+     */
+    private static function _storageGroupRule()
+    {
+        $noNode = ['storagenode' => ['']];
+        return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
+            ? \FOG\Base\FOGPage::fieldWhen($noNode, $noNode)
+            : '';
+    }
+    /**
      * Builds the create-form fields (shared by add() and addModal()).
      *
      * @return array
@@ -102,7 +120,7 @@ class LocationManagement extends \FOG\Base\FOGPage
         $storagenode = filter_input(INPUT_POST, 'storagenode');
         $storagenodeprotocol = filter_input(INPUT_POST, 'storagenodeprotocol');
         $storagegroupSelector = (new \FOG\Managers\StorageGroupManager())
-            ->buildSelectBox($storagegroup);
+            ->buildSelectBox($storagegroup, '', 'name', '', false, 'id', '', self::_storageGroupRule());
         $storagenodeSelector = (new \FOG\Managers\StorageNodeManager())
             ->buildSelectBox($storagenode);
         $storagenodeProtocolSelector = (new \FOG\Plugins\Location\Managers\LocationManager())
@@ -284,7 +302,7 @@ class LocationManagement extends \FOG\Base\FOGPage
             $this->obj->get('protocol')
         );
         $storagegroupSelector = (new \FOG\Managers\StorageGroupManager())
-            ->buildSelectBox($storagegroup);
+            ->buildSelectBox($storagegroup, '', 'name', '', false, 'id', '', self::_storageGroupRule());
         $storagenodeSelector = (new \FOG\Managers\StorageNodeManager())
             ->buildSelectBox($storagenode);
         $storagenodeProtocolSelector = (new \FOG\Plugins\Location\Managers\LocationManager())

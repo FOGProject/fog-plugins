@@ -291,6 +291,28 @@ class OIDCManagement extends \FOG\Base\FOGPage
         );
     }
     /**
+     * The conditional rules of the General tab (fogproject#3385), by field.
+     *
+     * A core without FOGPage::fieldWhen() (FOG 1.8) gets '', and its form
+     * does not change.
+     *
+     * @return array
+     */
+    private static function _rules()
+    {
+        $when = static function (array $show) {
+            return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
+                ? \FOG\Base\FOGPage::fieldWhen($show)
+                : '';
+        };
+        $on = ['enabled' => ['checked']];
+        return [
+            'singleLogout' => $when($on),
+            'autoRedirect' => $when($on),
+            'postLogoutUri' => $when($on + ['singleLogout' => ['checked']])
+        ];
+    }
+    /**
      * The "General" tab body shown on the edit page.
      *
      * @return void
@@ -304,6 +326,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
         $checked = function ($key) {
             return $this->obj->get($key) ? 'checked' : '';
         };
+        $rules = self::_rules();
 
         $fields = [
             self::makeLabel($this->_labelClass, 'name', _('Name'))
@@ -496,7 +519,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 false,
                 -1,
                 -1,
-                $checked('singleLogout')
+                $checked('singleLogout') . $rules['singleLogout']
             ),
             // Read-only, and shown for the same reason the redirect URI is:
             // a provider that follows the spec refuses a post-logout
@@ -530,7 +553,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 false,
                 -1,
                 -1,
-                $checked('autoRedirect')
+                $checked('autoRedirect') . $rules['autoRedirect']
             ),
             self::makeLabel(
                 $this->_labelClass,
@@ -550,7 +573,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 false,
                 -1,
                 -1,
-                '',
+                $rules['postLogoutUri'],
                 true
             )
         ];
