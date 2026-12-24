@@ -1027,7 +1027,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // The same ID is the same entry, also under another name there. And
             // the password can fit, although the server does not count.
             $asked = $isForeign ? $LDAP : $ask((int)$LDAP->get('id'), $pick['typed'])[0];
-            $theirs += self::_pastUsers($LDAP, [$first['external'], $asked->passwordProved() ? $asked->signedInID() : '']);
+            $theirs += self::_pastUsers($LDAP, [$first['external'], self::_provedID($asked)]);
         }
         // By the link, because the account can have any name.
         self::_assertEnabled(array_map(static function ($link) {
@@ -1036,7 +1036,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         self::_assertEnabled($pasts + $theirs);
         if ($theirs) {
             throw new \Exception(
-                'FOG account ' . key($theirs) . ' was linked to an entry with the username and can be the same person\'s'
+                'FOG account ' . key($theirs) . ' was linked to an entry that can be this person\'s'
                 . '. An administrator can remove the past link. Then this person gets a new one',
                 self::NOT_THEIRS
             );
@@ -1110,6 +1110,17 @@ class LDAPPluginHook extends \FOG\Base\Hook
             }
         }
         return '';
+    }
+    /**
+     * The external ID of the entry whose password a server proved.
+     *
+     * @param LDAP $LDAP the server, after its answer
+     *
+     * @return string '' when it proved none, or gave no ID
+     */
+    private static function _provedID($LDAP)
+    {
+        return $LDAP->passwordProved() ? $LDAP->signedInID() : '';
     }
     /**
      * The accounts that were linked to an entry of a server before.
@@ -1354,7 +1365,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             self::_assertEnabled(self::_pastUsers($answer['server'], [$same, $answer['external']]));
         }
         foreach ($others as $LDAP) {
-            self::_assertEnabled(self::_pastUsers($LDAP, [$same, $LDAP->passwordProved() ? $LDAP->signedInID() : '']));
+            self::_assertEnabled(self::_pastUsers($LDAP, [$same, self::_provedID($LDAP)]));
         }
         return self::_byPastLink($answers);
     }
@@ -1371,7 +1382,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *                            null when that is done, or cannot be done
      * @param int        $tries   how often to try
      * @param LDAP|null  $server  the server of the domain, or null. Its link
-     *                            comes first, and it has to count
+     *                            comes first, and it has to count, unless a
+     *                            past link of another server decides
      *
      * @throws \Exception with the reason for the log when it is refused. The
      *                    code is NOT_THEIRS when a rule decided that
@@ -1414,7 +1426,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         if ($past) {
             // Kerberos proves a name, so all entries must be the same one. With
-            // a domain its server says which one it is.
+            // a domain its server says which one it is, unless a past link of
+            // another server decides.
             self::_assertOnePerson($name, $named, $first, []);
             list($user, $answer) = $past;
             // Only the server that says it counts.

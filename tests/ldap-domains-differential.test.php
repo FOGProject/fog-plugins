@@ -483,7 +483,7 @@ namespace {
                         // The entries that another server shows for the typed name,
                         // or for the short one in its own domain, and the past
                         // links of these entries.
-                        $beside = $before = [];
+                        $beside = $pastsBeside = [];
                         foreach ($world['servers'] as $number => $one) {
                             $isUp = $number !== $server && !in_array('dc' . $number, $world['down'], true);
                             $inDomain = $server ? (new LDAP($number))->nameInDomain($isWhole ? $name : $known[1], $domains[$number]) : $name;
@@ -505,7 +505,7 @@ namespace {
                                         // Without a group there the server does not
                                         // count, so it gives no account back.
                                         $counts = !$one['groups'] || $entry['inGroup'];
-                                        $before[] = ['external' => $external, 'fits' => $fits,'counts' => $counts, 'linked' => $isLinked, 'disabled' => $world['users'][$id]['disabled']];
+                                        $pastsBeside[] = ['external' => $external, 'fits' => $fits, 'counts' => $counts, 'linked' => $isLinked, 'disabled' => $world['users'][$id]['disabled']];
                                     }
                                 }
                             }
@@ -514,7 +514,7 @@ namespace {
                         // the same entry at a server that does not answer.
                         $isReserved = false;
                         $mine = '';
-                        foreach ($server ? $before : [] as $past) {
+                        foreach ($server ? $pastsBeside : [] as $past) {
                             $isReserved = $isReserved || ($past['fits'] && $past['disabled']);
                         }
                         foreach ($server ? $world['people'] : [] as $other) {
@@ -632,7 +632,7 @@ namespace {
                             $bad(2, 'a new account beside a disabled one with the same entry');
                         }
                         // Nor a past link, also when the person got in before.
-                        foreach ($isNew ? $before : [] as $past) {
+                        foreach ($isNew ? $pastsBeside : [] as $past) {
                             if (!$wasNew || ('' !== $chosen && $past['fits'])) {
                                 if ($past['disabled']) {
                                     $bad(2, 'a new account beside a past link of a disabled one');
