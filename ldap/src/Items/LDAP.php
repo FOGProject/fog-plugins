@@ -185,6 +185,12 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_searchesDone = false;
     /**
+     * Whether the directory stopped answering during those searches.
+     *
+     * @var bool
+     */
+    private $_stalled = false;
+    /**
      * The kind of this directory, once the root entry was asked.
      *
      * @var string|null
@@ -242,6 +248,13 @@ class LDAP extends \FOG\Base\FOGController
      * The LDAP result when a server has more entries than it may give.
      */
     const SIZE_LIMIT = 4;
+    /**
+     * The LDAP results when a server did not answer: cannot contact it (-1)
+     * and timeout (-5).
+     *
+     * @var array
+     */
+    const NO_ANSWER = [-1, -5];
     /**
      * The fields core stores sealed.
      *
@@ -827,6 +840,8 @@ class LDAP extends \FOG\Base\FOGController
          * Bounded so an unreachable directory cannot hang the save.
          */
         @ldap_set_option($conn, LDAP_OPT_NETWORK_TIMEOUT, 3);
+        // And one that accepts the connection and never answers.
+        @ldap_set_option($conn, LDAP_OPT_TIMEOUT, 10);
         $result = @ldap_read(
             $conn,
             '',
@@ -907,9 +922,10 @@ class LDAP extends \FOG\Base\FOGController
             try {
                 return @ldap_unbind(self::$_ldapconn);
             } catch (\TypeError $e) {
-                error_log(print_r($e, 1));
+                // The message only: the trace can hold a password.
+                error_log($e->getMessage());
             } catch (\Throwable $e) {
-                error_log(print_r($e, 1));
+                error_log($e->getMessage());
             } finally {
                 // Clear the handle whatever happened, so the guard above
                 // means "there is a connection to close" rather than "one
@@ -1067,12 +1083,13 @@ class LDAP extends \FOG\Base\FOGController
             return $user;
         }
         /**
-         * Server is not reachable
+         * Server is not reachable. False, so that the caller keeps the
+         * name it has.
          *
          * @return bool
          */
         if (!$server = $this->_ldapUp()) {
-            return $user;
+            return false;
         }
         /**
          * Test the username for funky characters and return
@@ -1131,6 +1148,7 @@ class LDAP extends \FOG\Base\FOGController
             LDAP_OPT_REFERRALS,
             0
         );
+        $this->_setTimeouts();
         /**
          * Setup bind dn and password
          */
@@ -1272,9 +1290,17 @@ class LDAP extends \FOG\Base\FOGController
              * If our ways here don't work, return immediately
              */
             if (!@$this->bind($userDN, $pass)) {
+                // No other format for a server that did not answer: each
+                // one waits again.
+                if ($this->_noAnswer($server)) {
+                    return false;
+                }
                 $userDN = $userDN1;
             }
             if (!@$this->bind($userDN, $pass)) {
+                if ($this->_noAnswer($server)) {
+                    return false;
+                }
                 $userDN = $userDN2;
             }
             if (!@$this->bind($userDN, $pass)) {
@@ -1602,11 +1628,19 @@ class LDAP extends \FOG\Base\FOGController
              * If our ways here don't work, return immediately
              */
             if (!@$this->bind($userDN, $pass)) {
+                // No other format for a server that did not answer: each
+                // one waits again.
+                if ($this->_noAnswer($server)) {
+                    return false;
+                }
                 $userDN = $userDN1;
             }
             // The DN when it worked, or else a name that is not a DN.
             $boundAs = $userDN;
             if (!@$this->bind($userDN, $pass)) {
+                if ($this->_noAnswer($server)) {
+                    return false;
+                }
                 $userDN = $userDN2;
             }
             if (!@$this->bind($userDN, $pass)) {
@@ -1765,6 +1799,56 @@ class LDAP extends \FOG\Base\FOGController
             LDAP_OPT_REFERRALS,
             0
         );
+        $this->_setTimeouts();
+        return true;
+    }
+    /**
+     * Ends a connect or a call that the directory does not answer. Without
+     * this a silent directory hangs the sign-in page. A timeout is a failed
+     * bind or search.
+     *
+     * The call limit is 60 seconds on purpose. Some sites put an LDAP proxy
+     * (Duo and similar) in front of the directory. It answers the bind only
+     * after the person approves on a phone, so a short limit locks them out.
+     *
+     * Set it before the first bind.
+     *
+     * @return void
+     */
+    private function _setTimeouts()
+    {
+        $this->set_option(
+            LDAP_OPT_NETWORK_TIMEOUT,
+            10
+        );
+        $this->set_option(
+            LDAP_OPT_TIMEOUT,
+            60
+        );
+    }
+    /**
+     * Whether the bind that just failed got no answer. It logs that, and
+     * closes the connection.
+     *
+     * @param string $server the server URL, for the log
+     *
+     * @return bool false for a wrong password and every other answer
+     */
+    private function _noAnswer($server)
+    {
+        if (!in_array($this->errno(), self::NO_ANSWER, true)) {
+            return false;
+        }
+        error_log(
+            sprintf(
+                '%s %s() %s: %s',
+                _('Plugin'),
+                __METHOD__,
+                _('The LDAP server did not answer'),
+                $server
+            )
+        );
+        @$this->unbind();
         return true;
     }
     /**
@@ -2244,12 +2328,23 @@ class LDAP extends \FOG\Base\FOGController
             return [];
         }
         $this->_searchesDone = true;
+        $this->_stalled = false;
         $matched = $this->_getMatchedGroups(
             $grpNamAttr,
             $grpMemAttr,
             $userDN,
             $user
         );
+        // A part of the groups from a directory that stopped answering would
+        // take away rights. This server gives nothing, as when it is down.
+        if ($this->_stalled) {
+            error_log(
+                'FOG LDAP: ' . $this->get('name')
+                . ': the directory stopped answering during the group search, so no access is allowed'
+            );
+            @$this->unbind();
+            return false;
+        }
         $base = $this->_groupBase($userDN);
         $this->_inNoGroup = empty($matched)
             && $this->_searchesDone
@@ -2745,6 +2840,10 @@ class LDAP extends \FOG\Base\FOGController
          */
         $result = $this->_result($grpSearchDN, $filter, $attr);
         $this->_noteSearch();
+        // The next search would wait as long again.
+        if ($this->_stalled) {
+            return [];
+        }
         $matched = [];
         if (false !== $result) {
             $matched = $this->_namesFromEntries(
@@ -2856,6 +2955,9 @@ class LDAP extends \FOG\Base\FOGController
             $filter = "(|($grpMemAttr=$value)($attribute=$value))";
             $result = @$this->read($entry['dn'], $filter, [$grpNamAttr]);
             $this->_noteSearch();
+            if ($this->_stalled) {
+                break;
+            }
             if ($result && $this->count_entries($result) > 0) {
                 $matched = array_merge($matched, $names);
             } else {
@@ -2876,6 +2978,7 @@ class LDAP extends \FOG\Base\FOGController
     {
         $error = $this->errno();
         $this->_searchesDone = $this->_searchesDone && 0 === $error;
+        $this->_stalled = $this->_stalled || in_array($error, self::NO_ANSWER, true);
         // The time, size and administrative limits: the search ran, and
         // gave only a part. The sign-in goes on with that part.
         if (in_array($error, [3, 4, 11], true)) {
