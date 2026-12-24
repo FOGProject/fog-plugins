@@ -61,7 +61,8 @@ namespace {
     ];
     $accounts = [
         'linked to one' => [[1, $one]],
-        'linked to the other one' => [[2, $two]],
+        // The same person when the other server is a copy.
+        'linked to the other one' => [[2, null]],
         'linked to two' => [[1, $one], [2, null]],
         'unlinked' => [],
         'none' => null
@@ -116,11 +117,12 @@ namespace {
                         $check("$label: every server has a domain", [1 => 'one.com', 2 => 'two.com'] === LDAP::domains());
                         $got = $enter($name, $chosen);
                         $after[$how] = $got;
-                        // NOT COVERED: an account that is linked to the other server only.
-                        // Its one link says which server a bare name asks, so a copy
-                        // does not stand in for it, and the domain of server 1 gives
-                        // the person a second account.
-                        if ($isIn && 'the other domain' !== $how && 'linked to the other one' !== $account) {
+                        // In another directory the link is the one of another person.
+                        if ('a copy without a bind account' === $other && 'linked to the other one' === $account && '' === $chosen) {
+                            // Server 2 looks under its own base and refuses the
+                            // password. The linked server decides.
+                            $check("$label, $how: a definite refusal stays one: '$got'", '' === $got);
+                        } elseif ($isIn && 'the other domain' !== $how && ('linked to the other one' !== $account || $external === $one)) {
                             // A new account can get the name without the domain.
                             $check("$label, $how: in as before ('$today', now '$got'): " . implode($errorLog), $got === $today || (null === $rows && 'kim' === $got));
                         }
@@ -200,6 +202,92 @@ namespace {
     $mapped = [1 => ['staff']];
     $check('the chosen server refuses, and the other one accepts: refused', '' === $enter('kim', 'one.com') && [] === TableDb::$links);
     $mapped = [];
+
+    /*
+     * kim is linked to server 2 only, and server 1 accepts the password.
+     */
+    $told = static function () {
+        $sent = array_filter($GLOBALS['calls'], static function ($call) {
+            return 'bind' === $call[1] && 'secret' === ($call[2][1] ?? '');
+        });
+        return array_values(array_unique(array_column($sent, 0)));
+    };
+    // $at is the ID of kim at server 1.
+    $linked = static function ($at, array $row = []) use ($given, $dc, $one) {
+        $given([1 => $dc(1, 'one.com', ['kim' => $at], $row), 2 => $dc(2, 'two.com', ['kim' => $one])], [3 => 'kim', 4 => 'lee']);
+        // The entry of server 1 is under another search base.
+        $GLOBALS['servers'][1]['row']['searchDN'] = 'ou=staff,dc=z';
+        $GLOBALS['servers'][1]['names']['kim'] = ['uid=kim,ou=staff,dc=z'];
+        $GLOBALS['servers'][1]['ids'] = ['uid=kim,ou=staff,dc=z' => reset($GLOBALS['servers'][1]['ids'])];
+        $GLOBALS['servers'][1]['passwords']['uid=kim,ou=staff,dc=z'] = 'secret';
+        TableDb::link(2, $one, 3);
+        $GLOBALS['calls'] = [];
+    };
+    $servedBy = static function () {
+        $rows = array_column(TableDb::$links, 'user', 'server');
+        ksort($rows);
+        return $rows;
+    };
+    $linked($one);
+    $check('the linked server answers: no other one gets the password', 'kim' === $enter('kim') && ['dc2'] === $told() && [2 => 3] === $servedBy());
+    $linked($one);
+    $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
+    $check('the linked server refuses the password: no other one gets it', '' === $enter('kim') && ['dc2'] === $told());
+    $linked($one);
+    $down = ['dc2'];
+    $check('the linked server is down, the same ID under another search base', 'kim' === $enter('kim') && ['dc1'] === $told() && [1 => 3, 2 => 3] === $servedBy());
+    $linked($one);
+    $down = ['dc2'];
+    $asks = [];
+    LDAPPluginHook::provisionFromDirectory('kim', static function ($LDAP, $name) use (&$asks) {
+        $asks[] = (int)$LDAP->get('id');
+        return [
+            'matched' => $LDAP->authLDAP($name, 'secret'),
+            'display' => static function () {
+                return 'Kim';
+            },
+            'refusal' => [$LDAP, 'otherNameRefusal'],
+            'lists' => [$LDAP, 'listsController']
+        ];
+    });
+    $check('each server is asked once: ' . json_encode($asks), [2, 1] === $asks);
+    $down = [];
+    $linked($one);
+    $servers[3] = $dc(3, 'three.com', ['kim' => $one]);
+    TableDb::link(3, $one, 3);
+    $down = ['dc2', 'dc3'];
+    $check('two links, and both servers are down: refused', '' === $enter('kim') && [] === $told());
+    $linked($one, ['allowapi' => '1']);
+    $down = ['dc2'];
+    TableUser::$rows[3]['api'] = '0';
+    $check('and the copy turns no API access on', 'kim' === $enter('kim') && !TableUser::$rows[3]['api']);
+    foreach (['another ID' => $two, 'no ID' => ''] as $label => $at) {
+        $linked($at);
+        $down = ['dc2'];
+        $now = $enter('kim');
+        $check("the linked server is down, the same name with $label: '$now'", '' === $now && [2 => 3] === $servedBy());
+    }
+    $linked($two);
+    TableDb::link(1, $two, 4);
+    $down = ['dc2'];
+    $now = $enter('kim');
+    $check("the linked server is down, the entry of the other one is lee's: '$now'", '' === $now);
+
+    $linked($one);
+    $check('the domain of the copy, the same ID under another search base', 'kim' === $enter('kim', 'one.com') && [1 => 3, 2 => 3] === $servedBy() && 2 === count(TableUser::$rows));
+    $linked($one);
+    $down = ['dc2'];
+    $check('also while the linked server is down', 'kim' === $enter('kim', 'one.com') && [1 => 3, 2 => 3] === $servedBy());
+    $linked($two);
+    $check('the domain of a server that has the name with another ID: another person', 'kim@one.com' === $enter('kim', 'one.com') && 3 === $servedBy()[2] && 3 !== $servedBy()[1]);
+    $linked($one);
+    $servers[1]['row']['userNamAttr'] = 'mail';
+    $servers[1]['names'] = ['kim@one.com' => $servers[1]['names']['kim']];
+    $check('a copy that knows kim by the mail address only: refused, and no second account', '' === $enter('kim', 'one.com') && 2 === count(TableUser::$rows) && [2 => 3] === $servedBy());
+    $linked($one);
+    $down = ['dc1'];
+    $check('the chosen server is down: refused, and nobody else is asked', '' === $enter('kim', 'one.com') && [] === $told() && [2 => 3] === $servedBy());
+    $down = [];
 
     // Staff and students have mail with one domain.
     $mail = ['userNamAttr' => 'mail'];

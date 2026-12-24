@@ -275,7 +275,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         try {
-            list($pick, $only) = $anyServer ? [null, []] : self::_pickEntry((string)$user, $domain, $tmpUser);
+            list($pick, $only, $linkedTo) = $anyServer ? [null, [], 0] : self::_pickEntry((string)$user, $domain, $tmpUser);
         } catch (\Exception $e) {
             self::_logRefusal($e->getMessage());
             return null;
@@ -311,14 +311,28 @@ class LDAPPluginHook extends \FOG\Base\Hook
             self::_logRefusal($e->getMessage());
             return null;
         }
-        $chosen = 0;
+        $chosen = $standsIn = 0;
         list($answers, $others, $several, $noGroup) = self::_askServers($askServer, $pick ? $pick['name'] : $user, $only, $hasLinks);
         try {
-            if ($pick && $pick['open'] && $answers && ($tmpUser->isValid() || '' === $answers[0]['external'])
+            $silent = $linkedTo && !$answers && !$several ? self::_silentServer($others, $only[0]) : null;
+            if ($silent && count($others) > 1) {
+                // The linked server does not say anything about the person. A
+                // copy of it can, for the linked account only.
+                $standsIn = $linkedTo;
+                $pick = null;
+                $user = $username;
+                $only = array_diff(array_map(static function ($LDAP) {
+                    return (int)$LDAP->get('id');
+                }, $others), $only);
+                list($answers, $others, $several, $noGroup) = self::_askServers($askServer, $user, $only, $hasLinks);
+            } elseif ($pick && $answers
+                && (($pick['open'] && ($tmpUser->isValid() || '' === $answers[0]['external']))
+                || in_array($answers[0]['external'], $pick['linkedIDs'], true))
                 && !self::_isLinked($pick, $answers[0])
             ) {
-                // Only the name says who the person is. So every server is
-                // asked, as without domains.
+                // Only the name says who the person is, or the account with
+                // the name is linked to the same entry of a copy. So every
+                // server is asked, as without domains.
                 $chosen = $pick['server'];
                 $pick = null;
                 list($answers, $others, $several, $noGroup) = self::_askServers($askServer, $user, [], $hasLinks);
@@ -346,6 +360,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 ? self::_accountInDomain($pick, $answers[0], $others)
                 : self::_accountFor($user, $answers, $hasLinks ? $others : null);
             $chosen && self::_assertServer($chosen, $answers);
+            if ($standsIn) {
+                if ((int)$tmpUser->get('id') !== $standsIn) {
+                    throw new \Exception('another server accepted another person than the linked one', self::NOT_THEIRS);
+                }
+                $answers[0]['silent'][] = $silent->get('name');
+            }
             // A server that does not count, and whose root entry was not
             // read, gave no ID that FOG can trust. That is no definite answer.
             foreach ($asked as $answer) {
@@ -358,7 +378,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             }
         } catch (\Exception $e) {
             // With a domain core must not compare the password itself.
-            $foreign = !$pick && !$chosen && self::NOT_THEIRS === $e->getCode();
+            $foreign = !$pick && !$chosen && !$standsIn && self::NOT_THEIRS === $e->getCode();
             self::_refuse($user, $answers, $e);
             return null;
         }
@@ -484,6 +504,23 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return [$answers, $others, $several, $noGroup];
     }
     /**
+     * A server that was asked and gave no definite answer.
+     *
+     * @param array $others the servers that did not accept the person
+     * @param int   $id     the server
+     *
+     * @return LDAP|null null when its answer is definite
+     */
+    private static function _silentServer(array $others, $id)
+    {
+        foreach ($others as $LDAP) {
+            if ($id === (int)$LDAP->get('id') && !$LDAP->answered()) {
+                return $LDAP;
+            }
+        }
+        return null;
+    }
+    /**
      * Refuses unless the server of the chosen domain is one that accepted.
      *
      * @param int   $server  the server
@@ -530,20 +567,24 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param \FOG\Items\User $account the account that has the typed name
      *
      * @throws \Exception with the reason for the log, without the name
-     * @return array the server that has the person, or null; and the ids of
-     *               the servers to ask, or none for all. The first is server,
+     * @return array the server that has the person, or null; the ids of the
+     *               servers to ask, or none for all; and the account, when its
+     *               one link says the server, or 0. The first is server,
      *               its id; domain; short, the username in FOG; name, what the
      *               server is asked for; account, the only account that the
      *               answer may be for, or 0; several, whether two or more
-     *               servers have a domain; and open, whether an account without
-     *               a link has the name, or no account
+     *               servers have a domain; open, whether an account without a
+     *               link has the name, or no account; and linkedIDs, the IDs in
+     *               the links of the account that has the name, when the person
+     *               chose the domain
      */
     private static function _pickEntry($typed, $chosen, $account)
     {
         $domains = LDAP::domains();
         // The column compares names in a loose way. Only case may differ.
         $hasName = $account->isValid() && self::_isOwned($account) && self::_isSameName($account->get('name'), $typed);
-        $links = $hasName && $domains ? array_column(LDAPIdentity::related($account->get('id'), []), 'server') : [];
+        $rows = $hasName && $domains ? LDAPIdentity::related($account->get('id'), []) : [];
+        $links = array_column($rows, 'server');
         $linkedTo = 0;
         $at = strrpos($typed, '@');
         $typedAt = false === $at ? false : array_search(strtolower(substr($typed, $at + 1)), $domains, true);
@@ -557,14 +598,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // that its name ends with.
             $mayPick = count($domains) > 1 || false !== $typedAt;
             if (!$mayPick || 1 !== count($links) || !isset($domains[$links[0]])) {
-                return [null, $mayPick ? $links : []];
+                return [null, $mayPick ? $links : [], $mayPick && 1 === count($links) ? (int)$account->get('id') : 0];
             }
             $server = $links[0];
             $linkedTo = (int)$account->get('id');
         } else {
             $server = $typedAt;
             if (false === $server) {
-                return [null, []];
+                return [null, [], 0];
             }
         }
         if (!LDAP::keepsAccount()) {
@@ -587,10 +628,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
             $pick + [
                 'account' => $linkedTo,
                 'several' => $several,
+                'linkedIDs' => $several && !$linkedTo ? array_column($rows, 'external') : [],
                 'open' => $several && self::_isSameName($pick['name'], $typed)
                     && ($hasName ? !$links && !LDAPPastLink::forUser($account->get('id')) : !$account->isValid())
             ],
-            [$server]
+            [$server],
+            $linkedTo
         ];
     }
     /**
