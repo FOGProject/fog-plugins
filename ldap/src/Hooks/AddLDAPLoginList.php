@@ -77,7 +77,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         $arguments['needstobecheckbox'][LDAPKerberos::REDIRECT_SETTING] = true;
     }
     /**
-     * Adds the stored domains. One is enough for a list.
+     * Adds the stored domains. One is enough when it is the only server.
      *
      * Everybody who can open the sign-in page sees them.
      *
@@ -88,7 +88,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
     public function loginDomains($arguments)
     {
         try {
-            $domains = LDAP::domains();
+            $domains = LDAP::listedDomains();
         } catch (\Exception $e) {
             error_log('FOG LDAP: no list of domains on the sign-in form: ' . $e->getMessage());
             return;

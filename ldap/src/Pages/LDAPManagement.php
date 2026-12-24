@@ -282,7 +282,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
     {
         return implode(' ', array_filter([
             LDAP::hasSignInList()
-                ? _('When an LDAP server has a domain, people choose their domain on the Directory sign-in page.')
+                ? _('When every LDAP server has a domain, people choose their domain on the Directory sign-in page.')
                 : _('When two or more LDAP servers have a domain, people sign in with their name and the domain, for example kim@example.com.'),
             self::_withoutLinkText()
         ]));
@@ -383,7 +383,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
     {
         $count = static function () {
             try {
-                return count(LDAP::domains());
+                return [count(LDAP::domains()), count(LDAP::listedDomains())];
             } catch (\Throwable $e) {
                 return null;
             }
@@ -398,8 +398,9 @@ class LDAPManagement extends \FOG\Base\FOGPage
             return $saved;
         }
         $text = LDAP::domainNotes();
-        if (null !== $before) {
-            $text = array_merge($text, self::_domainsOnText($before, (int)$count()));
+        $after = $count();
+        if ($before && $after) {
+            $text = array_merge($text, self::_domainsOnText($before, $after));
         }
         if ($text) {
             self::$HookManager->register($event, static function ($args) use ($text) {
@@ -415,17 +416,18 @@ class LDAPManagement extends \FOG\Base\FOGPage
     /**
      * What an administrator has to know when sign-in with a domain starts.
      *
-     * @param int $before how many servers had a domain
-     * @param int $after  how many have one now
+     * @param array $was how many servers had a domain, and how many were listed
+     * @param array $is  the same now
      *
      * @return array sentences
      */
-    private static function _domainsOnText($before, $after)
+    private static function _domainsOnText(array $was, array $is)
     {
+        list($before, $listedBefore) = $was;
+        list($after, $listed) = $is;
         $text = [];
         if (LDAP::hasSignInList()) {
-            // One domain is enough for the list.
-            $text[] = $before < 1 && $after > 0 ? _('People choose their domain on the Directory sign-in page.') : '';
+            $text[] = !$listedBefore && $listed ? _('People choose their domain on the Directory sign-in page.') : '';
         } elseif ($before < 2 && $after > 1) {
             $text[] = _('Two or more servers now have a domain, so people sign in with their name and the domain, for example kim@example.com.');
         }

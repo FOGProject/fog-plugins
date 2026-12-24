@@ -154,8 +154,17 @@ namespace {
     }
 
     /*
-     * Every server gets a domain that no other one has.
+     * Every server gets a domain that no other one has. On FOG 1.8 only the
+     * button sets a second one.
      */
+    $fill = static function (array $dcs, $base, $name = 'new') use ($list, $given, $add, $set) {
+        if ($list) {
+            $given($dcs);
+            return $add($base, $name);
+        }
+        $given($dcs + [count($dcs) + 1 => [$base, null, $name]]);
+        return $set();
+    };
     $copy = 'new has the same search base as server1. If it is a copy of the same directory, add its address to server1 instead.';
     $base = 'ou=students,dc=example,dc=com';
     foreach (
@@ -171,18 +180,15 @@ namespace {
             ]
         ] as $label => list($dcs, $wanted, $same)
     ) {
-        $given($dcs);
-        $why = $add($base);
+        $why = $fill($dcs, $base);
         $got = $domains();
         $check("$label: " . end($got) . $why, $wanted === end($got) && '' === $why);
         $check("$label: the advice", $same === (false !== strpos($notes(), $copy)));
     }
     $name = str_repeat('n', 29);
-    $given([1 => ['o=x', 'x'], 2 => ['o=y', 'x.x'], 3 => ['o=z', $name]]);
-    $add('o=x', $name);
+    $fill([1 => ['o=x', 'x'], 2 => ['o=y', 'x.x'], 3 => ['o=z', $name]], 'o=x', $name);
     $check('a long name with the id fits', str_repeat('n', 27) . '-4' === $domains()[4]);
-    $given([1 => ['dc=b', 'b'], 2 => ['dc=c', 'b.b']]);
-    $add('dc=b', "\u{65E5}");
+    $fill([1 => ['dc=b', 'b'], 2 => ['dc=c', 'b.b']], 'dc=b', "\u{65E5}");
     $check('a name of which nothing is left: the id', '3' === $domains()[3]);
 
     /*
@@ -192,7 +198,10 @@ namespace {
         $label = json_encode($value);
         $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'typed']]);
         $why = $add('dc=new', 'new', ['domain' => $value]);
-        $check("a new server with the domain $label: $why", [1 => 'a', 2 => 'typed', 3 => 'new'] === $domains() && '' === $why);
+        $check("a new server with the domain $label: $why", [1 => 'a', 2 => 'typed', 3 => $list ? 'new' : null] === $domains() && '' === $why);
+        $given([]);
+        $add('dc=new', 'new', ['domain' => $value]);
+        $check("the first server with the domain $label", [1 => 'new'] === $domains());
         $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'typed'], 3 => ['dc=c']]);
         foreach ([2, 3] as $id) {
             $server = (new LDAP($id))->set('domain', $value)->set('address', 'dc7');
@@ -226,39 +235,58 @@ namespace {
         : [1 => null, 2 => null, 3 => 'c']));
     $check('FOG names the servers that it changed', 'FOG set the domain of these LDAP servers: '
         . ($list ? 'server1 (a), server2 (b), new (c).' : 'new (c).') === $notes());
-    // The people of a server without a domain would be shut out here.
+    // Servers that are added one after the other.
+    $given([]);
+    $got = [];
+    foreach (['dc=a', 'dc=b', 'dc=c'] as $dn) {
+        $add($dn, "name $dn");
+        $got[] = count(LDAP::domains());
+        $last = $notes();
+    }
+    $check('a first, a second and a third server: ' . json_encode($got), ($list ? [1, 2, 3] : [1, 1, 1]) === $got);
+    $check('the answer for the third names the button', $list === (false === strpos($last, 'FOG set no domain for this LDAP server. "Set the domains"')));
+    $check('and the button sets the others', '' === $set() && [1 => 'a', 2 => 'b', 3 => 'c'] === $domains());
+    // An old server without a domain beside one that has one.
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
-    $add('dc=c');
-    $check('two domains leave no server out', [1 => 'a', 2 => 'b', 3 => 'c'] === $domains() && [] === LDAP::leftOut());
-    $check('the audit log has a row for each server that changed', [[2, '{"domain":"b"}'], [3, '{"domain":"c"}']] === array_map(static function ($row) {
+    $why = $add('dc=a');
+    $check("beside a domain and a blank server: $why", '' === $why && [1 => 'a', 2 => $list ? 'b' : null, 3 => $list ? 'a.a' : null] === $domains() && [] === LDAP::leftOut());
+    $check('the advice for a copy', false !== strpos($notes(), $copy));
+    $check('the audit log has a row for each server that changed', ($list ? [[2, '{"domain":"b"}'], [3, '{"domain":"a.a"}']] : []) === array_map(static function ($row) {
         return [$row['subjectID'], $row['text']];
     }, Audit::$rows));
 
     /*
-     * A create never fails because of the domain, and never locks out.
+     * A create never fails because of the domain, and never locks out. On FOG
+     * 1.8 it never makes a second domain, so there is nothing to refuse.
      */
     $noAdmin = 'no administrator could sign in';
-    $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
-    $admins = [3];
-    $why = $add('dc=c');
-    $check("no administrator could sign in: the server is stored, and no domain: $why", '' === $why && [1 => 'a', 2 => null, 3 => null] === $domains());
-    $check('and the answer says why', false !== strpos($notes(), 'FOG did not set every domain.') && false !== strpos($notes(), $noAdmin) && false === strpos($notes(), 'FOG set'));
-    $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b'], 3 => ['dc=c']]);
-    $admins = [3];
-    $why = $add('dc=d');
-    $check("two have a domain already, so the new one gets its own: $why", '' === $why && [1 => 'a', 2 => 'b', 3 => null, 4 => 'd'] === $domains());
-    $check('the answer says both', false !== strpos($notes(), $noAdmin) && false !== strpos($notes(), ': new (d).'));
-    $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
-    FOG\Base\FOGBase::$FOGUser = new TableUser(3);
-    $why = $add('dc=c');
-    $check("the person who saves could not sign in: $why", '' === $why && [1 => 'a', 2 => null, 3 => null] === $domains() && false !== strpos($notes(), 'you could not sign in'));
-    // A linked administrator at a server that gets its domain now.
-    $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
-    $admins = [3];
-    TableDb::link(2, $one, 3);
-    $add('dc=c');
-    $check('the check sees the domains after the save', [1 => 'a', 2 => 'b', 3 => 'c'] === $domains());
-    foreach ([[1 => ['dc=a', 'a']], [1 => ['dc=a', 'a'], 2 => ['dc=b', 'b']]] as $dcs) {
+    $you = 'you could not sign in';
+    foreach (
+        [
+            'no administrator' => [[1 => ['dc=a', 'a'], 2 => ['dc=b']], 0, false, [1 => 'a', 2 => null, 3 => null], $noAdmin],
+            'no administrator, and two have a domain already' => [
+                [1 => ['dc=a', 'a'], 2 => ['dc=b', 'b'], 3 => ['dc=c']], 0, false, [1 => 'a', 2 => 'b', 3 => null, 4 => 'd'], $noAdmin
+            ],
+            'the person who saves' => [[1 => ['dc=a', 'a'], 2 => ['dc=b']], 3, false, [1 => 'a', 2 => null, 3 => null], $you],
+            'a link to a server that gets its domain now' => [[1 => ['dc=a', 'a'], 2 => ['dc=b']], 0, true, [1 => 'a', 2 => 'b', 3 => 'd'], '']
+        ] as $label => list($dcs, $saver, $linked, $wanted, $text)
+    ) {
+        $given($dcs);
+        $admins = $saver ? [99] : [3];
+        FOG\Base\FOGBase::$FOGUser = $saver ? new TableUser($saver) : null;
+        if ($linked) {
+            TableDb::link(2, $one, 3);
+        }
+        $why = $add('dc=d');
+        $wanted = $list ? $wanted : array_map(static function ($dc) {
+            return $dc[1] ?? null;
+        }, $dcs) + [count($dcs) + 1 => null];
+        $check("a create, $label: " . json_encode($domains()) . $why, '' === $why && $wanted === $domains());
+        $check("a create, $label: the answer", ($list && '' !== $text) === (false !== strpos($notes(), 'FOG did not set every domain.'))
+            && (!$list || '' === $text || false !== strpos($notes(), $text)));
+        $check("a create, $label: the answer names what was set", in_array('d', $wanted, true) === (false !== strpos($notes(), 'new (d).')));
+    }
+    foreach ($list ? [[1 => ['dc=a', 'a']], [1 => ['dc=a', 'a'], 2 => ['dc=b', 'b']]] : [] as $dcs) {
         $given($dcs);
         $before = ['SELECT `liServerID` AS `server`, `liUserID` AS `user` FROM `ldapIdentity`' => static function () {
             throw new Exception('gone away');
@@ -277,9 +305,9 @@ namespace {
         $GLOBALS['servers'][2] = $dc(2, 'b', [], ['id' => 2, 'searchDN' => 'dc=b']);
     };
     $why = $add('ou=x,dc=b');
-    $check("another server took the domain before the lock: $why", [1 => 'a', 2 => 'b', 3 => 'x.b'] === $domains() && '' === $why);
+    $check("another server took the domain before the lock: $why", [1 => 'a', 2 => 'b', 3 => $list ? 'x.b' : null] === $domains() && '' === $why);
     // An older plugin writes a domain without the lock.
-    $given([1 => ['dc=a', 'a']]);
+    $given([1 => ['dc=a', $list ? 'a' : null]]);
     $before = ['UPDATE `LDAPServers`' => static function () {
         $GLOBALS['servers'][1]['row']['domain'] = 'b';
     }];
@@ -296,7 +324,7 @@ namespace {
     $domainsFail = true;
     $check('the domains cannot be read: the save fails', '' !== $add('dc=b') && [1] === array_keys($servers));
     $check('and so does a change', '' !== run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [] === $savedRows);
-    $given([1 => ['dc=a', 'a']]);
+    $given([1 => ['dc=a', $list ? 'a' : null]]);
     $updateFails = true;
     $check('the database fails on the domain: nothing is stored', '' !== $add('dc=b') && [1] === array_keys($servers));
 

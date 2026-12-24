@@ -275,7 +275,7 @@ namespace {
     $people = 'LDAP accounts that are not linked to a directory entry yet: 4. These people must sign in with the '
         . 'domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.';
     $effect = $list
-        ? 'When an LDAP server has a domain, people choose their domain on the Directory sign-in page.'
+        ? 'When every LDAP server has a domain, people choose their domain on the Directory sign-in page.'
         : 'When two or more LDAP servers have a domain, people sign in with their name and the domain, for example kim@example.com.';
     $hint = '"Set the domains" on the list of LDAP servers sets it.';
     DomainPageDb::$unlinked = 4;
@@ -333,25 +333,27 @@ namespace {
     $first = [1 => ['a', 'example1', 'dc=a']] + $none;
     $second = [1 => $first[1], 2 => ['b', 'example2', 'dc=b']];
     $did = ' FOG set the domain of these LDAP servers: ';
-    // The list needs one domain, and typed domains need two.
+    $not = ' FOG set no domain for this LDAP server. "Set the domains" on the list of LDAP servers sets one for every server. '
+        . 'People then type the domain to sign in, for example kim@example.com.';
+    // The list needs a domain on the only server, or two. Typed domains need two.
     $two = $list ? '' : ' Two or more servers now have a domain, so people sign in with their name and the domain, for example kim@example.com.';
     $one = $list ? ' People choose their domain on the Directory sign-in page.' : '';
     $answer = $save(0, 'dc=new', $first, 4);
-    $check('a new server beside a domain', 0 < strpos($answer['msg'] ?? '', "!{$did}b (b), new (new).$two $people"));
-    $check('the page stores no posted domain', ['a' => 'example1', 'b' => 'b', 'new' => 'new'] === $stored() && !isset(FOGController::$saved[0][1]['domain']));
+    $check('a new server beside a domain', ($list ? "{$did}b (b), new (new).$one $people" : $not) === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
+    $check('the page stores no posted domain', ['a' => 'example1', 'b' => $list ? 'b' : null] + ($list ? ['new' => 'new'] : []) === $stored() && !isset(FOGController::$saved[0][1]['domain']));
     $answer = $save(0, 'dc=new', $none, 4);
     $check('a new server beside two without a domain', 0 < strpos($answer['msg'] ?? '', $list ? "!{$did}a (a), b (b), new (new).$one $people" : "!{$did}new (new)."));
     $check('and no other text while people sign in as before', $list || false === strpos($answer['msg'], 'Two or more'));
     $answer = $save(0, 'dc=new', [], 4);
     $check('the first server', "{$did}new (new).$one" === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
     $answer = $save(0, 'dc=new', $second, 4);
-    $check('a third domain says only itself', "{$did}new (new)." === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
+    $check('a third server says only what FOG did', ($list ? "{$did}new (new)." : $not) === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
     $check('no account without a link: no number', false === strpos($save(0, 'dc=new', $first, 0)['msg'], 'LDAP accounts'));
     $plain = 'LDAP Server updated!';
     $check('an edit without another domain says nothing', $plain === $save(1, 'ou=x,dc=a', $second, 4)['msg'] && 'example1' === FOGController::$saved[0][1]['domain']);
     $check('an edit with another domain says so', "$plain{$did}a (c)." === $save(1, 'dc=c', $second, 4)['msg'] && 'c' === FOGController::$saved[0][1]['domain']);
     DomainPageDb::$refuse = true;
-    $failed = $save(0, 'dc=new', $first, 4);
+    $failed = $save(0, 'dc=new', $none, 4);
     DomainPageDb::$refuse = false;
     $check('a save that failed says only why, without the query', 'The database did not store the change. Try again.' === ($failed['error'] ?? '') && !isset($failed['msg']));
 

@@ -2,7 +2,8 @@
 /**
  * The domains that the sign-in form gets from the LDAP plugin.
  *
- *   - one server with a domain gives a list already, none gives none;
+ *   - the only server with its domain gives a list already, and so do two
+ *     domains. One domain beside a server without one gives none;
  *   - no setting hides the list;
  *   - a database that does not answer gives no list and one log line, and the
  *     form does not fail;
@@ -58,7 +59,7 @@ $check('a server without a domain is not in the list', $both === $list($two + [3
 $check('what another plugin gave stays', ['other', 'example1', 'example2'] === $list($two, ['other']));
 $check('no server', [] === $list([]));
 $check('no domain', [] === $list([1 => $dc(1, null, []), 2 => $dc(2, null, [])]));
-$check('one domain', ['example1'] === $list([1 => $two[1], 2 => $dc(2, null, [])]));
+$check('one domain and two servers: the others could not sign in', [] === $list([1 => $two[1], 2 => $dc(2, null, [])]) && [] === $list([1 => $two[1], 2 => $dc(2, null, []), 3 => $dc(3, '', [])]));
 $check('one server', ['example1'] === $list([1 => $two[1]]));
 $check('the stored domain, and not the one of the search base', ['example1'] === $list([1 => $dc(1, 'example1', [], ['searchDN' => 'dc=other,dc=com'])]));
 $check('nothing in the log', [] === $errorLog);

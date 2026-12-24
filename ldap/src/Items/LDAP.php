@@ -728,6 +728,22 @@ class LDAP extends \FOG\Base\FOGController
         return array_filter(array_column(self::_domainRows($lock), 'domain', 'id'), 'strlen');
     }
     /**
+     * The domains for the list on the Directory sign-in page.
+     *
+     * None while only one of several servers has a domain. With a list the
+     * people of the other servers could not sign in, and without one every
+     * server is asked.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array as domains()
+     */
+    public static function listedDomains()
+    {
+        $rows = self::_domainRows();
+        $domains = array_filter(array_column($rows, 'domain', 'id'), 'strlen');
+        return 1 === count($domains) && count($rows) > 1 ? [] : $domains;
+    }
+    /**
      * The names of the servers that no person can use to sign in, because
      * two or more others have a domain.
      *
@@ -927,17 +943,26 @@ class LDAP extends \FOG\Base\FOGController
     {
         $rows = self::_domainRows(true);
         $before = array_filter(array_column($rows, 'domain', 'id'), 'strlen');
-        // Without a list on the sign-in form the others wait until two servers
-        // have a domain anyway. A second one makes people type it.
-        $wait = $new && !$before && !self::hasSignInList();
         $have = array_filter($rows, static function ($row) {
             return '' !== $row['domain'];
         });
-        $set = $copies = [];
-        foreach (self::_withoutDomain($rows) as $row) {
-            if ($wait && $row['id'] !== $new) {
-                continue;
+        $todo = self::_withoutDomain($rows);
+        if ($new && !self::hasSignInList()) {
+            // Two domains make people type one, and only an administrator
+            // turns that on. So a new server gets the first domain or none.
+            $todo = array_filter($todo, static function ($row) use ($new) {
+                return $row['id'] === $new;
+            });
+            if ($before) {
+                self::$_domainNotes[] = _('FOG set no domain for this LDAP server. "Set the domains" on the list of LDAP servers sets one for every server. People then type the domain to sign in, for example kim@example.com.');
+                foreach ($todo as $row) {
+                    self::_noteDomains([], [], [self::_copyText($row, $have)]);
+                }
+                return $before;
             }
+        }
+        $set = $copies = [];
+        foreach ($todo as $row) {
             $copies[$row['id']] = self::_copyText($row, $have);
             $row['domain'] = self::_freeDomain($row, array_column($have, 'domain'));
             if ('' !== $row['domain']) {
