@@ -257,7 +257,7 @@ namespace FOG\Plugins\LDAP\Items {
                     $works = '' === $args[1] || $args[1] === ($server['passwords'][$args[0]] ?? null);
                     $GLOBALS['boundAs'] = $works ? $args[0] : null;
                     $GLOBALS['binds'][] = $args[0];
-                    $GLOBALS['ldapError'] = $works ? 0 : 49;
+                    $GLOBALS['ldapError'] = $works ? 0 : $server['bindCodes'][$args[0]] ?? 49;
                     return $works;
                 case 'read':
                     if ('' !== (string)$args[0]) {
@@ -389,7 +389,9 @@ namespace {
             if (!$this->isValid()) {
                 $this->data['id'] = self::insert($this->data, $this->plain);
             }
-            self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data;
+            // A column that nobody set keeps what the table has.
+            self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data
+                + (self::$rows[$this->data['id']] ?? []);
             return $this;
         }
         public static function cut($name)
@@ -407,7 +409,8 @@ namespace {
                 }
             }
             $id = 10 + count(self::$rows);
-            self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data;
+            // The default of uAllowAPI is on.
+            self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data + ['api' => '1'];
             return $id;
         }
     }

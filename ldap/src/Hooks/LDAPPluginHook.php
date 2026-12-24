@@ -277,6 +277,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $others = [];
         $several = [];
         $noGroup = [];
+        $silent = [];
         foreach (\FOG\Router\Route::getList('ldap') as $ldap) {
             $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
             $answer = $askServer($LDAP);
@@ -286,10 +287,16 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if (is_array($answer) && false !== $answer['matched']) {
                 $answers[] = $answer + [
                     'server' => $LDAP,
-                    'external' => $hasLinks ? $LDAP->signedInID() : ''
+                    'external' => $hasLinks ? $LDAP->signedInID() : '',
+                    // The servers before this one that did not answer.
+                    'silent' => $silent
                 ];
             } else {
                 $others[] = $LDAP;
+                // A server that $askServer skips was not asked.
+                if (is_array($answer) && !$LDAP->answered()) {
+                    $silent[] = $LDAP->get('name');
+                }
                 if ($LDAP->inNoMappedGroup()) {
                     $noGroup[] = [
                         'server' => $LDAP,
@@ -370,6 +377,16 @@ class LDAPPluginHook extends \FOG\Base\Hook
         // OR-ing allowapi across servers would let a server that grants
         // nothing else still hand out API access.
         //
+        // A server before it that did not answer could be the one that keeps
+        // API access off. So this sign-in can turn it off, and never on.
+        $api = $answers[0]['server']->get('allowapi');
+        if ($answers[0]['silent']) {
+            $api = $api && $tmpUser->get('api') ? $api : '0';
+            error_log(
+                'FOG LDAP: no definite answer from ' . implode(', ', $answers[0]['silent'])
+                . ', so this sign-in does not turn on API access for FOG account ' . $tmpUser->get('id')
+            );
+        }
         // A lookup that fails answers false. That must not clear a name that
         // an earlier sign-in stored.
         $display = $answers[0]['display']();
@@ -378,7 +395,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         $tmpUser
             ->set('display', $display)
-            ->set('api', $answers[0]['server']->get('allowapi'))
+            ->set('api', $api)
             ->set('authsource', self::AUTH_SOURCE);
         self::_syncTargets($tmpUser, $roleIds, $groupIds);
         $tmpUser->save();
@@ -849,7 +866,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             error_log('FOG LDAP: a server does not count for FOG account ' . $userId . ': ' . $reason);
         }
         if ($userId < 1) {
-            $user = self::_createUser($name);
+            $user = self::_createUser($name, (bool)$accepted[0]['silent']);
         }
         // An API-only account never signs in here.
         if ($user->isAPIOnly()) {
@@ -903,12 +920,13 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * object updates the row that has the name, so this inserts and fails
      * when the name exists.
      *
-     * @param string $name the username
+     * @param string $name   the username
+     * @param bool   $apiOff whether it starts without API access
      *
      * @throws \Exception when there is no new account
      * @return \FOG\Items\User the stored account
      */
-    private static function _createUser($name)
+    private static function _createUser($name, $apiOff)
     {
         $taken = new \Exception('another account took the name', self::TAKEN);
         $new = (new \FOG\Items\User())
@@ -917,6 +935,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // Never the directory password: only something that no typed
             // password can match.
             ->set('password', self::getToken(64));
+        if ($apiOff) {
+            // The column defaults to on.
+            $new->set('api', '0');
+        }
         if (method_exists($new, 'plainInsert')) {
             try {
                 $saved = $new->plainInsert()->save();
