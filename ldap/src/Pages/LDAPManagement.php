@@ -1112,16 +1112,9 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $port
         );
         // What the stored row already lacks, as LDAP::save() reads it.
-        $storedGaps = [];
-        if (1 === (int)$this->obj->get('kerberos')) {
-            if ('' === trim((string)$this->obj->get('kerberosRealms'), ", \t\r\n")) {
-                $storedGaps[] = 'kerberosRealms';
-            }
-            if ('' === trim((string)$this->obj->get('bindDN'))) {
-                $storedGaps[] = 'bindDN';
-            }
-        }
-        $rules = self::_rules($storedGaps);
+        $rules = self::_rules(
+            array_keys(\FOG\Plugins\LDAP\Items\LDAP::kerberosMissing($this->obj))
+        );
         $nestedGroups = (
             filter_input(INPUT_POST, 'nestedGroups') ?:
             $this->obj->get('nestedGroups')

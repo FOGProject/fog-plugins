@@ -593,7 +593,7 @@ class LDAP extends \FOG\Base\FOGController
      *
      * @return array the messages, by the field that is empty
      */
-    private static function _kerberosMissing(self $server)
+    public static function kerberosMissing(self $server)
     {
         $missing = [];
         if (1 !== (int)$server->get('kerberos')) {
@@ -618,13 +618,13 @@ class LDAP extends \FOG\Base\FOGController
      */
     private function _assertKerberosUsable()
     {
-        $missing = self::_kerberosMissing($this);
+        $missing = self::kerberosMissing($this);
         if (count($missing) < 1) {
             return;
         }
         $new = array_diff_key(
             $missing,
-            self::_kerberosMissing(new self((int)$this->get('id')))
+            self::kerberosMissing(new self((int)$this->get('id')))
         );
         if (count($new) > 0) {
             throw new \Exception(reset($new));

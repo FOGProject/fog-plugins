@@ -405,9 +405,14 @@ namespace {
         echo "skip: FOG_CORE is not set, so core's own getter is not used\n";
     } else {
         $out = [];
-        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' core-reads 2>/dev/null', $out, $status);
+        $errors = tempnam(sys_get_temp_dir(), 'corereads');
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' core-reads 2>' . escapeshellarg($errors), $out, $status);
         $reads = json_decode((string)end($out), true);
         $check('core renders the reads', 0 === $status && is_array($reads));
+        if (0 !== $status || !is_array($reads)) {
+            echo "child exit $status, stderr:\n", file_get_contents($errors);
+        }
+        unlink($errors);
         $reads = (array)$reads;
         $check('the fake database holds the node password', false !== strpos(json_encode($reads['raw-storagenode'] ?? null), CANARY . '-node-pass'));
         $check('the fake database holds the host secrets', false !== strpos(json_encode($reads['raw-host'] ?? null), CANARY . '-ad'));

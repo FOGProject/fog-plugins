@@ -138,7 +138,21 @@ namespace {
             if (PHP_VERSION_ID < 80100) {
                 $obj->setAccessible(true);
             }
-            $obj->setValue($page, new StoredObject($stored));
+            // LDAP::kerberosMissing() takes an LDAP, as the real page holds.
+            $double = 'FOG\Plugins\LDAP\Pages\LDAPManagement' !== $class
+                ? new StoredObject($stored)
+                : new class ($stored) extends \FOG\Plugins\LDAP\Items\LDAP {
+                    private $_values;
+                    public function __construct(array $values = [])
+                    {
+                        $this->_values = $values;
+                    }
+                    public function get($key = '')
+                    {
+                        return $this->_values[$key] ?? '';
+                    }
+                };
+            $obj->setValue($page, $double);
             return $page;
         };
         $call = static function ($object, $method, ...$args) {

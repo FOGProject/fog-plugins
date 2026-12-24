@@ -59,8 +59,8 @@
             });
         });
     });
-    // Resets the node selector of the selected group is not
-    // the selected nodes storage group.
+    // Resets the node selector if the selected group does not hold
+    // the selected node.
     groupSelector.on('change', function(e, fromScript) {
         var nodeID = nodeSelector.val(),
             groupID = this.value;
