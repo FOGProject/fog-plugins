@@ -86,14 +86,31 @@ class WindowsKey_Report extends \FOG\Pages\ReportManagement
         }
         \FOG\Router\Route::listem('windowskey');
 
-        return (array) json_decode(\FOG\Router\Route::getData(), true);
+        $payload = (array) json_decode(\FOG\Router\Route::getData(), true);
+        // Where core seals the key (1.9), the row holds the sealed value and
+        // the edit page shows only a masked key. Show the list's mask, and
+        // nothing for a key that does not open. An older core keeps the
+        // rows as they are.
+        if (class_exists('\\FOG\\Util\\StoredSecret')) {
+            foreach ($payload['data'] ?? [] as $index => $row) {
+                $payload['data'][$index]['key']
+                    = \FOG\Plugins\WindowsKey\Hooks\AddWindowskeyAPI::maskKey(
+                        \FOG\Plugins\WindowsKey\Items\WindowsKey::decodeStoredKey(
+                            $row['key'] ?? ''
+                        )
+                    );
+            }
+        }
+
+        return $payload;
     }
     /**
-     * May the current user read the full keys this report shows?
+     * May the current user read the keys this report shows?
      *
      * The report sits on core's `report` page node, so the page gate asks
      * only for report.view -- which the read-only Legacy Restricted role
-     * holds. The grid and its CSV export carry every key unmasked. Core
+     * holds. On a core before 1.9, the grid and its CSV export carry every
+     * key unmasked. Core
      * gates its own Product Keys report on host.edit for the same reason
      * (GHSA-q38j-qx5x-w25v); this is the plugin's equivalent. A plugin has
      * no way to map its report in Authorization::REPORT_NODES, so the

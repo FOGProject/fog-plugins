@@ -728,6 +728,20 @@ namespace FOG\Util {
                 : (string)$info['value'];
         }
     }
+
+    // The autoloader below would make an empty StoredSecret, so
+    // class_exists() would be true with no open(). The values in these tests
+    // are unsealed, and core's open() returns such a value as it is. A test
+    // that declares its own class keeps it.
+    if (!class_exists(__NAMESPACE__ . '\\StoredSecret', false)) {
+        class StoredSecret
+        {
+            public static function open($value)
+            {
+                return $value;
+            }
+        }
+    }
 }
 
 

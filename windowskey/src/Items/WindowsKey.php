@@ -86,6 +86,12 @@ class WindowsKey extends \FOG\Base\FOGController
     public static function decodeStoredKey($stored)
     {
         $key = (string)$stored;
+        // A list row holds the value as core stores it, sealed on 1.9. Open
+        // it first. An unsealed value comes back as it is, and one that
+        // cannot be opened comes back empty.
+        if (class_exists('\\FOG\\Util\\StoredSecret')) {
+            $key = (string)\FOG\Util\StoredSecret::open($key);
+        }
         // A value already shaped like a product key is the plain key. Some
         // plain keys are also valid base64 that decodes to valid UTF-8, so
         // the base64 reading below must never get the chance to win.
