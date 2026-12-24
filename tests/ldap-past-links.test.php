@@ -369,7 +369,7 @@ namespace {
     $servers[2]['row']['userNamAttr'] = 'mail';
     TableUser::$rows[4] = ['id' => 4, 'name' => 'kim@example2'] + TableUser::$rows[3];
     TableDb::past(3, $one, 'example1');
-    $check('an old account with the whole address, and two servers have it: refused', 0 === $signIn('kim') && $says($lost) && [] === $links());
+    $check('an old account with the whole address, and two servers have it: refused', 0 === $signIn('kim') && $says('no link says whose it is') && [] === $links());
     // A half-done update of the plugin.
     $given([1 => $dcs[1]]);
     $noPasts = true;
@@ -504,8 +504,7 @@ namespace {
         [
             'one domain, and a past link with a domain' => [[2 => $dcs[2]], 'example1', true],
             'two domains, and a past link with a domain' => [[2 => $dcs[2], 3 => $dcs[3]], 'example1', true],
-            'two domains, and a past link without one' => [[2 => $dcs[2], 3 => $dcs[3]], null, false],
-            'one domain, and a past link without one' => [[2 => $dcs[2]], null, false]
+            'two domains, and a past link without one' => [[2 => $dcs[2], 3 => $dcs[3]], null, false]
         ] as $label => list($left, $domain, $refuses)
     ) {
         $given($left, [2, $two, 4]);

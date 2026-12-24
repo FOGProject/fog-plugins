@@ -11,8 +11,9 @@
  *      counted for the account in the reference.
  *   2. Who gets in has the account that they had, or a new one. Nobody gets
  *      the account of another person, unless the reference gives it too. A
- *      new account never stands beside a disabled one with the name, or one
- *      whose servers did not all answer.
+ *      new account in place of a refusal never stands beside a disabled one
+ *      with the name. Every other server answered, and an entry with the typed
+ *      name there has an ID that no disabled account is linked to.
  *   3. Nobody gets in when the server of the chosen domain refuses them.
  *   4. No server gets a password that it did not get before, except the
  *      server of the domain.
@@ -23,7 +24,9 @@
  *
  * tests/fixtures/ldap-domains-reference.txt holds what the reference did in
  * the first worlds when there were no domains in the code. So a change of the
- * reference fails too. "reference" as the first argument prints that file.
+ * reference fails too. "reference" as the first argument prints that file. It
+ * is made with ldap/ of commit 0a84053f7487a403b965cd6515d970cd9318c518 of main.
+ * Use that code again after a change of the worlds, and never the code of today.
  *
  * Usage: php tests/ldap-domains-differential.test.php [worlds [first seed]]
  * Exit status 0 = pass, 1 = fail.
@@ -195,7 +198,16 @@ namespace {
         ],
         'kim and kim@a.com, no bind account, no accounts' => ['servers' => $alone, 'people' => $wholeName('kim')],
         'jd and jd@a.com, no bind account' => ['servers' => $alone, 'people' => $wholeName('jd'), 'users' => $userOf(4, 'jd@a.com')],
-        'jd and jd@a.com, no bind account, no accounts' => ['servers' => $alone, 'people' => $wholeName('jd')]
+        'jd and jd@a.com, no bind account, no accounts' => ['servers' => $alone, 'people' => $wholeName('jd')],
+        'disabled, another name, linked at b, b is down' => ['servers' => $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'boss', '1'), 'links' => $atB, 'down' => ['dc2']],
+        'disabled, another name, linked at b, a new password at a' => ['servers' => $two, 'people' => $kim('new', 'pw'), 'users' => $userOf(3, 'boss', '1'), 'links' => $atB],
+        'disabled, another name, linked at b, beside a local kim' => ['servers' => $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'boss', '1') + $userOf(9, 'kim', '0', ''), 'links' => $atB],
+        'disabled kim@b.com beside a local kim, b is down' => [
+            'servers' => $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'kim@b.com', '1') + $userOf(9, 'kim', '0', ''), 'links' => $atB, 'down' => ['dc2']
+        ],
+        'linked at b, b gives no ID now' => [
+            'servers' => [2 => ['hasIDs' => false] + $two[2]] + $two, 'people' => $kim('pw', 'pw'), 'users' => $userOf(3, 'kim'), 'links' => $atB
+        ]
     ];
 
     // The world as it is before each sign-in.
@@ -479,6 +491,31 @@ namespace {
                                 }
                             }
                         }
+                        // Every other server answered, and an entry with the typed
+                        // name there is known, and of nobody who is disabled.
+                        foreach ($isNew && !$wasNew ? $world['servers'] : [] as $number => $one) {
+                            if ($number === $server) {
+                                continue;
+                            }
+                            if (in_array('dc' . $number, $world['down'], true)) {
+                                $bad(2, 'a new account while another server is down');
+                            }
+                            foreach ($world['people'] as $other) {
+                                $entry = $other['entries'][$one['directory']] ?? null;
+                                if (!$entry || $name !== $entry['uid' === $one['attribute'] ? 'uid' : 'mail'] || (!$one['bind'] && $password !== $entry['password'])) {
+                                    // No such entry, or the server does not say it.
+                                    continue;
+                                }
+                                if ('' === $entry['id'] || !$one['hasIDs']) {
+                                    $bad(2, 'a new account beside an entry without an ID');
+                                }
+                                foreach ($world['links'] as $link) {
+                                    if ($link[1] === $entry['id'] && $world['users'][$link[2]]['disabled']) {
+                                        $bad(2, 'a new account beside the entry of a disabled one');
+                                    }
+                                }
+                            }
+                        }
                         if ($now['id'] && $again['id'] !== $now['id']) {
                             $bad(2, 'not the same account the second time');
                         }
@@ -595,6 +632,9 @@ namespace {
         exit(0);
     }
 
+    if (!isset($argv[1]) && count($expected) !== $cases['as recorded']) {
+        $fails['a recorded world is missing'] = [count($expected) - $cases['as recorded'], $fixture];
+    }
     ksort($fails);
     foreach ($fails as $kind => list($count, $one)) {
         echo "FAIL: $kind, $count times. The smallest: $one\n";

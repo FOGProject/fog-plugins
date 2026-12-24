@@ -13,6 +13,11 @@ cff6e0edc9e5 the mail address has the domain of another server
 ba88938d1693 kim and kim@a.com, no bind account, no accounts
 e4d9fc6713a6 jd and jd@a.com, no bind account
 1dbd3af5b8bc jd and jd@a.com, no bind account, no accounts
+8128b7b3a4e0 disabled, another name, linked at b, b is down
+71137641f8ed disabled, another name, linked at b, a new password at a
+97b082abf46b disabled, another name, linked at b, beside a local kim
+81f5dbae2d92 disabled kim@b.com beside a local kim, b is down
+83989f2da95a linked at b, b gives no ID now
 54922f22cb8d 1
 13ef9490a84b 2
 1cec3a734524 3

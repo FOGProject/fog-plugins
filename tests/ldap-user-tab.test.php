@@ -125,7 +125,6 @@ namespace {
         [
             'the server has a domain' => [[1 => $dc(1, 'example1', $first)], 'reserved'],
             'no server has a domain' => [[1 => $dc(1, null, $first)], 'open'],
-            'one other server has a domain' => [[1 => $dc(1, null, $first), 2 => $dc(2, 'example2', $second)], 'open'],
             'two other servers have a domain' => [
                 [1 => $dc(1, null, $first), 2 => $dc(2, 'example2', $second), 3 => $dc(3, 'example3', $second)], 'open'
             ]

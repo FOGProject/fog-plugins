@@ -356,8 +356,40 @@ namespace {
     $check('the password fits at the server that the account is linked to: no second account', 'refused' === $signIn('kim', 'example1') && ['kim'] === $names() && $log('the password fits at server2'));
     $given($mixed($one, ['kim' => $two, 'kim@example1' => $three]), ['kim@example1' => 'ldap']);
     $check('and the account can be the one of a third person: refused', 'refused' === $signIn('kim', 'example1') && [] === $links());
-    // Nobody has an ID.
+    $given($mixed($one, ['kim' => $two]), ['kim' => 'ldap'], [2, 'ad:' . substr($two, 5), 3]);
+    $check('also when it gives another kind of ID now', 'refused' === $signIn('kim', 'example1') && ['kim'] === $names() && $log('the password fits at server2'));
+    $given($mixed($one, ['kim' => '']), ['kim' => 'ldap'], [2, $two, 3]);
+    $check('or none', 'refused' === $signIn('kim', 'example1') && ['kim'] === $names() && $log('no external ID'));
+    $given($mixed($one, ['kim' => $three]), ['kim' => 'ldap'], [2, $two, 3]);
+    $check('another ID of the same kind is another person', 'kim@example1' === $signIn('kim', 'example1') && [[1, $one, 11], [2, $two, 3]] === $links());
+    // The entry of server 2 has a disabled account, with any name.
+    foreach (['kim', 'boss'] as $name) {
+        $given($mixed($one, ['kim' => $two]), [$name => 'ldap'], [2, $two, 3]);
+        TableUser::$rows[3]['disabled'] = '1';
+        $check("a disabled $name: no second account", 'refused' === $signIn('kim', 'example1') && [$name] === $names() && $log('If it is, enable that account. Only when it belongs to another person, rename it'));
+    }
+    $given($mixed($one, ['kim' => $two]), ['boss' => 'ldap'], [2, $two, 3]);
+    TableUser::$rows[3]['disabled'] = '1';
+    $servers[2]['row'] = ['bindDN' => '', 'bindPwd' => ''] + $servers[2]['row'];
+    $servers[2]['anonymous'] = 50;
+    $servers[2]['passwords']['uid=kim,dc=x'] = 'secret';
+    $check('also when server 2 has no bind account, and the password fits', 'refused' === $signIn('kim', 'example1') && ['boss'] === $names() && $log('is disabled'));
+    // Server 1 knows the typed name, so it is as without a domain.
+    $given($mixed($one, []));
+    $check('a new account has the name that the server knows as typed', 'kim@example1' === $signIn('kim@example1', 'example1'));
+    $given($mixed($one, ['kim@example1' => '']));
+    // Another DN and no ID.
+    $servers[2]['names']['kim@example1'] = ['uid=kim,dc=y'];
+    $check('and the name must be the one of one person there too', 'refused' === $signIn('kim@example1', 'example1') && [] === $names());
+    // Server 2 finds the entry, and is too busy for the password.
+    $given($mixed($one, ['kim' => $two]));
+    $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
+    $servers[2]['bindCodes'] = ['uid=kim,dc=x' => 51];
+    $check('a server that is busy: refused', 'refused' === $signIn('kim', 'example1') && [] === $names() && $log('could not check server2'));
     $given($mixed('', ['kim' => '']));
+    $check('nobody has an ID: refused', 'refused' === $signIn('kim', 'example1') && [] === $names() && $log('no external ID'));
+    // Server 1 gives no ID.
+    $given($mixed('', ['kim' => $two]));
     $servers[2]['row'] = ['useGroupMatch' => '1', 'grpSearchDN' => 'dc=x', 'grpNamAttr' => 'cn', 'grpMemberAttr' => 'member', 'nestedGroups' => 'off'] + $servers[2]['row'];
     $servers[2]['groups'] = ['cn=staff,dc=x' => ['cn' => ['staff'], 'member' => ['uid=kim,dc=x']]];
     $mapped = [2 => ['staff']];
@@ -440,8 +472,9 @@ namespace {
     $down = ['dc2'];
     $check('an account without a link, and the other server is down: refused', 'refused' === $signIn('kim@example1') && $log('could not check server2'));
     $given($none);
-    $check('a new account does not wait for a server that is down', 'kim' === $signIn('kim@example1'));
+    $check('a new account waits for a server that is down, as without domains', 'refused' === $signIn('kim@example1') && [] === $names() && $log('could not check server2'));
     $down = [];
+    $check('and is there when the server is back', 'kim' === $signIn('kim@example1'));
     $given($none, ["k\u{E9}m" => 'ldap']);
     $servers[1] = $dc(1, 'example1', ['kem' => $one]);
     $check('an account whose name differs by an accent', 'refused' === $signIn('kem@example1') && [] === $links());
@@ -563,7 +596,7 @@ namespace {
             $given($company, $whole);
             $down = ['dc2'];
             $got = $signIn(...$typed);
-            $check("$label, and the other server is down: $got", ($isTyped ? 'local' : 'refused') === $got &&[] === $links() && 1 === count($names()));
+            $check("$label, and the other server is down: $got", ($isTyped ? 'local' : 'refused') === $got && [] === $links() && 1 === count($names()));
             $down = [];
             $given($company, $whole, [2, $two, 3]);
             $got = $signIn(...$typed);

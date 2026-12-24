@@ -263,7 +263,7 @@ namespace {
         $down = ['dc2'];
         $now = $enter('kim');
         // As without domains, core compares the random password of the account.
-        $check("the linked server is down, the same name with $label: '$now'", 'core' === $now &&[2 => 3] === $servedBy());
+        $check("the linked server is down, the same name with $label: '$now'", 'core' === $now && [2 => 3] === $servedBy());
     }
     $linked($two);
     TableDb::link(1, $two, 4);

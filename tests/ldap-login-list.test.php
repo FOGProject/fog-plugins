@@ -45,7 +45,7 @@ $check('FOG Settings shows the on/off setting as a switch', [
 // What the form gets, as core asks for it.
 $list = static function (array $dcs, array $before = []) {
     $GLOBALS['servers'] = $dcs;
-    $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = $GLOBALS['locks'] =Audit::$rows = [];
+    $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = $GLOBALS['locks'] = Audit::$rows = [];
     newRequest();
     $domains = $before;
     foreach ($GLOBALS['listeners']['LOGIN_PAGE_DOMAINS'] as $listener) {

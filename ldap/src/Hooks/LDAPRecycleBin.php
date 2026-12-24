@@ -192,7 +192,8 @@ class LDAPRecycleBin extends \FOG\Base\Hook
      * the account.
      *
      * The past link of the account says it. Without one an administrator
-     * released the account, or somebody else has it now.
+     * released the account, or somebody else has it now. For a server without
+     * a domain FOG assumes that only when the account has another link.
      *
      * @param int $serverId the LDAP server
      *
@@ -213,7 +214,7 @@ class LDAPRecycleBin extends \FOG\Base\Hook
             $past = self::_find(['server' => null, 'domain' => $domain] + $link, $pasts[(int)$link['user']] ?? []);
             if ($past) {
                 $done = array_merge($done, array_column($past, 'id'));
-            } elseif (null !== $domain) {
+            } elseif (null !== $domain || count(LDAPIdentity::locked('liUserID', $link['user'])) > 1) {
                 $go[] = $link['id'];
             }
         }

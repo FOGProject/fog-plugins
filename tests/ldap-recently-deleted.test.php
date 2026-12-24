@@ -291,8 +291,7 @@ namespace {
     // Server 1 has nobody with the name, so it is certain who kim is.
     $servers[1]['names'] = [];
     $signIn('kim@example2');
-    // Its past link reserved nothing, so FOG cannot tell a release.
-    $check('a server without a domain, and the account is released: as with no domain', '' === $restore('ldap', 4) && [[2, $two, 3], [4, $three, 3]] === $links());
+    $check('a server without a domain, and somebody else has the account now', '' === $restore('ldap', 4) && [[2, $two, 3]] === $links());
 
     /*
      * No domain: core decides.
@@ -301,7 +300,14 @@ namespace {
     $given($plain, $kim);
     $delete('ldap', 1);
     $check('no domain: the name decides', 3 === $signIn('kim') && [[2, $two, 3]] === $links());
-    $check('no domain: core puts the link back', '' === $restore('ldap', 1) && [$kim, [2, $two, 3]] === $links());
+    $check('no domain: the account has another link, so the old one stays away', '' === $restore('ldap', 1) && [[2, $two, 3]] === $links());
+    $given($plain, $kim);
+    $delete('ldap', 1);
+    $release();
+    $check('no domain, and no other link: core puts the link back', '' === $restore('ldap', 1) && [$kim] === $links());
+    $given($plain, $kim, [2, $two, 3]);
+    $delete('ldap', 1);
+    $check('no domain, another link, and the past link is there: it comes back', '' === $restore('ldap', 1) && [$kim, [2, $two, 3]] === $links() && [] === $pasts());
     $given($plain, $kim);
     $delete('ldap', 1);
     $check('no domain: nothing in between', '' === $restore('ldap', 1) && [$kim] === $links() && [] === $pasts());

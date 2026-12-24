@@ -1793,7 +1793,7 @@ class LDAP extends \FOG\Base\FOGController
          * Test the username for funky characters and return
          * immediately if found.
          */
-        if (!self::_isUsername($user)) {
+        if (!self::_canAskFor($user)) {
             return false;
         }
         /**
@@ -2098,7 +2098,7 @@ class LDAP extends \FOG\Base\FOGController
      *
      * @return bool
      */
-    private static function _isUsername($user)
+    private static function _canAskFor($user)
     {
         return 1 === preg_match(\FOG\Items\User::PATTERN, $user)
             || 1 === preg_match('/^\w{1,2}$/D', $user);
@@ -2120,7 +2120,7 @@ class LDAP extends \FOG\Base\FOGController
          * Test the username for funky characters and return
          * immediately if found.
          */
-        if (!self::_isUsername($user)) {
+        if (!self::_canAskFor($user)) {
             return false;
         }
         /**

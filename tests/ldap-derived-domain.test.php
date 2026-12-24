@@ -10,7 +10,7 @@
  *   - a domain that a caller sends is ignored;
  *   - a new server is stored whatever happens to its domain, except when the
  *     domains cannot be read;
- *   - a new server and the sign-in page set all missing domains;
+ *   - a new server and LDAP::setDomains() set all missing domains;
  *   - FOG 1.8 has no list, and sets no domain;
  *   - no administrator is needed who has a link, because a domain shuts out
  *     nobody;
@@ -306,7 +306,7 @@ namespace {
     $check('and so does a change', '' !== run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [] === $savedRows);
 
     /*
-     * What the sign-in page does.
+     * LDAP::setDomains() alone.
      */
     $given([1 => ['dc=a'], 2 => ['dc=b', 'typed'], 3 => ['dc=a']]);
     $why = $set();
