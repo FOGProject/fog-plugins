@@ -1603,7 +1603,7 @@ class LDAP extends \FOG\Base\FOGController
              * If user unable to bind return immediately
              */
             if (!$bind) {
-                $this->_answered = self::_isRefusal([$this->errno()]);
+                $this->_answered = self::_isRefusal([$this->_bindResult()]);
                 error_log(
                     sprintf(
                         '%s %s() %s. %s: %s',
@@ -1650,7 +1650,7 @@ class LDAP extends \FOG\Base\FOGController
              */
             $codes = [];
             if (!@$this->bind($userDN, $pass)) {
-                $codes[] = $this->errno();
+                $codes[] = $this->_bindResult();
                 // No other format for a server that did not answer: each
                 // one waits again.
                 if ($this->_noAnswer($server)) {
@@ -1661,14 +1661,14 @@ class LDAP extends \FOG\Base\FOGController
             // The DN when it worked, or else a name that is not a DN.
             $boundAs = $userDN;
             if (!@$this->bind($userDN, $pass)) {
-                $codes[] = $this->errno();
+                $codes[] = $this->_bindResult();
                 if ($this->_noAnswer($server)) {
                     return false;
                 }
                 $userDN = $userDN2;
             }
             if (!@$this->bind($userDN, $pass)) {
-                $codes[] = $this->errno();
+                $codes[] = $this->_bindResult();
                 $this->_answered = self::_isRefusal($codes);
                 error_log(
                     sprintf(
@@ -1749,7 +1749,7 @@ class LDAP extends \FOG\Base\FOGController
             if (0 !== strcasecmp($boundAs, $userDN)
                 && !@$this->bind($userDN, $pass)
             ) {
-                $this->_answered = self::_isRefusal([$this->errno()]);
+                $this->_answered = self::_isRefusal([$this->_bindResult()]);
                 error_log(
                     sprintf(
                         '%s %s() %s. %s: %s',
@@ -1879,12 +1879,37 @@ class LDAP extends \FOG\Base\FOGController
         return true;
     }
     /**
+     * The LDAP result of the bind that just failed.
+     *
+     * Active Directory also gives invalidCredentials when it could not check
+     * the password, because no logon server answered (sub-code 51f). That
+     * says nothing about the person, so here it is a result of NO_ANSWER.
+     *
+     * Call it before any other LDAP call, which can replace the message.
+     * Never log the message.
+     *
+     * @return int
+     */
+    private function _bindResult()
+    {
+        $message = '';
+        try {
+            @ldap_get_option(self::$_ldapconn, LDAP_OPT_DIAGNOSTIC_MESSAGE, $message);
+        } catch (\Throwable $e) {
+            // Without the message the result counts as it is.
+            $message = '';
+        }
+        return 1 === preg_match('/\bdata\s+51f\b/i', (string)$message)
+            ? self::NO_ANSWER[0]
+            : $this->errno();
+    }
+    /**
      * Whether the binds that failed say that the server refused the person.
      *
      * Without a bind account FOG tries three formats of the name, and some
      * servers answer NOT_A_DN for a format that is not a DN.
      *
-     * @param array $codes the LDAP result of each bind
+     * @param array $codes the _bindResult() of each bind
      *
      * @return bool false also when one of them is another error
      */
@@ -2030,8 +2055,8 @@ class LDAP extends \FOG\Base\FOGController
      * the server refused the password, it has no such entry, or the group
      * search finished. A port that the settings exclude is definite too.
      *
-     * False when the server is down, did not answer or gave another error.
-     * Then nobody knows what it says about the person.
+     * False in every other case. Then nobody knows what the server says about
+     * the person.
      *
      * @return bool
      */

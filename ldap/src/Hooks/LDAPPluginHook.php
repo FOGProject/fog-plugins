@@ -288,7 +288,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 $answers[] = $answer + [
                     'server' => $LDAP,
                     'external' => $hasLinks ? $LDAP->signedInID() : '',
-                    // The servers before this one that did not answer.
+                    // The servers before this one that gave no definite answer.
                     'silent' => $silent
                 ];
             } else {
@@ -324,7 +324,18 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 self::_endRights($user, $noGroup, $others);
                 return null;
             }
+            $asked = $answers;
             list($tmpUser, $answers) = self::_accountFor($user, $answers, $hasLinks ? $others : null);
+            // A server that does not count, and whose root entry was not
+            // read, gave no ID that FOG can trust. That is no definite answer.
+            foreach ($asked as $answer) {
+                if ($answer['server'] === $answers[0]['server']) {
+                    break;
+                }
+                if ($answer['server']->rootUnread()) {
+                    $answers[0]['silent'][] = $answer['server']->get('name');
+                }
+            }
         } catch (\Exception $e) {
             $foreign = self::NOT_THEIRS === $e->getCode();
             self::_refuse($user, $answers, $e);
@@ -377,8 +388,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         // OR-ing allowapi across servers would let a server that grants
         // nothing else still hand out API access.
         //
-        // A server before it that did not answer could be the one that keeps
-        // API access off. So this sign-in can turn it off, and never on.
+        // A server before it that gave no definite answer could be the one that
+        // keeps API access off. So this sign-in can turn it off, and never on.
         $api = $answers[0]['server']->get('allowapi');
         if ($answers[0]['silent']) {
             $api = $api && $tmpUser->get('api') ? $api : '0';
@@ -866,7 +877,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             error_log('FOG LDAP: a server does not count for FOG account ' . $userId . ': ' . $reason);
         }
         if ($userId < 1) {
-            $user = self::_createUser($name, (bool)$accepted[0]['silent']);
+            $user = self::_createUser($name);
         }
         // An API-only account never signs in here.
         if ($user->isAPIOnly()) {
@@ -920,25 +931,24 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * object updates the row that has the name, so this inserts and fails
      * when the name exists.
      *
-     * @param string $name   the username
-     * @param bool   $apiOff whether it starts without API access
+     * It starts without API access, because the column defaults to on.
+     * provisionFromDirectory() then stores what the directory allows.
+     *
+     * @param string $name the username
      *
      * @throws \Exception when there is no new account
      * @return \FOG\Items\User the stored account
      */
-    private static function _createUser($name, $apiOff)
+    private static function _createUser($name)
     {
         $taken = new \Exception('another account took the name', self::TAKEN);
         $new = (new \FOG\Items\User())
             ->set('name', $name)
             ->set('authsource', self::AUTH_SOURCE)
+            ->set('api', '0')
             // Never the directory password: only something that no typed
             // password can match.
             ->set('password', self::getToken(64));
-        if ($apiOff) {
-            // The column defaults to on.
-            $new->set('api', '0');
-        }
         if (method_exists($new, 'plainInsert')) {
             try {
                 $saved = $new->plainInsert()->save();
@@ -949,13 +959,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // FOG 1.6: insert the name first, then save() by the id.
             try {
                 self::$DB->query(
-                    'INSERT INTO `users` (`uName`, `uPass`, `uAuthSource`) '
-                    . 'VALUES (:name, :pass, :source)',
+                    'INSERT INTO `users` (`uName`, `uPass`, `uAuthSource`, `uAllowAPI`) '
+                    . 'VALUES (:name, :pass, :source, :api)',
                     [],
                     [
                         'name' => $name,
                         'pass' => $new->get('password'),
-                        'source' => self::AUTH_SOURCE
+                        'source' => self::AUTH_SOURCE,
+                        'api' => $new->get('api')
                     ]
                 );
             } catch (\PDOException $e) {

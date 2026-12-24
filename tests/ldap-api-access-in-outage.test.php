@@ -64,7 +64,8 @@ namespace {
         }
         $GLOBALS['roleRows'] = [['target' => '2']];
         $GLOBALS['admins'] = [2];
-        $GLOBALS['settings'] = $GLOBALS['groupCodes'] = $GLOBALS['down'] = [];
+        $GLOBALS['settings'] = $GLOBALS['groupCodes'] = $GLOBALS['down'] = $GLOBALS['noMapping'] = [];
+        \FOG\Db\PDODB::$throwOnQueryError = false;
         TableUser::$rows = null === $stored ? [] : [3 => [
             'id' => 3, 'name' => 'kim', 'authsource' => 'ldap', 'password' => 'x',
             'api' => $stored, 'roles' => ['1', '5'], 'usergroups' => []
@@ -126,6 +127,21 @@ namespace {
         },
         'fails in each group search' => static function () {
             $GLOBALS['groupCodes'] = [1, 1];
+        },
+        // kim is in team, team is in fog-admins, and FOG looks one level up.
+        'has more nested groups than FOG looks at' => static function () {
+            $GLOBALS['servers'][1]['row'] = ['nestedGroups' => 'expand', 'nestedDepth' => '1'] + $GLOBALS['servers'][1]['row'];
+            $GLOBALS['servers'][1]['groups'] = [
+                'cn=fog-admins,dc=x' => ['cn' => ['fog-admins'], 'member' => ['cn=team,dc=x']],
+                'cn=team,dc=x' => ['cn' => ['team'], 'member' => ['uid=kim,dc=x']]
+            ];
+        },
+        'has mappings that the database does not give' => static function () {
+            $GLOBALS['noMapping'] = [1];
+        },
+        'has mappings whose query throws' => static function () {
+            $GLOBALS['noMapping'] = [1];
+            \FOG\Db\PDODB::$throwOnQueryError = true;
         }
     ];
     // Here FOG cannot look up the name at server 1, so a new person gets no
@@ -177,6 +193,44 @@ namespace {
         }
     ];
 
+    /*
+     * Active Directory says in the message of result 49 why it refused. The
+     * three places where FOG binds as the person, and the name of that bind.
+     */
+    $message = static function ($code) {
+        return "80090308: LdapErr: DSID-0C09044E, comment: AcceptSecurityContext error, data $code, v4563";
+    };
+    $places = [
+        'the entry that the bind account found' => ['uid=kim,dc=x', static function () {
+            $GLOBALS['servers'][1]['passwords']['uid=kim,dc=x'] = 'other';
+        }],
+        'the first format of the name' => ['uid=kim,dc=x', $refuses['refuses the password, with no bind account']],
+        'the second format of the name' => ['kim@x', $refuses['refuses the password, with no bind account']],
+        'the third format of the name' => ['x\kim', $refuses['refuses the password, with no bind account']],
+        // kim@x works, and the search then finds an entry with another DN.
+        'the entry that the person found' => ['cn=Kim,dc=x', static function () {
+            $GLOBALS['servers'][1]['row']['bindDN'] = '';
+            $GLOBALS['servers'][1]['passwords'] = ['kim@x' => 'secret'];
+            $GLOBALS['servers'][1]['names'] = ['kim' => ['cn=Kim,dc=x']];
+            $GLOBALS['servers'][1]['ids'] = ['cn=Kim,dc=x' => $GLOBALS['servers'][2]['ids']['uid=kim,dc=x']];
+        }]
+    ];
+    foreach ($places as $place => list($name, $set)) {
+        foreach (['51f' => $message('51f'), '51F' => $message('51F')] as $code => $text) {
+            $unsure["finds no logon server ($code), $place"] = static function () use ($name, $set, $text) {
+                $set();
+                $GLOBALS['servers'][1]['diagnostics'] = [$name => $text];
+            };
+        }
+        $other = ['52e' => $message('52e'), '51f0' => $message('51f0'), '151f' => $message('151f'), 'not readable' => false];
+        foreach ($other as $code => $text) {
+            $refuses["refuses the password ($code), $place"] = static function () use ($name, $set, $text) {
+                $set();
+                $GLOBALS['servers'][1]['diagnostics'] = [$name => $text];
+            };
+        }
+    }
+
     foreach (['password' => false, 'Kerberos' => true] as $how => $kerberos) {
         foreach ($silent + ($kerberos ? [] : $unsure) as $what => $break) {
             $label = "$how: server 1 $what";
@@ -185,6 +239,7 @@ namespace {
             $row = $in($kerberos);
             $check("$label: API access that is off stays off", $row && '0' === (string)$row['api']);
             $check("$label: one log line names it", $names('server1'));
+            $check("$label: the log has no message of the server", !preg_grep('/LdapErr/', array_merge($GLOBALS['errorLog'], $GLOBALS['serverLog'])));
             $check("$label: the roles follow server 2", $row && ['5', '2'] === array_values($row['roles']));
 
             $start(['0', '1'], '1');
@@ -227,7 +282,16 @@ namespace {
         foreach (['0', '1'] as $allowed) {
             foreach (['0', '1', null] as $stored) {
                 $start([$allowed, '1' === $allowed ? '0' : '1'], $stored);
+                $made = null;
+                if (null === $stored) {
+                    $GLOBALS['before']['INSERT INTO `ldapIdentity`'] = static function () use (&$made) {
+                        $made = array_column(TableUser::$rows, 'api');
+                    };
+                }
                 $row = $in($kerberos);
+                if (null === $stored) {
+                    $check("$how: both accept: a new account starts with API access off, allowed $allowed", ['0'] === $made);
+                }
                 $check("$how: both accept: API access is $allowed, stored " . var_export($stored, true), $row && $allowed === (string)$row['api']);
                 $check("$how: both accept: no log line, stored " . var_export($stored, true), [] === $lines());
             }
@@ -254,6 +318,40 @@ namespace {
         TableDb::link(3, $external('a'), 3);
         $row = $in($kerberos);
         $check("$how: a server that is down before the first one that counts", $row && '0' === (string)$row['api'] && $names('server2'));
+
+        // Server 1 accepts, but FOG could not read its root entry, so there
+        // is no ID to compare with the link and server 1 does not count.
+        $link = $kerberos ? 2 : 1;
+        foreach ([['0', '1', '0'], ['1', '1', '1'], ['1', '0', '0']] as list($stored, $allowed, $want)) {
+            $start(['0', $allowed], $stored);
+            unset($GLOBALS['servers'][1]['root']);
+            TableDb::link($link, $external('a'), 3);
+            $row = $in($kerberos);
+            $check(
+                "$how: no root entry of server 1, server 2 allows $allowed: API access goes from $stored to $want",
+                $row && $want === (string)$row['api'] && $names('server1')
+            );
+        }
+        // Both kinds, in one line.
+        $start(['0', '0', '1'], '0');
+        unset($GLOBALS['servers'][2]['root']);
+        $GLOBALS['down'] = ['dc1'];
+        TableDb::link($kerberos ? 3 : 2, $external('a'), 3);
+        $row = $in($kerberos);
+        $check("$how: one line names both kinds", $row && '0' === (string)$row['api'] && $names('server1, server2'));
+        // It stands after the first server that counts.
+        $start(['1', '0'], '0');
+        unset($GLOBALS['servers'][2]['root']);
+        TableDb::link(1, $external('a'), 3);
+        $row = $in($kerberos);
+        $check("$how: no root entry of a later server does not count", $row && '1' === (string)$row['api'] && [] === $lines());
+        // A definite answer: the ID of another entry.
+        $start(['0', '1'], '0');
+        $GLOBALS['servers'][1]['ids'][$dn] = $guid('b');
+        TableDb::link(1, $external('c'), 3);
+        TableDb::link(2, $external('a'), 3);
+        $row = $in($kerberos);
+        $check("$how: another entry at server 1 is a definite answer", $row && '1' === (string)$row['api'] && [] === $lines());
     }
 
     // Kerberos asks only the servers of the realm.
@@ -266,20 +364,16 @@ namespace {
     }
 
     // Each sign-in starts again, on the same object.
-    if (method_exists(LDAP::class, 'answered')) {
-        $start(['0'], '0');
-        $LDAP = new LDAP(1);
-        $check('no answer before the first question', !$LDAP->answered());
-        foreach (['authLDAP' => ['kim', 'secret'], 'kerberosLookup' => ['kim']] as $method => $typed) {
-            $GLOBALS['down'] = [];
-            $LDAP->$method(...$typed);
-            $check("$method: an accepted person is an answer", $LDAP->answered());
-            $GLOBALS['down'] = ['dc1'];
-            $LDAP->$method(...$typed);
-            $check("$method: the answer before does not count", !$LDAP->answered());
-        }
-    } else {
-        $check('LDAP::answered() is missing', false);
+    $start(['0'], '0');
+    $LDAP = new LDAP(1);
+    $check('no answer before the first question', !$LDAP->answered());
+    foreach (['authLDAP' => ['kim', 'secret'], 'kerberosLookup' => ['kim']] as $method => $typed) {
+        $GLOBALS['down'] = [];
+        $LDAP->$method(...$typed);
+        $check("$method: an accepted person is an answer", $LDAP->answered());
+        $GLOBALS['down'] = ['dc1'];
+        $LDAP->$method(...$typed);
+        $check("$method: the answer before does not count", !$LDAP->answered());
     }
 
     if (!$old) {
