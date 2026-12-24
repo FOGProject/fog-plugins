@@ -14,6 +14,9 @@
 namespace FOG\Base {
     class FOGController
     {
+        public function __construct()
+        {
+        }
         public function get($key)
         {
             return [

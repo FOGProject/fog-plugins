@@ -15,6 +15,8 @@
 
 namespace FOG\Plugins\LDAP\Items;
 
+use FOG\Plugins\LDAP\Util\LDAPDatabase;
+
 /**
  * LDAP Authentication plugin
  *
@@ -135,7 +137,19 @@ class LDAP extends \FOG\Base\FOGController
         // signs nobody in.
         'kerberos' => 'lsKerberos',
         'kerberosRealms' => 'lsKerberosRealms'
+        // The constructor adds 'domain' when the column exists.
     ];
+    /**
+     * The longest domain. FOG usernames have 50 characters at most, so this
+     * leaves room for a username, the @ and the domain.
+     */
+    const DOMAIN_LENGTH = 29;
+    /**
+     * Whether the column of the domain exists, once it was asked.
+     *
+     * @var bool|null
+     */
+    private static $_hasDomains = null;
     /**
      * The display name the last kerberosLookup() read, if it read one.
      *
@@ -579,6 +593,12 @@ class LDAP extends \FOG\Base\FOGController
         if (self::addresses($this->get('address')) === self::addresses($stored->get('address'))) {
             $stored->set('address', $this->get('address'));
         }
+        // And the domain in lower case.
+        if (isset($this->databaseFields['domain'])
+            && self::_cleanDomain($this->get('domain')) === self::_cleanDomain($stored->get('domain'))
+        ) {
+            $stored->set('domain', $this->get('domain'));
+        }
         $changed = $id < 1;
         foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
             // Off is stored as '0', '' or null.
@@ -634,11 +654,188 @@ class LDAP extends \FOG\Base\FOGController
         $this->set('tlsCaCert', trim((string)$this->get('tlsCaCert')));
         self::assertValidCaCertPath($this->get('tlsCaCert'));
         $this->_assertAddressesValid();
+        $this->_assertDomainValid();
         // Before the probe below, which connects to the new address.
         $this->assertAssignable();
         $this->_assertKerberosUsable();
         $this->_assertChainSupported();
+        if (isset($this->databaseFields['domain']) && !self::keepsAccount()) {
+            // Only a blank domain comes here. An older FOG stores '' for it,
+            // and the key allows that once: the next save would then update
+            // the row of another server.
+            unset($this->databaseFields['domain']);
+            self::$DB->query(
+                'UPDATE `LDAPServers` SET `lsDomain` = NULL WHERE `lsID` = :id',
+                [],
+                ['id' => (int)$this->get('id')]
+            );
+        }
         return parent::save();
+    }
+    /**
+     * Adds the domain to the fields when its column exists.
+     *
+     * The files of a new release arrive before an administrator runs the
+     * update of the plugin. Core names every field when it reads a row, and
+     * that administrator must be able to sign in.
+     *
+     * @param mixed $data the id or the values
+     */
+    public function __construct($data = '')
+    {
+        try {
+            if (self::hasDomains()) {
+                $this->databaseFields['domain'] = 'lsDomain';
+            }
+        } catch (\Throwable $e) {
+            // Without an answer there is no domain here. A sign-in asks
+            // domains(), and that one throws.
+            unset($e);
+        }
+        parent::__construct($data);
+    }
+    /**
+     * Whether the column of the domain exists.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    public static function hasDomains()
+    {
+        if (null === self::$_hasDomains) {
+            $rows = LDAPDatabase::readRows(
+                'SELECT COUNT(*) AS `n` FROM `information_schema`.`COLUMNS` '
+                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+                . "AND LOWER(`TABLE_NAME`) = 'ldapservers' "
+                . "AND LOWER(`COLUMN_NAME`) = 'lsdomain'",
+                []
+            );
+            self::$_hasDomains = (int)($rows[0]['n'] ?? 0) > 0;
+        }
+        return self::$_hasDomains;
+    }
+    /**
+     * The domains, by server. Servers without one are not in the list.
+     *
+     * With two or more, a person signs in at the server of one domain only.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array domain in lower case, by server id
+     */
+    public static function domains()
+    {
+        $domains = [];
+        foreach (self::_domainRows() as $row) {
+            if ('' !== self::_cleanDomain($row['domain'])) {
+                $domains[(int)$row['id']] = self::_cleanDomain($row['domain']);
+            }
+        }
+        return $domains;
+    }
+    /**
+     * The names of the servers that no person can use to sign in, because
+     * two or more others have a domain.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array
+     */
+    public static function leftOut()
+    {
+        $names = array_column(self::_domainRows(), 'name', 'id');
+        $domains = self::domains();
+        return count($domains) < 2 ? [] : array_values(array_diff_key($names, $domains));
+    }
+    /**
+     * Every server with its domain.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array rows of id, name and domain
+     */
+    private static function _domainRows()
+    {
+        return self::hasDomains()
+            ? LDAPDatabase::readRows(
+                'SELECT `lsID` AS `id`, `lsName` AS `name`, `lsDomain` AS `domain` FROM `LDAPServers` ORDER BY `lsID`',
+                []
+            )
+            : [];
+    }
+    /**
+     * Whether core keeps the account that a sign-in found. An older FOG
+     * looks for the account by the typed name again, and renames it.
+     *
+     * @return bool
+     */
+    public static function keepsAccount()
+    {
+        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_ACCOUNT');
+    }
+    /**
+     * The one spelling of a domain.
+     *
+     * @param mixed $domain the domain
+     *
+     * @return string '' for none
+     */
+    private static function _cleanDomain($domain)
+    {
+        return strtolower(trim((string)$domain));
+    }
+    /**
+     * The name that this server knows a person by.
+     *
+     * userPrincipalName and mail hold a whole address. A name that has an @
+     * is one already.
+     *
+     * @param string $name   the username without the domain of the server
+     * @param string $domain the domain of the server
+     *
+     * @return string
+     */
+    public function nameInDomain($name, $domain)
+    {
+        return false === strpos($name, '@')
+            && in_array(strtolower((string)$this->get('userNamAttr')), ['userprincipalname', 'mail'], true)
+            ? $name . '@' . $domain
+            : $name;
+    }
+    /**
+     * Stores the domain in its one spelling, and refuses one that cannot
+     * work or that another server has.
+     *
+     * @throws \Exception
+     * @return void
+     */
+    private function _assertDomainValid()
+    {
+        if (!isset($this->databaseFields['domain'])) {
+            return;
+        }
+        $domain = self::_cleanDomain($this->get('domain'));
+        if ('' === $domain) {
+            // NULL, because the unique key allows only one blank text.
+            $this->set('domain', null);
+            return;
+        }
+        if (strlen($domain) > self::DOMAIN_LENGTH
+            || 1 !== preg_match('/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/D', $domain)
+        ) {
+            throw new \Exception(
+                sprintf(
+                    _('A domain has letters, digits, and single dots or hyphens between them, and at most %d characters'),
+                    self::DOMAIN_LENGTH
+                )
+            );
+        }
+        if (!self::keepsAccount()) {
+            throw new \Exception(_('This version of FOG cannot use a domain. Update FOG first, or clear the domain'));
+        }
+        $this->set('domain', $domain);
+        foreach (self::domains() as $id => $other) {
+            if ($other === $domain && $id !== (int)$this->get('id')) {
+                throw new \Exception(_('Another LDAP server has this domain already'));
+            }
+        }
     }
     /**
      * Stores the clean list of addresses, and refuses one that cannot work.

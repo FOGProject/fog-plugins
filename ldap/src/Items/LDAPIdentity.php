@@ -109,12 +109,15 @@ class LDAPIdentity extends \FOG\Base\FOGController
      *
      * @param int   $userId      the FOG account, or 0
      * @param array $externalIds the external IDs
+     * @param int   $serverId    with a domain: an ID counts at this server
+     *                           only, because another directory can give the
+     *                           same one to another person. 0 for each server
      *
      * @throws \Exception when the database cannot answer
      * @return array rows of id, server, external and user. user is 0 when the
      *               account no longer exists
      */
-    public static function related($userId, array $externalIds)
+    public static function related($userId, array $externalIds, $serverId = 0)
     {
         if (!self::isInstalled()) {
             return [];
@@ -133,7 +136,7 @@ class LDAPIdentity extends \FOG\Base\FOGController
             . ('' === $in ? '' : ' OR `liExternalID` IN (' . substr($in, 1) . ')'),
             $binds
         );
-        return array_map(
+        $links = array_map(
             static function ($row) {
                 return [
                     'id' => (int)$row['id'],
@@ -144,6 +147,28 @@ class LDAPIdentity extends \FOG\Base\FOGController
             },
             $rows
         );
+        return $serverId < 1 ? $links : array_values(array_filter(
+            $links,
+            static function ($link) use ($userId, $serverId) {
+                return $link['server'] === (int)$serverId
+                    || ($userId > 0 && $link['user'] === (int)$userId);
+            }
+        ));
+    }
+    /**
+     * How many LDAP accounts have no link.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return int
+     */
+    public static function withoutLink()
+    {
+        $rows = !self::isInstalled() ? [] : LDAPDatabase::readRows(
+            'SELECT COUNT(*) AS `n` FROM `users` LEFT JOIN `ldapIdentity` ON `liUserID` = `uId` '
+            . 'WHERE `uAuthSource` = :source AND `liID` IS NULL',
+            ['source' => LDAPPluginHook::AUTH_SOURCE]
+        );
+        return (int)($rows[0]['n'] ?? 0);
     }
     /**
      * The kind of an external ID: a key of LDAP::ID_ATTRIBUTES.

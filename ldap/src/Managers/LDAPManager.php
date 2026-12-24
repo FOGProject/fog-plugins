@@ -85,7 +85,10 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 // Kerberos (SPNEGO) sign-in, per server (#3155). See
                 // schema() steps 30-32.
                 'lsKerberos',
-                'lsKerberosRealms'
+                'lsKerberosRealms',
+                // The domain that a person signs in with. See schema()
+                // step 35.
+                'lsDomain'
             ],
             [
                 'INTEGER',
@@ -124,7 +127,8 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 "ENUM('inherit', 'hard', 'never')",
                 'VARCHAR(255)',
                 'TINYINT(1)',
-                'VARCHAR(255)'
+                'VARCHAR(255)',
+                'VARCHAR(29)'
             ],
             [
                 false,
@@ -155,7 +159,9 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 false,
                 false,
                 false,
-                false
+                false,
+                // The domain is NULL when there is none: it is unique.
+                true
             ],
             [
                 false,
@@ -197,11 +203,13 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 '',
                 // Off: Kerberos sign-in is something an admin turns on.
                 '0',
-                ''
+                '',
+                false
             ],
             [
                 'lsID',
-                'lsName'
+                'lsName',
+                'lsDomain'
             ],
             'InnoDB',
             'utf8',
@@ -1063,6 +1071,9 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
             },
+            // 35 - the domain that a person signs in with. NULL, because the
+            // key allows many of those and one blank text only.
+            "ALTER TABLE `LDAPServers` ADD COLUMN `lsDomain` VARCHAR(29) NULL UNIQUE",
         ];
     }
     /**
