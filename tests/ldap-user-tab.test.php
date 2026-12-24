@@ -58,13 +58,10 @@ namespace {
         }
     }
     require __DIR__ . '/stubs/ldap-sign-in.php';
-    require dirname(__DIR__) . '/ldap/src/Hooks/LDAPDeleteMassItems.php';
     require dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPUserTab.php';
 
     use FOG\Audit\Audit;
     use FOG\Plugins\LDAP\Hooks\AddLDAPUserTab;
-    use FOG\Plugins\LDAP\Hooks\LDAPDeleteMassItems;
-    use FOG\Plugins\LDAP\Hooks\LDAPPluginHook;
     use FOG\Plugins\LDAP\Items\LDAPPastLink;
     use FOG\Router\Route;
 
@@ -77,20 +74,9 @@ namespace {
             echo "FAIL: $label\n";
         }
     };
-    $id = static function ($digit) {
-        return 'uuid:' . str_repeat($digit, 8) . '-0000-4000-8000-000000000000';
-    };
     list($one, $two) = [$id('1'), $id('2')];
-    // A server at dc<number> that has kim with this ID.
-    $dc = static function ($number, $domain, $external) use ($server) {
-        $of = $server;
-        $of['row'] = ['name' => "server$number", 'address' => "dc$number", 'domain' => $domain, 'bindDN' => 'cn=svc', 'bindPwd' => 'svc'] + $of['row'];
-        $of['passwords'] = ['cn=svc' => 'svc', 'uid=kim' => 'secret'];
-        $of['names'] = ['kim' => ['uid=kim']];
-        $of['ids'] = ['uid=kim' => ['entryuuid' => ['count' => 1, substr($external, 5)]]];
-        return $of;
-    };
-    $deleteHook = (new ReflectionClass(LDAPDeleteMassItems::class))->newInstanceWithoutConstructor();
+    // The first server and the second one each have a kim.
+    list($first, $second) = [['kim' => $one], ['kim' => $two]];
     $page = (new ReflectionClass(AddLDAPUserTab::class))->newInstanceWithoutConstructor();
     $given = static function (array $dcs) {
         $GLOBALS['servers'] = $dcs;
@@ -119,14 +105,6 @@ namespace {
         $page->editSuccess(['User' => new TableUser($userId), 'msg' => &$msg, 'code' => &$code]);
         return json_decode($msg, true)['error'] ?? ('' === $msg ? 'no answer' : '');
     };
-    $signIn = static function ($name) {
-        $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = [];
-        $user = $authenticated = null;
-        (new LDAPPluginHook())->checkAddUser(
-            ['username' => $name, 'password' => 'secret', 'user' => &$user, 'authenticated' => &$authenticated]
-        );
-        return $authenticated ? (int)$user->get('id') : 0;
-    };
     // The buttons as [key, id, text].
     $buttons = static function ($html) {
         preg_match_all('/data-key="(\w+)" data-id="(\d+)" data-text="(\w+)"/', (string)$html, $all, PREG_SET_ORDER);
@@ -145,11 +123,11 @@ namespace {
     // What a button says depends on the server of the link.
     foreach (
         [
-            'the server has a domain' => [[1 => $dc(1, 'example1', $one)], 'reserved'],
-            'no server has a domain' => [[1 => $dc(1, null, $one)], 'open'],
-            'one other server has a domain' => [[1 => $dc(1, null, $one), 2 => $dc(2, 'example2', $two)], 'open'],
+            'the server has a domain' => [[1 => $dc(1, 'example1', $first)], 'reserved'],
+            'no server has a domain' => [[1 => $dc(1, null, $first)], 'open'],
+            'one other server has a domain' => [[1 => $dc(1, null, $first), 2 => $dc(2, 'example2', $second)], 'open'],
             'two other servers have a domain' => [
-                [1 => $dc(1, null, $one), 2 => $dc(2, 'example2', $two), 3 => $dc(3, 'example3', $two)], 'closed'
+                [1 => $dc(1, null, $first), 2 => $dc(2, 'example2', $second), 3 => $dc(3, 'example3', $second)], 'closed'
             ]
         ] as $label => list($dcs, $text)
     ) {
@@ -162,7 +140,7 @@ namespace {
     }
 
     // The server is deleted, so nothing has its name.
-    $given([1 => $dc(1, 'example1', $one), 2 => $dc(2, 'example2', $two)]);
+    $given([1 => $dc(1, 'example1', $first), 2 => $dc(2, 'example2', $second)]);
     TableDb::link(1, $one, 3, 'kim');
     Route::deletemass('ldap', ['id' => [1]]);
     $html = $shown();
@@ -174,7 +152,7 @@ namespace {
 
     // Release it.
     $check('before the release kim of example2 gets another account', 3 !== $signIn('kim'));
-    $given([2 => $dc(2, 'example2', $two)]);
+    $given([2 => $dc(2, 'example2', $second)]);
     TableDb::past(3, $one, 'example1', 'kim');
     TableDb::past(4, $one, 'example4', 'lee');
     list($hers, $other) = array_column(TableDb::$pasts, 'id');
@@ -202,7 +180,7 @@ namespace {
     $check('the next person with the name gets the account', 3 === $signIn('kim'));
 
     // A link, and then the past link that it leaves.
-    $given([1 => $dc(1, 'example1', $one), 2 => $dc(2, 'example2', $two)]);
+    $given([1 => $dc(1, 'example1', $first), 2 => $dc(2, 'example2', $second)]);
     TableDb::link(1, $one, 3, 'kim');
     $check('the link of another account: refused', false !== strpos($post(['removelink' => '1', 'linkid' => TableDb::$links[0]['id']], 4), 'no longer exists'));
     $check('the link is removed', '' === $post(['removelink' => '1', 'linkid' => TableDb::$links[0]['id']]) && [] === TableDb::$links);

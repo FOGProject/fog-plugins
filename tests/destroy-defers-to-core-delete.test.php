@@ -82,7 +82,8 @@ if (false !== getenv('DEFER_CORE')) {
     require $stub;
     unlink($stub);
     // The table of the links is there.
-    eval('namespace FOG\Plugins\LDAP\Items; class LDAPIdentity { public static function isInstalled() { return true; } public static function assertAdminRemains() {} }');
+    eval('namespace FOG\Plugins\LDAP\Items; class LDAPIdentity { public static function isInstalled() { return true; } public static function assertAdminRemains() {} } '
+        . 'class LDAPPastLink { public static function ofServers() {} }');
     foreach ($cases as $case) {
         require_once $root . '/' . $case[1];
     }

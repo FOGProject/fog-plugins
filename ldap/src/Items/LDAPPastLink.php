@@ -90,25 +90,54 @@ class LDAPPastLink extends \FOG\Base\FOGController
         return self::$_installed;
     }
     /**
+     * The servers whose links go next, see ofServers().
+     *
+     * @var array
+     */
+    private static $_servers = [];
+    /**
+     * Says that the links of these servers go next.
+     *
+     * FOG 1.8 reads the ids of the links and deletes by the server. So the
+     * next keep() also goes by the server, for a link that a sign-in makes
+     * in between.
+     *
+     * @param array $ids the servers
+     *
+     * @return void
+     */
+    public static function ofServers(array $ids)
+    {
+        self::$_servers = array_filter(array_map('intval', $ids));
+    }
+    /**
      * Keeps links that are about to be removed. Call it while the row of
      * their server is still there, because that has the domain.
      *
-     * @param array $linkIds the links
-     * @param array $leaving accounts that are being removed too
+     * @param array      $linkIds the links
+     * @param array|null $leaving accounts that are being removed too. null
+     *                            when no account is
      *
      * @throws \Exception when a link cannot be kept. Then nothing may go
      * @return void
      */
-    public static function keep(array $linkIds, array $leaving = [])
+    public static function keep(array $linkIds, $leaving = null)
     {
         $linkIds = array_filter(array_map('intval', $linkIds));
-        $leaving = array_filter(array_map('intval', $leaving));
-        if (!$linkIds) {
+        $servers = self::$_servers;
+        self::$_servers = [];
+        if (!$linkIds && !$servers) {
+            if (null === $leaving) {
+                // Core also gives no ids when it could not read them.
+                throw new \Exception(_('FOG found no link to remove. Load the page again.'), 409);
+            }
             return;
         }
+        $leaving = array_filter(array_map('intval', (array)$leaving));
         if (!self::isInstalled()) {
-            if ($leaving) {
-                // They need no row, and all of these links are theirs.
+            if ($leaving || !$linkIds) {
+                // They need no row, and all of these links are theirs. Or
+                // the server has no links.
                 return;
             }
             throw new \Exception(
@@ -120,7 +149,9 @@ class LDAPPastLink extends \FOG\Base\FOGController
             'INSERT INTO `ldapPastLink` (`plName`, `plUserID`, `plExternalID`, `plDomain`) '
             . "SELECT `liName`, `liUserID`, `liExternalID`, NULLIF(LOWER(TRIM(`lsDomain`)), '') "
             . 'FROM `ldapIdentity` LEFT JOIN `LDAPServers` ON `lsID` = `liServerID` '
-            . 'WHERE `liID` IN (' . implode(',', $linkIds) . ')'
+            // No id is 0.
+            . 'WHERE (`liID` IN (' . implode(',', $linkIds ?: [0]) . ')'
+            . ' OR `liServerID` IN (' . implode(',', $servers ?: [0]) . '))'
             . ($leaving ? ' AND `liUserID` NOT IN (' . implode(',', $leaving) . ')' : '')
         );
         if (self::$DB->error) {
@@ -152,6 +183,62 @@ class LDAPPastLink extends \FOG\Base\FOGController
             . ($withDomain ? ' AND `plDomain` IS NOT NULL' : '') . ' ORDER BY `plID`',
             ['user' => (int)$userId]
         );
+    }
+    /**
+     * The past links of some accounts, locked. Call it in a transaction.
+     *
+     * @param array $userIds the FOG accounts
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array rows of id, user, name, external, domain and createdTime
+     */
+    public static function locked(array $userIds)
+    {
+        return !$userIds || !self::isInstalled() ? [] : LDAPDatabase::readRows(
+            'SELECT `plID` AS `id`, `plUserID` AS `user`, `plName` AS `name`, `plExternalID` AS `external`, '
+            . '`plDomain` AS `domain`, `plCreatedTime` AS `createdTime` FROM `ldapPastLink` '
+            . 'WHERE `plUserID` IN (' . implode(',', array_map('intval', $userIds)) . ') FOR UPDATE',
+            []
+        );
+    }
+    /**
+     * Adds a past link from a saved row. Call it in a transaction, where a
+     * failed query throws.
+     *
+     * @param int   $userId the FOG account
+     * @param array $row    name, external, domain, and createdTime when the
+     *                      link was removed before
+     *
+     * @return void
+     */
+    public static function add($userId, array $row)
+    {
+        self::$DB->query(
+            'INSERT INTO `ldapPastLink` (`plName`, `plUserID`, `plExternalID`, `plDomain`, `plCreatedTime`) '
+            . 'VALUES (:name, :user, :external, :domain, IFNULL(:created, CURRENT_TIMESTAMP))',
+            [],
+            [
+                'name' => $row['name'],
+                'user' => (int)$userId,
+                'external' => $row['external'],
+                'domain' => $row['domain'],
+                'created' => $row['createdTime'] ?? null
+            ]
+        );
+    }
+    /**
+     * Deletes past links. Call it in a transaction, where a failed query
+     * throws.
+     *
+     * @param array $ids the past links
+     *
+     * @return void
+     */
+    public static function drop(array $ids)
+    {
+        if ($ids) {
+            self::$DB->query('DELETE FROM `ldapPastLink` WHERE `plID` IN (' . implode(',', array_map('intval', $ids)) . ')');
+        }
     }
     /**
      * The accounts that have a past link.
@@ -206,6 +293,9 @@ class LDAPPastLink extends \FOG\Base\FOGController
      *
      * A past link without a domain never counts: nothing says which directory
      * the ID came from.
+     *
+     * It does not ask isInstalled(): with two or more domains and no table,
+     * the read fails, and that refuses the sign-in.
      *
      * @param string $domain     the domain
      * @param string $externalId the external ID

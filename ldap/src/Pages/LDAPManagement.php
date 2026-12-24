@@ -398,7 +398,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
         return implode(' ', array_filter($text));
     }
     /**
-     * Says how many LDAP accounts never got a link.
+     * Says how many LDAP accounts are not linked to a directory entry.
      *
      * @return string '' when there is none
      */
@@ -411,7 +411,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
         }
         return $count > 0 ? sprintf(
             /* translators: %d is a number of accounts */
-            _('LDAP accounts that have not signed in since FOG started to link accounts: %d. These people must sign in with the domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.'),
+            _('LDAP accounts that are not linked to a directory entry yet: %d. These people must sign in with the domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.'),
             $count
         ) : '';
     }

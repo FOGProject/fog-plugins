@@ -163,17 +163,20 @@ namespace FOG\Router {
         }
         /**
          * Core's order: the listener, what it adds, in that order and through
-         * here again, and the rows themselves last. A test makes the listener.
+         * here again, and the rows themselves last. The rows go by the filter,
+         * also when core could not read the ids first. $GLOBALS['idsFail'] is
+         * the class for which it could not.
          */
         public static function deletemass($class, $where = [])
         {
-            $ids = self::getIds($class, $where);
+            $ids = $class === ($GLOBALS['idsFail'] ?? '') ? [] : self::getIds($class, $where);
             $items = [];
             $GLOBALS['deleting'][] = $class;
             $GLOBALS['deleteHook']->deletemassitems(['classname' => $class, 'itemIDs' => $ids, 'removeItems' => &$items]);
             foreach ($items as $child => $filter) {
                 self::deletemass($child, $filter);
             }
+            $ids = self::getIds($class, $where);
             $left = static function (array $rows) use ($ids) {
                 return array_filter($rows, static function ($row) use ($ids) {
                     return !in_array($row['id'], $ids, false);
@@ -705,11 +708,40 @@ namespace {
                 }
             } elseif ('SELECT `liServerID` AS `server`, `liUserID` AS `user` FROM `ldapIdentity`' === $sql) {
                 $this->_rows = self::$links;
+            } elseif (0 === strpos($sql, 'SELECT `liID` AS `id`, `liServerID` AS `server`')) {
+                if (!empty($GLOBALS['noTable'])) {
+                    return $this->_fail('no such table', 1146);
+                }
+                $key = false !== strpos($sql, 'WHERE `liUserID` = :id FOR UPDATE') ? 'user' : 'server';
+                $this->_rows = array_values(array_filter(self::$links, static function ($row) use ($bind, $key) {
+                    return $row[$key] === $bind['id'];
+                }));
+            } elseif (preg_match('/^DELETE FROM `(ldapIdentity|ldapPastLink)` WHERE `(?:li|pl)ID` IN \(([\d,]+)\)$/', $sql, $part)) {
+                $left = static function (array $rows) use ($part) {
+                    return array_values(array_filter($rows, static function ($row) use ($part) {
+                        return !in_array((string)$row['id'], explode(',', $part[2]), true);
+                    }));
+                };
+                if ('ldapIdentity' === $part[1]) {
+                    self::$links = $left(self::$links);
+                } else {
+                    self::$pasts = $left(self::$pasts);
+                }
+            } elseif (preg_match('/^SELECT `plID` AS `id`, `plUserID` AS `user`.* IN \(([\d,]+)\) FOR UPDATE$/', $sql, $part)) {
+                foreach (self::$pasts as $row) {
+                    if (in_array((string)$row['user'], explode(',', $part[1]), true)) {
+                        $this->_rows[] = $row + ['createdTime' => '2026-12-24 10:00:00'];
+                    }
+                }
+            } elseif (0 === strpos($sql, 'INSERT INTO `ldapPastLink`') && isset($bind['external'])) {
+                self::past($bind['user'], $bind['external'], $bind['domain'], $bind['name']);
+                self::$pasts[count(self::$pasts) - 1] += ['createdTime' => $bind['created'] ?? 'now'];
             } elseif (0 === strpos($sql, 'INSERT INTO `ldapPastLink`')) {
-                preg_match('/ FROM `ldapIdentity` LEFT JOIN `LDAPServers` ON `lsID` = `liServerID` WHERE `liID` IN \(([\d,]+)\)(?: AND `liUserID` NOT IN \(([\d,]+)\))?$/', $sql, $part);
+                preg_match('/ FROM `ldapIdentity` LEFT JOIN `LDAPServers` ON `lsID` = `liServerID` WHERE \(`liID` IN \(([\d,]+)\) OR `liServerID` IN \(([\d,]+)\)\)(?: AND `liUserID` NOT IN \(([\d,]+)\))?$/', $sql, $part);
                 foreach (self::$links as $row) {
-                    if (in_array((string)$row['id'], explode(',', $part[1]), true)
-                        && !in_array((string)$row['user'], explode(',', $part[2] ?? ''), true)
+                    if ((in_array((string)$row['id'], explode(',', $part[1]), true)
+                        || in_array((string)$row['server'], explode(',', $part[2]), true))
+                        && !in_array((string)$row['user'], explode(',', $part[3] ?? ''), true)
                     ) {
                         $domain = strtolower(trim($GLOBALS['servers'][$row['server']]['row']['domain'] ?? ''));
                         self::past($row['user'], $row['external'], '' === $domain ? null : $domain, $row['name']);
@@ -775,6 +807,10 @@ namespace {
                 if (!empty($GLOBALS['domainsFail'])) {
                     return $this->_fail('gone away', 2006);
                 }
+                // A plain read of a restore does not see what is new.
+                if (!empty($GLOBALS['restoring']) && false === strpos($sql, 'LOCK IN SHARE MODE')) {
+                    throw new \Exception('the server rows are not locked');
+                }
                 foreach ($GLOBALS['servers'] as $id => $one) {
                     $this->_rows[] = ['id' => (string)$id, 'name' => $one['row']['name'] ?? '', 'domain' => $one['row']['domain'] ?? null];
                 }
@@ -782,8 +818,11 @@ namespace {
                 $GLOBALS['updates'][] = [$sql, $bind];
             } elseif (0 === strpos($sql, 'SELECT COUNT(*) AS `n` FROM `users`')) {
                 $not = array_column(self::$links, 'user');
-                if (false !== strpos($sql, 'NOT IN (SELECT `plUserID` FROM `ldapPastLink`)')) {
-                    $not = array_merge($not, array_column(self::$pasts, 'user'));
+                if (false !== strpos($sql, 'NOT IN (SELECT `plUserID` FROM `ldapPastLink`')) {
+                    $all = false === strpos($sql, 'WHERE `plDomain` IS NOT NULL)');
+                    $not = array_merge($not, array_column(array_filter(self::$pasts, static function ($row) use ($all) {
+                        return $all || null !== $row['domain'];
+                    }), 'user'));
                 }
                 $this->_rows = [['n' => count(array_filter(TableUser::$rows, static function ($row) use ($bind, $not) {
                     return $bind['source'] === $row['authsource'] && !in_array($row['id'], $not, true);
@@ -889,7 +928,7 @@ namespace {
         }
     }
     \FOG\Base\Hook::$DB = $old ? new TableDb() : new TableNewDb();
-    foreach (['Util/LDAPDatabase', 'Items/LDAPIdentity', 'Items/LDAPPastLink', 'Hooks/LDAPPluginHook'] as $file) {
+    foreach (['Util/LDAPDatabase', 'Items/LDAPIdentity', 'Items/LDAPPastLink', 'Hooks/LDAPPluginHook', 'Hooks/LDAPDeleteMassItems'] as $file) {
         require dirname(__DIR__, 2) . "/ldap/src/$file.php";
     }
     /** Asks again which tables and columns exist, as a new request does. */
@@ -912,4 +951,36 @@ namespace {
         'names' => []
     ];
     $servers = [1 => $server];
+
+    // The listener that Route::deletemass() calls.
+    $deleteHook = (new ReflectionClass(\FOG\Plugins\LDAP\Hooks\LDAPDeleteMassItems::class))->newInstanceWithoutConstructor();
+    // An external ID.
+    $id = static function ($digit) {
+        return 'uuid:' . str_repeat($digit, 8) . '-0000-4000-8000-000000000000';
+    };
+    // A server at dc<number>, where each username has one entry with this ID.
+    $dc = static function ($number, $domain, array $people, array $row = []) use ($server) {
+        $of = $server;
+        $of['row'] = $row + [
+            'name' => 'server' . $number, 'address' => 'dc' . $number, 'domain' => $domain,
+            'bindDN' => 'cn=svc', 'bindPwd' => 'svc'
+        ] + $of['row'];
+        $of['passwords'] = ['cn=svc' => 'svc'];
+        foreach ($people as $name => $external) {
+            $dn = "uid=$name,dc=x";
+            $of['passwords'][$dn] = 'secret';
+            $of['names'][$name] = [$dn];
+            $of['ids'][$dn] = '' === $external ? [] : ['entryuuid' => ['count' => 1, substr($external, 5)]];
+        }
+        return $of;
+    };
+    // Signs in with the password. The result is the id of the account, or 0.
+    $signIn = static function ($name) {
+        $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = [];
+        $user = $authenticated = null;
+        (new \FOG\Plugins\LDAP\Hooks\LDAPPluginHook())->checkAddUser(
+            ['username' => $name, 'password' => 'secret', 'user' => &$user, 'authenticated' => &$authenticated]
+        );
+        return $authenticated ? (int)$user->get('id') : 0;
+    };
 }

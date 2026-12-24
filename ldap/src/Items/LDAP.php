@@ -723,12 +723,15 @@ class LDAP extends \FOG\Base\FOGController
      *
      * With two or more, a person signs in at the server of one domain only.
      *
+     * @param bool $lock whether to lock the rows, which also reads what
+     *                   another request stored since this transaction began
+     *
      * @throws \Exception when the database cannot answer
      * @return array domain in lower case, by server id
      */
-    public static function domains()
+    public static function domains($lock = false)
     {
-        return array_filter(array_column(self::_domainRows(), 'domain', 'id'), 'strlen');
+        return array_filter(array_column(self::_domainRows($lock), 'domain', 'id'), 'strlen');
     }
     /**
      * The names of the servers that no person can use to sign in, because
@@ -752,13 +755,16 @@ class LDAP extends \FOG\Base\FOGController
     /**
      * Every server with its domain.
      *
+     * @param bool $lock as for domains()
+     *
      * @throws \Exception when the database cannot answer
      * @return array rows of id, name and domain, which is '' for none
      */
-    private static function _domainRows()
+    private static function _domainRows($lock = false)
     {
         $rows = !self::hasDomains() ? [] : LDAPDatabase::readRows(
-            'SELECT `lsID` AS `id`, `lsName` AS `name`, `lsDomain` AS `domain` FROM `LDAPServers` ORDER BY `lsID`',
+            'SELECT `lsID` AS `id`, `lsName` AS `name`, `lsDomain` AS `domain` FROM `LDAPServers` ORDER BY `lsID`'
+            . ($lock ? ' LOCK IN SHARE MODE' : ''),
             []
         );
         return array_map(static function ($row) {
@@ -1804,6 +1810,7 @@ class LDAP extends \FOG\Base\FOGController
                 LDAPIdentity::assertAdminRemains('liServerID', [$id]);
                 // A server that gets the id later must not have these links.
                 // LDAPDeleteMassItems keeps them as past links, or refuses.
+                LDAPPastLink::ofServers([$id]);
                 \FOG\Router\Route::deletemass('ldapidentity', ['serverID' => $id]);
             }
             /**

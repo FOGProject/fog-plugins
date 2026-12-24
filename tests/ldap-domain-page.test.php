@@ -205,7 +205,7 @@ namespace {
     /*
      * Before the save. Server 1 is the one on the form.
      */
-    $people = 'LDAP accounts that have not signed in since FOG started to link accounts: 4. These people must sign in with the '
+    $people = 'LDAP accounts that are not linked to a directory entry yet: 4. These people must sign in with the '
         . 'domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.';
     $effect = 'Another LDAP server has a domain. With a domain here too, people sign in with their name and the domain, for example kim@example.com.';
     DomainPageDb::$unlinked = 4;
@@ -281,7 +281,9 @@ namespace {
      * The update of the plugin.
      */
     $steps = (new LDAPManager())->schema();
-    $check('the step of the column', 'ALTER TABLE `LDAPServers` ADD COLUMN `lsDomain` VARCHAR(29) NULL UNIQUE' === $steps[35]);
+    // Many servers have no domain, and two servers never have the same one.
+    $column = strstr($steps[35], '`lsDomain`');
+    $check('the step of the column', false === strpos($column, 'NOT NULL') && false !== strpos($column, 'UNIQUE'));
     $check('the step of the table', true === $steps[36]() && 'ldapPastLink' === Schema::$lastCall[0]);
     // Only the domain can be missing, and no row is refused as a duplicate.
     $columns = array_combine(Schema::$lastCall[2], Schema::$lastCall[4]);

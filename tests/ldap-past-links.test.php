@@ -20,9 +20,7 @@
 
 namespace {
     require __DIR__ . '/stubs/ldap-sign-in.php';
-    require dirname(__DIR__) . '/ldap/src/Hooks/LDAPDeleteMassItems.php';
 
-    use FOG\Plugins\LDAP\Hooks\LDAPDeleteMassItems;
     use FOG\Plugins\LDAP\Hooks\LDAPPluginHook;
     use FOG\Plugins\LDAP\Items\LDAP;
     use FOG\Plugins\LDAP\Items\LDAPIdentity;
@@ -37,27 +35,7 @@ namespace {
             echo "FAIL: $label\n";
         }
     };
-    $id = static function ($digit) {
-        return 'uuid:' . str_repeat($digit, 8) . '-0000-4000-8000-000000000000';
-    };
     list($one, $two, $three, $new) = [$id('1'), $id('2'), $id('3'), $id('4')];
-    // A server at dc<number>, where each username has one entry with this ID.
-    $dc = static function ($number, $domain, array $people) use ($server) {
-        $of = $server;
-        $of['row'] = [
-            'name' => 'server' . $number, 'address' => 'dc' . $number, 'domain' => $domain,
-            'bindDN' => 'cn=svc', 'bindPwd' => 'svc'
-        ] + $of['row'];
-        $of['passwords'] = ['cn=svc' => 'svc'];
-        foreach ($people as $name => $external) {
-            $dn = "uid=$name,dc=x";
-            $of['passwords'][$dn] = 'secret';
-            $of['names'][$name] = [$dn];
-            $of['ids'][$dn] = '' === $external ? [] : ['entryuuid' => ['count' => 1, substr($external, 5)]];
-        }
-        return $of;
-    };
-    $deleteHook = (new ReflectionClass(LDAPDeleteMassItems::class))->newInstanceWithoutConstructor();
     // Account 3 is kim. 1 is the administrator role, given by hand.
     $given = static function (array $dcs, array ...$rows) {
         $GLOBALS['servers'] = $dcs;
@@ -80,15 +58,6 @@ namespace {
         return array_map(static function ($row) {
             return [$row['user'], $row['external'], $row['domain']];
         }, TableDb::$pasts);
-    };
-    // The id of the account, or 0.
-    $signIn = static function ($name) {
-        $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = [];
-        $user = $authenticated = null;
-        (new LDAPPluginHook())->checkAddUser(
-            ['username' => $name, 'password' => 'secret', 'user' => &$user, 'authenticated' => &$authenticated]
-        );
-        return $authenticated ? (int)$user->get('id') : 0;
     };
     $named = static function ($userId) {
         return TableUser::$rows[$userId]['name'] ?? null;
@@ -215,11 +184,54 @@ namespace {
     $check('the links of an account that is being deleted are not kept', [] === $links() && [] === $pasts());
 
     /*
-     * The past link cannot be stored, or cannot be read.
+     * FOG 1.8 reads the ids of the links and deletes by the server.
      */
-    $ways += ['with its server' => $goes, 'with its server on an older core' => static function () {
+    $withServer = ['with its server' => $goes, 'with its server on an older core' => static function () {
         (new LDAP(1))->destroy();
     }];
+    foreach ($withServer as $way => $remove) {
+        $given($dcs, $kim);
+        $GLOBALS['before'] = ['INSERT INTO `ldapPastLink`' => static function () use ($new) {
+            TableDb::link(1, $new, 4);
+        }];
+        $remove();
+        $check("a link that a sign-in makes while one is removed $way", [] === $links() && [[3, $one, 'example1'], [4, $new, 'example1']] === $pasts());
+        $given($dcs, $kim);
+        $idsFail = 'ldapidentity';
+        $remove();
+        $check("the ids of the links cannot be read, removed $way", [] === $links() && [[3, $one, 'example1']] === $pasts());
+        // The next delete is of one link only.
+        $idsFail = '';
+        TableDb::link(2, $two, 3);
+        TableDb::link(1, $new, 4);
+        Route::deletemass('ldapidentity', ['serverID' => [2]]);
+        $check("the next link that is removed $way", [[3, $one, 'example1'], [3, $two, 'example2']] === $pasts());
+    }
+    $GLOBALS['before'] = [];
+    foreach (['ldap' => [['id' => [1]], 'no LDAP server'], 'ldapidentity' => [['serverID' => [1]], 'no link']] as $class => list($filter, $says)) {
+        $given($dcs, $kim);
+        $idsFail = $class;
+        $text = $refusal(static function () use ($class, $filter) {
+            Route::deletemass($class, $filter);
+        });
+        $check("the ids of $class cannot be read: $text", false !== strpos($text, $says) && [$kim] === $links() && isset($servers[1]));
+    }
+    $idsFail = '';
+    $given($dcs, $kim);
+    TableUser::$rows[4] = ['id' => 4, 'name' => 'lee'] + TableUser::$rows[3];
+    Route::deletemass('user', ['id' => [4]]);
+    $check('an account without a link can go', [3] === array_keys(TableUser::$rows) && [$kim] === $links());
+    // Core stopped after it asked about the server.
+    $items = [];
+    $deleteHook->deletemassitems(['classname' => 'ldap', 'itemIDs' => [2], 'removeItems' => &$items]);
+    TableDb::link(2, $two, 3);
+    Route::deletemass('user', ['id' => [9]]);
+    $check('a server that was not deleted after all', [] === $pasts() && 2 === count($links()));
+
+    /*
+     * The past link cannot be stored, or cannot be read.
+     */
+    $ways += $withServer;
     $pastsFail = 'INSERT';
     foreach ($ways as $way => $remove) {
         $given($dcs, $kim);
@@ -264,6 +276,9 @@ namespace {
     $check('an account that lost its link is not one that never had one', 0 === LDAPIdentity::withoutLink());
     TableUser::$rows[4] = ['id' => 4, 'name' => 'lee'] + TableUser::$rows[3];
     $check('one that never had a link is', 1 === LDAPIdentity::withoutLink());
+    TableDb::past(4, $new, null);
+    $check('nor does a past link without a domain say whose it is', 1 === LDAPIdentity::withoutLink());
+    TableDb::$pasts = array_slice(TableDb::$pasts, 0, 1);
     TableDb::past(4, $one, 'example1');
     $check('two accounts of one entry: refused', 0 === $signIn('kim@example1') && [] === $links());
     TableUser::$rows[4]['authsource'] = '';
@@ -279,7 +294,7 @@ namespace {
     /*
      * Fewer than two domains. A past link without a domain does not count.
      */
-    $lost = 'the account belongs to another person, whose link was removed. An administrator can release it';
+    $lost = 'the account is reserved by a removed link. An administrator can remove the past link on the Directory Links tab';
     $says = static function ($reason) {
         return 1 === count($GLOBALS['errorLog']) && false !== strpos($GLOBALS['errorLog'][0], $reason);
     };

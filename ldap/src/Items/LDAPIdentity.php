@@ -150,7 +150,8 @@ class LDAPIdentity extends \FOG\Base\FOGController
         ));
     }
     /**
-     * How many LDAP accounts never had a link.
+     * How many LDAP accounts no directory entry owns once two or more servers
+     * have a domain: no link, and no past link with a domain.
      *
      * @throws \Exception when the database cannot answer
      * @return int
@@ -160,7 +161,9 @@ class LDAPIdentity extends \FOG\Base\FOGController
         $rows = !self::isInstalled() ? [] : LDAPDatabase::readRows(
             'SELECT COUNT(*) AS `n` FROM `users` LEFT JOIN `ldapIdentity` ON `liUserID` = `uId` '
             . 'WHERE `uAuthSource` = :source AND `liID` IS NULL'
-            . (LDAPPastLink::isInstalled() ? ' AND `uId` NOT IN (SELECT `plUserID` FROM `ldapPastLink`)' : ''),
+            . (LDAPPastLink::isInstalled()
+                ? ' AND `uId` NOT IN (SELECT `plUserID` FROM `ldapPastLink` WHERE `plDomain` IS NOT NULL)'
+                : ''),
             ['source' => LDAPPluginHook::AUTH_SOURCE]
         );
         return (int)($rows[0]['n'] ?? 0);
@@ -281,6 +284,38 @@ class LDAPIdentity extends \FOG\Base\FOGController
             . 'WHERE `liUserID` = :user ORDER BY `liID`',
             ['user' => (int)$userId]
         );
+    }
+    /**
+     * The links of one account or one server, locked. Call it in a
+     * transaction.
+     *
+     * @param string $column liUserID or liServerID
+     * @param int    $id     the account or the server
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array rows of id, server, user, name and external
+     */
+    public static function locked($column, $id)
+    {
+        return LDAPDatabase::readRows(
+            'SELECT `liID` AS `id`, `liServerID` AS `server`, `liUserID` AS `user`, `liName` AS `name`, '
+            . '`liExternalID` AS `external` FROM `ldapIdentity` WHERE `' . $column . '` = :id FOR UPDATE',
+            ['id' => (int)$id]
+        );
+    }
+    /**
+     * Deletes links and keeps no past links. Call it in a transaction, where
+     * a failed query throws.
+     *
+     * @param array $ids the links
+     *
+     * @return void
+     */
+    public static function drop(array $ids)
+    {
+        if ($ids) {
+            self::$DB->query('DELETE FROM `ldapIdentity` WHERE `liID` IN (' . implode(',', array_map('intval', $ids)) . ')');
+        }
     }
     /**
      * Deletes the link, on the word of an administrator.

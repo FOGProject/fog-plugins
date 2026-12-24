@@ -54,26 +54,7 @@ namespace {
             echo "FAIL: $label\n";
         }
     };
-    $id = static function ($digit) {
-        return 'uuid:' . str_repeat($digit, 8) . '-0000-4000-8000-000000000000';
-    };
     list($one, $two, $three) = [$id('1'), $id('2'), $id('3')];
-    // A server at dc<number>, where each username has one entry with this ID.
-    $dc = static function ($number, $domain, array $people, array $row = []) use ($server) {
-        $of = $server;
-        $of['row'] = $row + [
-            'name' => 'server' . $number, 'address' => 'dc' . $number, 'domain' => $domain,
-            'bindDN' => 'cn=svc', 'bindPwd' => 'svc'
-        ] + $of['row'];
-        $of['passwords'] = ['cn=svc' => 'svc'];
-        foreach ($people as $name => $external) {
-            $dn = "uid=$name,dc=x";
-            $of['passwords'][$dn] = 'secret';
-            $of['names'][$name] = [$dn];
-            $of['ids'][$dn] = '' === $external ? [] : ['entryuuid' => ['count' => 1, substr($external, 5)]];
-        }
-        return $of;
-    };
     // The accounts as name => auth source, from id 3 on.
     $accounts = static function (array $names) {
         TableUser::$rows = [];
