@@ -52,7 +52,7 @@ $checks = 0;
  */
 $primary = [
     'LDAPGroups.lgID', 'LDAPServers.lsID', 'OIDCGroups.ogID',
-    'OIDCProviders.opID', 'capone.cID', 'helloWorld.hwID',
+    'OIDCProviders.opID', 'helloWorld.hwID',
     'ldapGroupRoleAssoc.lgraID', 'ldapGroupUserGroupAssoc.lgugID',
     'ldapIdentity.liID', 'ldapPastLink.plID', 'ldapUserGrant.lugID', 'location.lID', 'locationAssoc.laID', 'ntfy.nID',
     'oidcGroupRoleAssoc.ograID', 'oidcGroupUserGroupAssoc.ogugID',
@@ -84,7 +84,7 @@ $classified = [
     'oidcIdentity.oiUserID', 'oidcGroupRoleAssoc.ograGroupID',
     'oidcGroupRoleAssoc.ograRoleID', 'oidcGroupUserGroupAssoc.ogugGroupID',
     'oidcGroupUserGroupAssoc.ogugUserGroupID', 'oidcUserGrant.ougUserID',
-    'capone.cImageID', 'capone.cOSID', 'subnetgroup.sgGroupID',
+    'subnetgroup.sgGroupID',
 ];
 
 /*

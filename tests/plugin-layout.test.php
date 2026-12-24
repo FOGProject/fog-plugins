@@ -89,8 +89,7 @@ foreach (scandir($root) as $entry) {
 
     $srcDir = $pdir . '/src';
     if (!is_dir($srcDir)) {
-        // capone has no tasks, but every plugin has SOMETHING, so an
-        // absent src/ is a broken plugin.
+        // Every plugin has SOMETHING, so an absent src/ is a broken plugin.
         $failures[] = sprintf('%s has no src/ directory', $entry);
         continue;
     }
