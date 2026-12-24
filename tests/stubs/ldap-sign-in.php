@@ -617,7 +617,8 @@ namespace {
      * The users, ldapIdentity and ldapPastLink tables, and nothing else.
      *
      * With 'noPasts' the step that makes ldapPastLink did not run. With
-     * 'pastsFail' it holds the first word of a query of it that fails.
+     * 'pastsFail' it holds the first word of a query of it that fails, and with
+     * 'grantsFail' that of a query of ldapUserGrant.
      */
     class TableDb
     {
@@ -661,6 +662,9 @@ namespace {
             if (false !== strpos($sql, '`ldapPastLink`')
                 && (!empty($GLOBALS['noPasts']) || 0 === strpos($sql, $GLOBALS['pastsFail'] ?? 'none'))
             ) {
+                return $this->_fail('gone away', 2006);
+            }
+            if (false !== strpos($sql, '`ldapUserGrant`') && 0 === strpos($sql, $GLOBALS['grantsFail'] ?? 'none')) {
                 return $this->_fail('gone away', 2006);
             }
             if ('START TRANSACTION' === $sql) {
@@ -886,9 +890,24 @@ namespace {
                     $this->_rows[] = ['lugTargetType' => $grant[0], 'lugTargetID' => $grant[1]];
                 }
             } elseif (0 === strpos($sql, 'DELETE FROM `ldapUserGrant`')) {
-                unset(self::$grants[$bind['user']]);
+                // Without these conditions it is each row of the account.
+                $isOne = false !== strpos($sql, '`lugUserID` = :user AND `lugTargetType` = :type AND `lugTargetID` = :target');
+                // What the account has now, in the table that the query names.
+                $held = [];
+                foreach (['roles' => ['roleUserAssoc', 'ruaUserID', 'ruaRoleID'], 'usergroups' => ['userGroupMembers', 'ugmUserID', 'ugmGroupID']] as $kind => $of) {
+                    if (false !== strpos($sql, vsprintf('AND NOT EXISTS (SELECT 1 FROM `%s` WHERE `%s` = `lugUserID` AND `%s` = `lugTargetID`)', $of))) {
+                        $held = array_map('strval', TableUser::$rows[$bind['user']][$kind] ?? []);
+                    }
+                }
+                self::$grants[$bind['user']] = array_values(array_filter(self::$grants[$bind['user']] ?? [], static function ($row) use ($bind, $isOne, $held) {
+                    return $isOne && ($row !== [$bind['type'], (string)$bind['target']] || in_array($row[1], $held, true));
+                }));
+                self::$grants = array_filter(self::$grants);
             } elseif (0 === strpos($sql, 'INSERT IGNORE INTO `ldapUserGrant`')) {
-                self::$grants[$bind['user']][] = [$bind['type'], (string)$bind['target']];
+                $row = [$bind['type'], (string)$bind['target']];
+                if (!in_array($row, self::$grants[$bind['user']] ?? [], true)) {
+                    self::$grants[$bind['user']][] = $row;
+                }
             } elseif (preg_match('/^SELECT `(?:at|oc|ua)ID` AS `id` FROM `(\w+)`/', $sql, $part)) {
                 foreach (self::$credentials[$part[1]] ?? [] as $id => $user) {
                     if ($user === $bind['user']) {

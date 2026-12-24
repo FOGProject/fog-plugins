@@ -15,6 +15,8 @@
  *   - a user with full access can unlink an identity, but nothing takes away
  *     the one that the last administrator signs in with;
  *   - the database update and the uninstall drop the table of release 1.6.42;
+ *   - a sign-in deletes only the grant records that it used, so a role that
+ *     comes back from Recently Deleted meanwhile keeps its record;
  *   - FOG 1.6, which has fewer of the core helpers, behaves the same.
  *
  * Usage: php tests/oidc-one-account-one-owner.test.php
@@ -355,15 +357,64 @@ namespace {
         /** What the uninstall had dropped when that table went. */
         public $droppedAfter;
         public $log = [];
+        /** oidcUserGrant: rows of account, type and id. */
+        public $grants = [];
+        /** The roles that the groups of the claim give. */
+        public $gives = [];
+        /** The first word of a query of oidcUserGrant that fails. */
+        public $grantsFail = 'none';
+        /** What another request does before a query that starts with the key. */
+        public $meanwhile = [];
         private $_rows = [];
         public function query($sql, $data = [], $bind = [])
         {
+            foreach ($this->meanwhile as $start => $run) {
+                if (0 === strpos($sql, $start)) {
+                    unset($this->meanwhile[$start]);
+                    $run();
+                }
+            }
             $this->_rows = [];
+            $this->error = false;
             $this->log[] = $sql;
             $has = static function ($part) use ($sql) {
                 return false !== strpos($sql, $part);
             };
-            if ('DROP TABLE IF EXISTS `oidcLinkRequest`' === $sql) {
+            $grant = [$bind['user'] ?? 0, $bind['type'] ?? '', (string)($bind['target'] ?? '')];
+            if ($has('`oidcUserGrant`') && 0 === strpos($sql, $this->grantsFail)) {
+                $this->error = 'gone away';
+                $this->_rows = false;
+                if (self::$throwOnQueryError) {
+                    throw new \PDOException('gone away');
+                }
+            } elseif ($has('FROM `oidcGroupRoleAssoc`')) {
+                foreach ($this->gives as $role) {
+                    $this->_rows[] = ['target' => $role];
+                }
+            } elseif (0 === strpos($sql, 'SELECT `ougTargetType`')) {
+                foreach ($this->grants as $row) {
+                    if ($row[0] === $bind['user']) {
+                        $this->_rows[] = ['ougTargetType' => $row[1], 'ougTargetID' => $row[2]];
+                    }
+                }
+            } elseif (0 === strpos($sql, 'INSERT IGNORE INTO `oidcUserGrant`')) {
+                if (!in_array($grant, $this->grants, true)) {
+                    $this->grants[] = $grant;
+                }
+            } elseif (0 === strpos($sql, 'DELETE FROM `oidcUserGrant`')) {
+                // Without these conditions it is each row of the account.
+                $isOne = $has('`ougUserID` = :user AND `ougTargetType` = :type AND `ougTargetID` = :target');
+                // What the account has now, in the table that the query names.
+                $held = [];
+                foreach (['roles' => ['roleUserAssoc', 'ruaUserID', 'ruaRoleID'], 'usergroups' => ['userGroupMembers', 'ugmUserID', 'ugmGroupID']] as $kind => $of) {
+                    if ($has(vsprintf('AND NOT EXISTS (SELECT 1 FROM `%s` WHERE `%s` = `ougUserID` AND `%s` = `ougTargetID`)', $of))) {
+                        $held = array_map('strval', ProofUser::$rows[$grant[0]][$kind] ?? []);
+                    }
+                }
+                $this->grants = array_values(array_filter($this->grants, static function ($row) use ($isOne, $grant, $held) {
+                    return $isOne ? $row !== $grant || in_array($row[2], $held, true) : $row[0] !== $grant[0];
+                }));
+            } elseif ('DROP TABLE IF EXISTS `oidcLinkRequest`' === $sql) {
                 $this->oldTable = false;
                 $this->droppedAfter = \FOG\Base\FOGManagerController::$uninstalled;
             } elseif ($has('INSERT INTO `users`')) {
@@ -1212,6 +1263,97 @@ namespace {
         $check('and every other table', 6 === count(array_unique($gone)));
         $check('and no account', $rows === ProofUser::$rows);
     }
+
+    /*
+     * 11. The records of what the provider gave (fogproject#3646). New (7) has
+     * role 5 and user group 8 by hand, and the rest from the provider.
+     */
+    $given = static function (array $prior, array $gives) use ($reset, $link) {
+        $reset();
+        $held = ['role' => ['5'], 'usergroup' => ['8']];
+        foreach ($prior as list($type, $target)) {
+            FOGBase::$DB->grants[] = [7, $type, $target];
+            $held[$type][] = $target;
+        }
+        ProofUser::$rows[7] = ['id' => 7, 'name' => 'new', 'authsource' => 'oidc', 'roles' => $held['role'], 'usergroups' => $held['usergroup']] + ProofUser::$rows[5];
+        FOGBase::$DB->gives = $gives;
+        $link('sub-new', 7);
+    };
+    $enters = static function () use ($callback, $home) {
+        return $home === $callback('sub-new', 'new', ['groups' => ['staff']]);
+    };
+    $holds = static function (array $roles, array $groups) {
+        $has = [ProofUser::$rows[7]['roles'], ProofUser::$rows[7]['usergroups']];
+        array_walk($has, 'sort');
+        return [$roles, $groups] === $has;
+    };
+    $records = static function () {
+        $rows = array_map(static function ($row) {
+            return array_slice($row, 1);
+        }, FOGBase::$DB->grants);
+        sort($rows);
+        return $rows;
+    };
+    // The restore of something that the person had from the provider.
+    $comesBack = static function ($type, $target) {
+        return static function () use ($type, $target) {
+            ProofUser::$rows[7]['role' === $type ? 'roles' : 'usergroups'][] = $target;
+            FOGBase::$DB->grants[] = [7, $type, $target];
+        };
+    };
+    foreach (['role' => '4', 'usergroup' => '9'] as $type => $target) {
+        foreach (['DELETE FROM `oidcUserGrant`', 'INSERT IGNORE INTO `oidcUserGrant`'] as $when) {
+            $given([['role', '2']], ['1']);
+            FOGBase::$DB->meanwhile = [$when => $comesBack($type, $target)];
+            $check("a $type comes back, $when: the sign-in works", $enters() && [] === FOGBase::$DB->meanwhile);
+            $check('it is there, with its record', $holds('role' === $type ? ['1', '4', '5'] : ['1', '5'], 'role' === $type ? ['8'] : ['8', '9']) && [['role', '1'], [$type, $target]] === $records());
+            $check('the next sign-in takes it away', $enters() && $holds(['1', '5'], ['8']) && [['role', '1']] === $records());
+        }
+        $given([['role', '2'], ['usergroup', '6']], []);
+        FOGBase::$DB->meanwhile = ['DELETE FROM `oidcUserGrant`' => $comesBack($type, $target)];
+        $check("a $type comes back, and the provider gives nothing: only the old records go", $enters() && [[$type, $target]] === $records());
+        $check('and the next sign-in takes it away too', $enters() && $holds(['5'], ['8']) && [] === $records());
+        // Two sign-ins at once, and the provider gave the other one more. It
+        // read the account after this one saved it, and the record was there.
+        $given([[$type, $target]], []);
+        FOGBase::$DB->meanwhile = ['DELETE FROM `oidcUserGrant`' => static function () use ($type, $target) {
+            ProofUser::$rows[7]['role' === $type ? 'roles' : 'usergroups'][] = $target;
+        }];
+        $check(
+            "another sign-in gives the $type again: the record stays",
+            $enters() && $holds('role' === $type ? ['4', '5'] : ['5'], 'role' === $type ? ['8'] : ['8', '9']) && [[$type, $target]] === $records()
+        );
+        $check('so the next sign-in takes it away', $enters() && $holds(['5'], ['8']) && [] === $records());
+    }
+    $given([['role', '1'], ['role', '2'], ['usergroup', '1']], []);
+    $check('the provider gives nothing: every record goes', $enters() && $holds(['5'], ['8']) && [] === $records());
+    $given([['role', '1'], ['usergroup', '1']], ['1']);
+    $check('a role and a user group with one number', $enters() && $holds(['1', '5'], ['8']) && [['role', '1']] === $records());
+    $given([['role', '2']], ['1']);
+    FOGBase::$DB->meanwhile = ['DELETE FROM `oidcUserGrant`' => static function () {
+        FOGBase::$DB->grants = [[7, 'role', '1']];
+    }];
+    $check('two sign-ins at once take the same role away', $enters() && $holds(['1', '5'], ['8']) && [['role', '1']] === $records());
+    foreach ([false, true] as $throws) {
+        $how = $throws ? ' (the query throws)' : '';
+        ProofDb::$throwOnQueryError = $throws;
+        $given([['role', '2'], ['usergroup', '6']], ['1']);
+        FOGBase::$DB->grantsFail = 'SELECT';
+        $check(
+            "the records cannot be read: nothing goes$how",
+            $enters() && $holds(['1', '2', '5'], ['6', '8']) && [['role', '1'], ['role', '2'], ['usergroup', '6']] === $records()
+            && 1 === count(preg_grep('/recorded grants/', $GLOBALS['errorLog']))
+        );
+        FOGBase::$DB->grantsFail = 'none';
+        $check("and the next sign-in ends them$how", $enters() && $holds(['1', '5'], ['8']) && [['role', '1']] === $records());
+        $given([['role', '2']], ['1']);
+        FOGBase::$DB->grantsFail = 'DELETE';
+        $check("a record cannot be deleted: the new one is there$how", $enters() && [['role', '1'], ['role', '2']] === $records() && 1 === count(preg_grep('/granted targets/', $GLOBALS['errorLog'])));
+        $given([['role', '1'], ['role', '2']], ['1']);
+        FOGBase::$DB->grantsFail = 'INSERT';
+        $check("a record cannot be written: the one from before stays$how", $enters() && [['role', '1']] === $records() && 1 === count(preg_grep('/granted targets/', $GLOBALS['errorLog'])));
+    }
+    ProofDb::$throwOnQueryError = false;
 
     if (!$old) {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);

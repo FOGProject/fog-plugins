@@ -1071,9 +1071,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
             (int)$provider->get('id'),
             self::_claimGroups($provider, $claims)
         );
-        self::_syncTargets($user, $targets['roles'], $targets['usergroups']);
+        $prior = self::_syncTargets($user, $targets['roles'], $targets['usergroups']);
         $user->save();
-        self::_recordGrants($user, $targets['roles'], $targets['usergroups']);
+        self::_recordGrants($user, $targets['roles'], $targets['usergroups'], $prior);
         // The permission cache is per-request and was populated before the
         // roles changed. This request goes on to establish the session, so
         // anything it asks about permissions has to see what was just
@@ -1213,7 +1213,8 @@ class OIDCFlow extends \FOG\Base\FOGBase
      *
      * @param int $userId the user being signed in
      *
-     * @return array ['roles' => [...], 'usergroups' => [...]]
+     * @return array|null ['roles' => [...], 'usergroups' => [...]], or null
+     *                    when the database cannot answer
      */
     private static function _priorGrants($userId)
     {
@@ -1234,15 +1235,17 @@ class OIDCFlow extends \FOG\Base\FOGBase
                 )
                 ->fetch('', 'fetch_all')
                 ->get();
+            // PDODB reports a failed query as false rather than throwing
+            // (throwOnQueryError is off).
+            if (!is_array($rows)) {
+                throw new \Exception('database error');
+            }
         } catch (\Exception $e) {
             error_log(
                 'FOG OIDC: could not read the recorded grants -- '
                 . $e->getMessage()
             );
-            return $out;
-        }
-        if (!is_array($rows)) {
-            return $out;
+            return null;
         }
         foreach ($rows as $row) {
             $id = trim((string)($row['ougTargetID'] ?? ''));
@@ -1262,52 +1265,79 @@ class OIDCFlow extends \FOG\Base\FOGBase
         return $out;
     }
     /**
-     * Replaces the record of what this plugin granted one user.
+     * Updates the record of what this plugin granted one user.
      *
      * Written after the save, because a just-provisioned user has no id
-     * until then. Delete-then-insert rather than a diff: the set is tiny,
-     * and rewriting it wholesale means the record cannot drift out of step
-     * with what was actually applied.
+     * until then. Only a record that this sign-in read, and whose grant it
+     * took away, goes. A record that appeared since then, such as one of a
+     * role restored from Recently Deleted, stays: the next sign-in takes that
+     * role away when the provider does not give it. So does the record of a
+     * role that the account has again, because another sign-in at the same
+     * time gave it.
      *
-     * @param User  $user     the user that was just saved
-     * @param array $roleIds  the roles this sign-in granted
-     * @param array $groupIds the user groups this sign-in granted
+     * @param User       $user    the user that was just saved
+     * @param array      $roleIds  the roles this sign-in granted
+     * @param array      $groupIds the user groups this sign-in granted
+     * @param array|null $prior    the result of _priorGrants() that this
+     *                             sign-in used. With null nothing is deleted
      *
      * @return void
      */
-    private static function _recordGrants($user, array $roleIds, array $groupIds)
+    private static function _recordGrants($user, array $roleIds, array $groupIds, $prior)
     {
         $userId = (int)$user->get('id');
         if ($userId < 1) {
             return;
         }
-        try {
-            self::$DB->query(
-                'DELETE FROM `oidcUserGrant` WHERE `ougUserID` = :user',
-                [],
-                ['user' => $userId]
-            );
-            $targets = [
-                OIDCUserGrant::TARGET_ROLE => $roleIds,
-                OIDCUserGrant::TARGET_USERGROUP => $groupIds
-            ];
-            foreach ($targets as $type => $ids) {
-                foreach (array_unique($ids) as $id) {
-                    if ((int)$id < 1) {
-                        continue;
-                    }
-                    self::$DB->query(
+        $targets = [
+            OIDCUserGrant::TARGET_ROLE => [
+                $roleIds,
+                $prior['roles'] ?? [],
+                '`roleUserAssoc` WHERE `ruaUserID` = `ougUserID` AND `ruaRoleID` = `ougTargetID`'
+            ],
+            OIDCUserGrant::TARGET_USERGROUP => [
+                $groupIds,
+                $prior['usergroups'] ?? [],
+                '`userGroupMembers` WHERE `ugmUserID` = `ougUserID` AND `ugmGroupID` = `ougTargetID`'
+            ]
+        ];
+        foreach ($targets as $type => list($new, $old, $held)) {
+            $new = array_unique(array_map('intval', $new));
+            foreach ($new as $id) {
+                if ($id > 0) {
+                    self::_writeGrant(
                         'INSERT IGNORE INTO `oidcUserGrant` '
                         . '(`ougUserID`, `ougTargetType`, `ougTargetID`) '
                         . 'VALUES (:user, :type, :target)',
-                        [],
-                        [
-                            'user' => $userId,
-                            'type' => $type,
-                            'target' => (int)$id
-                        ]
+                        ['user' => $userId, 'type' => $type, 'target' => $id]
                     );
                 }
+            }
+            foreach (array_diff(array_map('intval', $old), $new) as $id) {
+                self::_writeGrant(
+                    'DELETE FROM `oidcUserGrant` WHERE `ougUserID` = :user '
+                    . 'AND `ougTargetType` = :type AND `ougTargetID` = :target '
+                    . 'AND NOT EXISTS (SELECT 1 FROM ' . $held . ')',
+                    ['user' => $userId, 'type' => $type, 'target' => $id]
+                );
+            }
+        }
+    }
+    /**
+     * Writes one record of a grant. A failure goes to the log, and the sign-in
+     * goes on with the other records.
+     *
+     * @param string $sql   the query
+     * @param array  $binds the bound values
+     *
+     * @return void
+     */
+    private static function _writeGrant($sql, array $binds)
+    {
+        try {
+            self::$DB->query($sql, [], $binds);
+            if (self::$DB->error) {
+                throw new \Exception('database error');
             }
         } catch (\Exception $e) {
             error_log(
@@ -1341,17 +1371,18 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param array $roleIds  the role ids this sign-in earns
      * @param array $groupIds the user group ids this sign-in earns
      *
-     * @return void
+     * @return array|null the result of _priorGrants(), for _recordGrants().
+     *                    With null this sign-in took nothing away
      */
     private static function _syncTargets($user, array $roleIds, array $groupIds)
     {
         $prior = self::_priorGrants((int)$user->get('id'));
         $managedRoles = array_merge(
-            $prior['roles'],
+            $prior['roles'] ?? [],
             array_map('strval', $roleIds)
         );
         $managedGroups = array_merge(
-            $prior['usergroups'],
+            $prior['usergroups'] ?? [],
             array_map('strval', $groupIds)
         );
 
@@ -1364,6 +1395,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
         $groups = array_diff($current, $managedGroups);
         $groups = array_merge($groups, array_map('strval', $groupIds));
         $user->set('usergroups', array_values(array_unique($groups)));
+        return $prior;
     }
     /**
      * Fetches and decodes a JSON document from the provider.

@@ -652,9 +652,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ->set('display', $display)
             ->set('api', $api)
             ->set('authsource', self::AUTH_SOURCE);
-        self::_syncTargets($tmpUser, $roleIds, $groupIds);
+        $prior = self::_syncTargets($tmpUser, $roleIds, $groupIds);
         $tmpUser->save();
-        self::_recordGrants($tmpUser, $roleIds, $groupIds);
+        self::_recordGrants($tmpUser, $roleIds, $groupIds, $prior);
         return $tmpUser;
     }
     /**
@@ -2003,7 +2003,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 return;
             }
             $prior = self::_priorGrants($userId);
-            if (!array_filter($prior) && !$user->get('api') && !array_filter(self::_credentials($userId))) {
+            if (!array_filter((array)$prior) && !$user->get('api') && !array_filter(self::_credentials($userId))) {
                 return;
             }
             self::_assertNoServerLeft([$name, (string)$user->get('name')], $userId, $noGroup, $others);
@@ -2181,7 +2181,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             }
             $done['kept'] = [];
             foreach (['roles', 'usergroups'] as $kind) {
-                foreach (array_intersect($prior[$kind], $left[$kind]) as $id) {
+                foreach (array_intersect($prior[$kind] ?? [], $left[$kind]) as $id) {
                     $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
                     if (self::_adminRemains([
                         'userRoles' => [$userId => $without['roles']],
@@ -2201,7 +2201,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 $done['kept'][] = 'its API access and remembered sign-ins';
             }
             $done['api'] = $stop && (bool)$user->get('api');
-            self::_syncTargets($user, $keep['roles'], $keep['usergroups']);
+            // When the records could not be read, the roles and the user groups
+            // stay until the next sign-in. A second read could take them all.
+            if (null !== $prior) {
+                self::_syncTargets($user, $keep['roles'], $keep['usergroups'], $prior);
+            }
             if ($done['api']) {
                 // This also stops the token on the account itself.
                 $user->set('api', '0');
@@ -2211,9 +2215,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                     throw new \Exception('database error');
                 }
             }
-            if (array_filter($prior)) {
-                self::_recordGrants($user, $keep['roles'], $keep['usergroups']);
-            }
+            self::_recordGrants($user, $keep['roles'], $keep['usergroups'], $prior);
             foreach (['tokens' => 'APIToken', 'clients' => 'OAuthClient'] as $kind => $class) {
                 $done[$kind] = $stop ? array_map('intval', $credentials[$class]) : [];
                 $class = 'FOG\\Items\\' . $class;
@@ -2376,7 +2378,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * @param int $userId the user being authenticated
      *
-     * @return array ['roles' => [...], 'usergroups' => [...]]
+     * @return array|null ['roles' => [...], 'usergroups' => [...]], or null
+     *                    when the database cannot answer
      */
     private static function _priorGrants($userId)
     {
@@ -2397,6 +2400,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 )
                 ->fetch('', 'fetch_all')
                 ->get();
+            // PDODB reports a failed query as false rather than throwing
+            // (throwOnQueryError is off).
+            if (!is_array($rows)) {
+                throw new \Exception('database error');
+            }
         } catch (\Exception $e) {
             error_log(
                 sprintf(
@@ -2407,14 +2415,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                     $e->getMessage()
                 )
             );
-            return $out;
-        }
-        /**
-         * PDODB reports a failed query as false rather than throwing
-         * (throwOnQueryError is off), and (array)false is [false], not [].
-         */
-        if (!is_array($rows)) {
-            return $out;
+            return null;
         }
         foreach ($rows as $row) {
             $id = trim((string)($row['lugTargetID'] ?? ''));
@@ -2434,52 +2435,78 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return $out;
     }
     /**
-     * Replaces the record of what this plugin granted one user.
+     * Updates the record of what this plugin granted one user.
      *
      * Written after the save, because a first-time user has no id until
-     * then. Delete-then-insert rather than a diff: the set is tiny, and
-     * rewriting it wholesale means the record cannot drift out of step
-     * with what was actually applied.
+     * then. Only a record that this login read, and whose grant it took away,
+     * goes. A record that appeared since then, such as one of a role restored
+     * from Recently Deleted, stays: the next login takes that role away when
+     * the directory does not give it. So does the record of a role that the
+     * account has again, because another login at the same time gave it.
      *
-     * @param User  $userObj  the user that was just saved
-     * @param array $roleIds  the roles this login granted
-     * @param array $groupIds the user groups this login granted
+     * @param User       $userObj  the user that was just saved
+     * @param array      $roleIds  the roles this login granted
+     * @param array      $groupIds the user groups this login granted
+     * @param array|null $prior    the result of _priorGrants() that this login
+     *                             used. With null nothing is deleted
      *
      * @return void
      */
-    private static function _recordGrants($userObj, array $roleIds, array $groupIds)
+    private static function _recordGrants($userObj, array $roleIds, array $groupIds, $prior)
     {
         $userId = (int)$userObj->get('id');
         if ($userId < 1) {
             return;
         }
-        try {
-            self::$DB->query(
-                'DELETE FROM `ldapUserGrant` WHERE `lugUserID` = :user',
-                [],
-                ['user' => $userId]
-            );
-            $targets = [
-                LDAPUserGrant::TARGET_ROLE => $roleIds,
-                LDAPUserGrant::TARGET_USERGROUP => $groupIds
-            ];
-            foreach ($targets as $type => $ids) {
-                foreach (array_unique($ids) as $id) {
-                    if ((int)$id < 1) {
-                        continue;
-                    }
-                    self::$DB->query(
+        $targets = [
+            LDAPUserGrant::TARGET_ROLE => [
+                $roleIds,
+                $prior['roles'] ?? [],
+                '`roleUserAssoc` WHERE `ruaUserID` = `lugUserID` AND `ruaRoleID` = `lugTargetID`'
+            ],
+            LDAPUserGrant::TARGET_USERGROUP => [
+                $groupIds,
+                $prior['usergroups'] ?? [],
+                '`userGroupMembers` WHERE `ugmUserID` = `lugUserID` AND `ugmGroupID` = `lugTargetID`'
+            ]
+        ];
+        foreach ($targets as $type => list($new, $old, $held)) {
+            $new = array_unique(array_map('intval', $new));
+            foreach ($new as $id) {
+                if ($id > 0) {
+                    self::_writeGrant(
                         'INSERT IGNORE INTO `ldapUserGrant` '
                         . '(`lugUserID`, `lugTargetType`, `lugTargetID`) '
                         . 'VALUES (:user, :type, :target)',
-                        [],
-                        [
-                            'user' => $userId,
-                            'type' => $type,
-                            'target' => (int)$id
-                        ]
+                        ['user' => $userId, 'type' => $type, 'target' => $id]
                     );
                 }
+            }
+            foreach (array_diff(array_map('intval', $old), $new) as $id) {
+                self::_writeGrant(
+                    'DELETE FROM `ldapUserGrant` WHERE `lugUserID` = :user '
+                    . 'AND `lugTargetType` = :type AND `lugTargetID` = :target '
+                    . 'AND NOT EXISTS (SELECT 1 FROM ' . $held . ')',
+                    ['user' => $userId, 'type' => $type, 'target' => $id]
+                );
+            }
+        }
+    }
+    /**
+     * Writes one record of a grant. A failure goes to the log, and the login
+     * goes on with the other records.
+     *
+     * @param string $sql   the query
+     * @param array  $binds the bound values
+     *
+     * @return void
+     */
+    private static function _writeGrant($sql, array $binds)
+    {
+        try {
+            self::$DB->query($sql, [], $binds);
+            if (self::$DB->error) {
+                throw new \Exception('database error');
             }
         } catch (\Exception $e) {
             error_log(
@@ -2521,18 +2548,21 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param User  $userObj  the user being authenticated
      * @param array $roleIds  the role ids this login earns
      * @param array $groupIds the user group ids this login earns
+     * @param array|null $prior the result of _priorGrants(), when the caller
+     *                          has it
      *
-     * @return void
+     * @return array|null the result of _priorGrants(), for _recordGrants().
+     *                    With null this login took nothing away
      */
-    private static function _syncTargets($userObj, array $roleIds, array $groupIds)
+    private static function _syncTargets($userObj, array $roleIds, array $groupIds, ?array $prior = null)
     {
-        $prior = self::_priorGrants((int)$userObj->get('id'));
+        $prior = $prior ?? self::_priorGrants((int)$userObj->get('id'));
         $managedRoles = array_merge(
-            $prior['roles'],
+            $prior['roles'] ?? [],
             array_map('strval', $roleIds)
         );
         $managedGroups = array_merge(
-            $prior['usergroups'],
+            $prior['usergroups'] ?? [],
             array_map('strval', $groupIds)
         );
 
@@ -2545,6 +2575,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $groups = array_diff($current, $managedGroups);
         $groups = array_merge($groups, array_map('strval', $groupIds));
         $userObj->set('usergroups', array_values(array_unique($groups)));
+        return $prior;
     }
     /**
      * Maps this plugin's legacy uType sentinels back onto core's 0/1.
