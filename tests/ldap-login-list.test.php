@@ -15,6 +15,7 @@
  * Exit status 0 = pass, 1 = fail.
  */
 require __DIR__ . '/stubs/ldap-sign-in.php';
+require dirname(__DIR__) . '/ldap/src/Util/LDAPKerberos.php';
 require dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPLoginList.php';
 
 use FOG\Plugins\LDAP\Hooks\AddLDAPLoginList;
@@ -29,7 +30,14 @@ $check = static function ($label, $ok) use (&$fails, &$n) {
     }
 };
 new AddLDAPLoginList();
-$check('the plugin listens to one event', ['LOGIN_PAGE_DOMAINS'] === array_keys($listeners));
+$check('the plugin listens to two events', ['LOGIN_PAGE_DOMAINS', 'NEEDSTOBECHECKBOX'] === array_keys($listeners));
+$boxes = ['FOG_API_ENABLED' => true];
+$listeners['NEEDSTOBECHECKBOX'][0](['needstobecheckbox' => &$boxes]);
+$check('FOG Settings shows the on/off settings as a switch', [
+    'FOG_API_ENABLED' => true,
+    'FOG_PLUGIN_LDAP_LOGIN_LIST' => true,
+    'FOG_PLUGIN_LDAP_KERBEROS_REDIRECT' => true
+] === $boxes);
 $check('with one listener', 1 === count($listeners['LOGIN_PAGE_DOMAINS']));
 
 // What the form gets, as core asks for it.

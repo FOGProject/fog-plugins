@@ -14,6 +14,7 @@
 namespace FOG\Plugins\LDAP\Hooks;
 
 use FOG\Plugins\LDAP\Items\LDAP;
+use FOG\Plugins\LDAP\Util\LDAPKerberos;
 
 /**
  * Gives the domains of the LDAP servers to the sign-in form.
@@ -66,8 +67,21 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         parent::__construct();
         // FOG 1.8 never fires this event, so nothing changes there.
         $this->registerInstalled([
-            ['LOGIN_PAGE_DOMAINS', 'loginDomains']
+            ['LOGIN_PAGE_DOMAINS', 'loginDomains'],
+            ['NEEDSTOBECHECKBOX', 'addCheckbox']
         ]);
+    }
+    /**
+     * FOG Settings shows the plugin's on/off settings as a switch.
+     *
+     * @param mixed $arguments the settings to add to
+     *
+     * @return void
+     */
+    public function addCheckbox($arguments)
+    {
+        $arguments['needstobecheckbox'][self::LIST_SETTING] = true;
+        $arguments['needstobecheckbox'][LDAPKerberos::REDIRECT_SETTING] = true;
     }
     /**
      * Adds the domains when a person has two or more to choose from.
