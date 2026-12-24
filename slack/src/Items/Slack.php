@@ -245,10 +245,12 @@ class Slack extends \FOG\Base\FOGController
     public function call($method, $args = [])
     {
         if ($method === 'chat.postMessage') {
-            $tmpName = preg_replace('/^[#]|^[@]/', '', $this->get('name'));
+            // A name that starts with # is a channel, also when it is the same
+            // as the user name of the token.
+            $name = (string)$this->get('name');
             $username = $this->call('auth.test');
-            if ($tmpName != $username['user']
-                || in_array($tmpName, (array)$this->getChannels())
+            if (0 === strpos($name, '#')
+                || preg_replace('/^@/', '', $name) != $username['user']
             ) {
                 $args['username'] = $username['user'];
                 $args['as_user'] = true;

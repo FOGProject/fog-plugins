@@ -153,33 +153,34 @@ class SlackManagement extends \FOG\Base\FOGPage
                 if (!$Slack->verifyToken()) {
                     throw new \Exception(_('Invalid token passed'));
                 }
-                $user = preg_replace('/^[#@]/', '', $user);
-                if ($usertype) {
-                    array_search(
-                        $user,
-                        $Slack->getUsers()
-                    );
-                    if ($search === false) {
-                        throw new \Exception(_('User not found'));
-                    }
-                }
-                if ($channeltype) {
-                    array_search(
-                        $user,
-                        $Slack->getChannels()
-                    );
-                    if ($search === false) {
-                        throw new \Exception(_('Channel not found'));
-                    }
-                }
                 // Asked here too, before the save. The Item's save() refuses
                 // a duplicate on every path.
-                $exists = \FOG\Plugins\Slack\Items\Slack::tokenInUse($token);
-                $exists2 = (new \FOG\Plugins\Slack\Managers\SlackManager())
-                    ->exists($usersend);
-                if ($exists || $exists2) {
+                if (\FOG\Plugins\Slack\Items\Slack::tokenInUse($token)) {
                     throw new \Exception(
                         _('Account already linked')
+                    );
+                }
+                // Slack says if it knows the user or channel. Its lists cannot:
+                // each answer holds one page, and no private channel.
+                $posted = $Slack->call(
+                    'chat.postMessage',
+                    [
+                        'channel' => $user,
+                        'text' => sprintf(
+                            '%s %s: %s',
+                            preg_replace('/^[#@]/', '', $user),
+                            _('Account linked to FOG GUI at'),
+                            self::getSetting('FOG_WEB_HOST')
+                        )
+                    ]
+                );
+                if (empty($posted['ok'])) {
+                    throw new \Exception(
+                        sprintf(
+                            '%s: %s',
+                            _('Slack refused the message'),
+                            $posted['error'] ?? _('no answer')
+                        )
                     );
                 }
                 if (!$Slack->save()) {
@@ -188,19 +189,6 @@ class SlackManagement extends \FOG\Base\FOGPage
                         _('Add slack account failed!')
                     );
                 }
-                $args = [
-                    'channel' => $Slack->get('name'),
-                    'text' => sprintf(
-                        '%s %s: %s',
-                        $user,
-                        _('Account linked to FOG GUI at'),
-                        self::getSetting('FOG_WEB_HOST')
-                    )
-                ];
-                $Slack->call(
-                    'chat.postMessage',
-                    $args
-                );
                 return $Slack;
             }
         );
