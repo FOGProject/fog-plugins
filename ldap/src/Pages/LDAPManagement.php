@@ -543,8 +543,9 @@ class LDAPManagement extends \FOG\Base\FOGPage
             )
             . '<small class="form-text text-muted">'
             . _(
-                'Several addresses, with commas, are for copies of one '
-                . 'directory. FOG asks the next one when one does not answer.'
+                'For copies of one directory, enter several addresses with '
+                . 'commas between them. If one does not answer, FOG asks the '
+                . 'next one.'
             )
             . '</small>',
             self::makeLabel(
@@ -1248,8 +1249,9 @@ class LDAPManagement extends \FOG\Base\FOGPage
             )
             . '<small class="form-text text-muted">'
             . _(
-                'Several addresses, with commas, are for copies of one '
-                . 'directory. FOG asks the next one when one does not answer.'
+                'For copies of one directory, enter several addresses with '
+                . 'commas between them. If one does not answer, FOG asks the '
+                . 'next one.'
             )
             . '</small>',
             self::makeLabel(

@@ -107,9 +107,10 @@ namespace {
     /*
      * The first address gives no answer before the password: the second one
      * accepts. A failed TLS connection is no answer (-1) to the first request.
+     * Busy (51) and unavailable (52) count as no answer here.
      */
     $moves = ['is down' => [[], ['dc1']]];
-    foreach ([-1, -5] as $code) {
+    foreach ([-1, -5, 51, 52] as $code) {
         $moves["gives no answer to the bind account ($code)"] = [$fail('cn=svc', $code), []];
         $moves["gives no answer to the search for the person ($code)"] = [['codes' => ['kim' => $code], 'names' => ['kim' => false]], []];
     }
@@ -150,14 +151,14 @@ namespace {
     /*
      * Without a bind account the root entry is read before the password.
      */
-    foreach ([-1, -5] as $code) {
+    foreach ([-1, -5, 51, 52] as $code) {
         foreach (['authLDAP' => [], 'getDisplayName' => 'Kim K.'] as $method => $answer) {
             $LDAP = $start(['dc1' => ['rootError' => $code]], $noBind);
             $check("$method, no bind account: no root entry ($code): dc2 answers", $answer === $LDAP->$method('kim', 'secret'));
             $check("$method, no bind account: no root entry ($code): only dc2 gets the password", ['dc2'] === $got());
         }
     }
-    foreach ([1, 32, 50, 53] as $code) {
+    foreach ([1, 8, 32, 50, 53] as $code) {
         $LDAP = $start(['dc1' => ['rootError' => $code]], $noBind);
         $check("no bind account: a refused root entry ($code) is an answer", [] === $LDAP->authLDAP('kim', 'secret') && ['dc1'] === $got());
     }
@@ -172,12 +173,14 @@ namespace {
     $stops = [
         'refuses the bind account' => [$fail('cn=svc', 49), false],
         'refuses the bind account, with a message' => [$fail('cn=svc', 49, $badPassword), false],
-        'gives another error for the bind account' => [$fail('cn=svc', 52), false],
-        'gives another error for the search' => [['codes' => ['kim' => 52], 'names' => ['kim' => false]], false],
         'has no such person' => [['names' => []], true],
         'has two entries for the name' => [['names' => ['kim' => [$dn, 'uid=kim,ou=b,dc=x']]], false],
         'stops the search at two entries with no answer' => [['names' => ['kim' => [$dn, 'uid=kim,ou=b,dc=x']], 'codes' => ['kim' => -5]], false]
     ];
+    foreach ([1, 8, 53] as $code) {
+        $stops["gives error $code for the bind account"] = [$fail('cn=svc', $code), false];
+        $stops["gives error $code for the search"] = [['codes' => ['kim' => $code], 'names' => ['kim' => false]], false];
+    }
     foreach ($stops as $what => list($at, $definite)) {
         foreach (['authLDAP' => ['kim', 'secret'], 'kerberosLookup' => ['kim']] as $method => $typed) {
             $LDAP = $start(['dc1' => $at]);
@@ -186,13 +189,38 @@ namespace {
             $check("$method: dc1 $what: answered()", $definite === $LDAP->answered());
         }
     }
-    $LDAP = $start(['dc1' => $fail('cn=svc', 52)]);
-    $check('other entries: another error stops', 'the search failed with LDAP error 52' === $entries($LDAP) && ['dc1'] === $asked());
+    $LDAP = $start(['dc1' => $fail('cn=svc', 53)]);
+    $check('other entries: another error stops', 'the search failed with LDAP error 53' === $entries($LDAP) && ['dc1'] === $asked());
     $LDAP = $start(['dc1' => ['anonymous' => 1]], $noBind);
     $check('other entries: a server that does not permit it stops', null === $entries($LDAP) && ['dc1'] === $asked());
     $LDAP = $start([], ['port' => '10389']);
     $check('an excluded port is an answer', false === $LDAP->authLDAP('kim', 'secret') && $LDAP->answered());
     $check('an excluded port is one log line', 1 === count($GLOBALS['serverLog']) && [] === $GLOBALS['connected']);
+
+    /*
+     * One address: busy and unavailable refuse, as always, and each log line
+     * has the name of the method that the caller used.
+     */
+    $refusals = [
+        'the bind account is refused' => [['cn=svc', 49], []],
+        'the bind account gets busy' => [['cn=svc', 51], []],
+        'the bind account gets unavailable' => [['cn=svc', 52], []],
+        'the bind account has no password' => [['cn=svc', 49], ['bindPwd' => '']],
+        'the password is refused' => [[$dn, 49], []],
+        'the password is refused, no bind account' => [[$dn, 49], $noBind]
+    ];
+    foreach (['authLDAP' => ['kim', 'secret'], 'getDisplayName' => ['kim', 'secret'], 'kerberosLookup' => ['kim']] as $method => $typed) {
+        foreach ($refusals as $what => list($bind, $row)) {
+            if ('kerberosLookup' === $method && $dn === $bind[0]) {
+                continue;
+            }
+            $LDAP = $start(['dc1' => $fail(...$bind)], ['address' => 'dc1'] + $row);
+            $check("one address, $method: $what: refused", false === $LDAP->$method(...$typed));
+            // The stand-in loads the class as RealLDAP.
+            $names = preg_replace('/^Plugin FOG.Plugins.LDAP.Items.RealLDAP::(.*?)\(\).*$/s', '$1', $GLOBALS['serverLog']);
+            $check("one address, $method: $what: the log names " . implode(', ', $names), [$method] === $names);
+        }
+    }
 
     /*
      * The password reached dc1. Nothing after that goes to dc2.
@@ -201,6 +229,8 @@ namespace {
         'refuses the password' => [$fail($dn, 49), true],
         'gives no answer to the password (-5)' => [$fail($dn, -5), false],
         'gives no answer to the password (-1)' => [$fail($dn, -1), false],
+        'is busy for the password' => [$fail($dn, 51), false],
+        'is unavailable for the password' => [$fail($dn, 52), false],
         'has no logon server for the person' => [$fail($dn, 49, $noLogon), false]
     ];
     foreach ($sent as $what => list($at, $definite)) {

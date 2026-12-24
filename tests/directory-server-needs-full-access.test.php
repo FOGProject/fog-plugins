@@ -113,6 +113,18 @@ namespace {
     $check('LDAP: the spelling the page posts is not a change', 0 === $save($blank, $page));
     $check('LDAP: another realm is a change', 403 === $save($blank, ['kerberosRealms' => 'C.EXAMPLE'] + $page));
 
+    // A blank strategy is off, also when the save does not name it.
+    foreach (['', ' '] as $strategy) {
+        $row = ['nestedGroups' => $strategy] + $page;
+        $check("LDAP: a row with the strategy '$strategy' can be renamed", 0 === $save($row, ['name' => 'z']));
+        $check("LDAP: '$strategy' to off is not a change", 0 === $save($row, ['nestedGroups' => 'off']));
+        foreach (['expand', 'chain'] as $set) {
+            $check("LDAP: '$strategy' to $set is a change", 403 === $save($row, ['nestedGroups' => $set]));
+            $check("LDAP: $set to '$strategy' is a change", 403 === $save(['nestedGroups' => $set] + $page, ['nestedGroups' => $strategy]));
+        }
+        $check("LDAP: '$strategy' and another address is a change", 403 === $save($row, ['address' => 'dc2']));
+    }
+
     $list = ['address' => 'dc1, dc2,, DC1,'] + $page;
     $check('LDAP: the clean list of the same addresses is not a change', 0 === $save($list, ['name' => 'z']));
     $check('LDAP: another order of the addresses is a change', 403 === $save($list, ['address' => 'dc2,dc1']));

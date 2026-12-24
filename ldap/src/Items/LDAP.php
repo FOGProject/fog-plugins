@@ -275,6 +275,13 @@ class LDAP extends \FOG\Base\FOGController
      */
     const NO_ANSWER = [-1, -5];
     /**
+     * The LDAP results that go to the next address, before the password of
+     * the person was sent: no answer, busy and unavailable.
+     *
+     * @var array
+     */
+    const NEXT_ADDRESS = [-1, -5, 51, 52];
+    /**
      * The LDAP results of a bind that refuse the person: noSuchObject and
      * invalidCredentials.
      *
@@ -557,6 +564,10 @@ class LDAP extends \FOG\Base\FOGController
         // default, and the page stores the realms trimmed, in upper case.
         $stored->set('tlsVerify', trim((string)$stored->get('tlsVerify')) ?: 'inherit');
         $stored->set('nestedGroups', trim((string)$stored->get('nestedGroups')) ?: 'off');
+        // save() does not fill in a blank strategy, so a blank one is off too.
+        if ('off' === $stored->get('nestedGroups') && '' === trim((string)$this->get('nestedGroups'))) {
+            $stored->set('nestedGroups', $this->get('nestedGroups'));
+        }
         $realms = $this->get('kerberosRealms');
         $spelling = static function ($list) {
             return array_values(array_filter(array_map('trim', explode(',', strtoupper((string)$list))), 'strlen'));
@@ -1067,7 +1078,8 @@ class LDAP extends \FOG\Base\FOGController
      * proxy asks for approval on a phone again.
      *
      * @param callable $ask    asks the address that is connected. It receives
-     *                         the server URL, and gives null for no answer
+     *                         the server URL, and gives null to go on to the
+     *                         next address
      * @param bool     $pinned false only when $ask never sends the password
      *                         of the person
      *
@@ -1075,6 +1087,9 @@ class LDAP extends \FOG\Base\FOGController
      */
     private function _walk(callable $ask, $pinned = true)
     {
+        if (!$this->_isPortAllowed()) {
+            return false;
+        }
         foreach (self::addresses($this->get('address')) as $address) {
             if ($pinned && null !== $this->_onlyAddress && $address !== $this->_onlyAddress) {
                 continue;
@@ -1087,9 +1102,6 @@ class LDAP extends \FOG\Base\FOGController
                 $this->_address = $address;
             }
             $server = $this->_ldapUp($address);
-            if (null === $server) {
-                return false;
-            }
             $result = $server && $this->_openConnection($server) ? $ask($server) : null;
             if (null !== $result) {
                 return $result;
@@ -1098,7 +1110,8 @@ class LDAP extends \FOG\Base\FOGController
         return false;
     }
     /**
-     * Whether another address can still be asked.
+     * Whether the entry has several addresses and none is fixed yet. So it is
+     * true at the last address too.
      *
      * @return bool
      */
@@ -1136,64 +1149,74 @@ class LDAP extends \FOG\Base\FOGController
      *
      * @param int $code the LDAP result of that step
      *
-     * @return bool|null null for no answer, which goes to the next address.
-     *                   false for every other result, which stops
+     * @return bool|null null for a result of NEXT_ADDRESS. false for every
+     *                   other result, which stops
      */
     private function _nextOrStop($code)
     {
-        return '' === $this->_nameRefusal && in_array($code, self::NO_ANSWER, true) ? null : false;
+        return '' === $this->_nameRefusal && in_array($code, self::NEXT_ADDRESS, true) ? null : false;
     }
     /**
      * Whether an address does not answer, for a sign-in with no bind account.
      *
      * TLS starts with the first request. That would be the bind of the
      * person, and then a TLS error looks like a password that got no answer.
-     * So the root entry is read before it. A refusal is an answer too.
+     * So the root entry is read before it. A refusal is an answer too, but
+     * not busy or unavailable.
      *
      * @param string $server the server URL, for the log
      *
-     * @return bool false also when there is no other address to ask
+     * @return bool true only when the entry has several addresses and none is
+     *              fixed yet
      */
     private function _isSilent($server)
     {
-        return $this->_mayMoveOn() && !$this->_rootEntry() && $this->_noAnswer($server);
+        return $this->_mayMoveOn() && !$this->_rootEntry() && $this->_noAnswer($server, self::NEXT_ADDRESS);
+    }
+    /**
+     * Whether the settings permit the port of this server.
+     *
+     * @return bool
+     */
+    private function _isPortAllowed()
+    {
+        $port = $this->get('port');
+        if (in_array($port, explode(',', self::getSetting('FOG_PLUGIN_LDAP_PORTS')))) {
+            return true;
+        }
+        // Like a server that is down: the other servers are still asked.
+        error_log(
+            sprintf(
+                '%s %s() %s: the port %s is not in the setting %s, so FOG does not ask this server',
+                _('Plugin'),
+                __METHOD__,
+                $this->get('name'),
+                $port,
+                'FOG_PLUGIN_LDAP_PORTS'
+            )
+        );
+        // An administrator chose this, so it is no outage.
+        $this->_answered = true;
+        return false;
     }
     /**
      * Tests if one address is up and available
      *
      * @param string $address the address
-     * @param int    $timeout how long before timeout
      *
-     * @return bool|string|null null when the settings exclude the port
+     * @return bool|string the server URL, or false when it is down
      */
-    private function _ldapUp($address, $timeout = 3)
+    private function _ldapUp($address)
     {
         $ldap = 'ldap';
         $ldaps = $this->get('isLdaps');
         $port = $this->get('port');
-        $ports = explode(',', self::getSetting('FOG_PLUGIN_LDAP_PORTS'));
-        // Like a server that is down: the other servers are still asked.
-        if (!in_array($port, $ports)) {
-            error_log(
-                sprintf(
-                    '%s %s() %s: the port %s is not in the setting %s, so FOG does not ask this server',
-                    _('Plugin'),
-                    __METHOD__,
-                    $this->get('name'),
-                    $port,
-                    'FOG_PLUGIN_LDAP_PORTS'
-                )
-            );
-            // An administrator chose this, so it is no outage.
-            $this->_answered = true;
-            return null;
-        }
         $sock = @pfsockopen(
             $address,
             (int)$port,
             $errno,
             $errstr,
-            $timeout
+            3
         );
         if ($sock === false) {
             return false;
@@ -1303,13 +1326,15 @@ class LDAP extends \FOG\Base\FOGController
          *
          * @return bool
          */
-        return $this->_walk(function ($server) use ($user, $pass) {
-            return $this->_displayNameAt($server, $user, $pass);
+        $method = __METHOD__;
+        return $this->_walk(function ($server) use ($method, $user, $pass) {
+            return $this->_displayNameAt($method, $server, $user, $pass);
         });
     }
     /**
      * Reads the display name at the address that _walk() connected to.
      *
+     * @param string $method the name of the caller, for the log
      * @param string $server the server URL, for the log
      * @param string $user   the username
      * @param string $pass   the password of the person
@@ -1317,7 +1342,7 @@ class LDAP extends \FOG\Base\FOGController
      * @return string|bool|null as getDisplayName(). null when the address
      *                          gave no answer before the password was sent
      */
-    private function _displayNameAt($server, $user, $pass)
+    private function _displayNameAt($method, $server, $user, $pass)
     {
         /**
          * Test the username for funky characters and return
@@ -1382,7 +1407,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s %s!',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('Using the group match function'),
                         _('but bind password is not set')
                     )
@@ -1402,7 +1427,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s %s',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('Cannot bind to the LDAP server'),
                         $server
                     )
@@ -1439,7 +1464,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s. %s: %s',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('User was not authorized by the LDAP server'),
                         _('User DN'),
                         $userDN
@@ -1500,7 +1525,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s.',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('All methods of binding have failed')
                     )
                 );
@@ -1617,13 +1642,15 @@ class LDAP extends \FOG\Base\FOGController
         ) {
             return false;
         }
-        return $this->_walk(function ($server) use ($user, $pass) {
-            return $this->_authAt($server, $user, $pass);
+        $method = __METHOD__;
+        return $this->_walk(function ($server) use ($method, $user, $pass) {
+            return $this->_authAt($method, $server, $user, $pass);
         });
     }
     /**
      * Authenticates the user at the address that _walk() connected to.
      *
+     * @param string $method the name of the caller, for the log
      * @param string $server the server URL, for the log
      * @param string $user   the username to authenticate
      * @param string $pass   the password to authenticate with
@@ -1631,7 +1658,7 @@ class LDAP extends \FOG\Base\FOGController
      * @return array|bool|null as authLDAP(). null when the address gave no
      *                         answer before the password was sent
      */
-    private function _authAt($server, $user, $pass)
+    private function _authAt($method, $server, $user, $pass)
     {
         /**
          * Test the username for funky characters and return
@@ -1726,7 +1753,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s %s!',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('Using the group match function'),
                         _('but bind password is not set')
                     )
@@ -1738,7 +1765,7 @@ class LDAP extends \FOG\Base\FOGController
              */
             $bind = @$this->bind($bindDN, $bindPass);
             /**
-             * If we cannot bind, only no answer goes to the next address
+             * If we cannot bind, _nextOrStop() says what comes next
              */
             if (!$bind) {
                 $code = $this->_bindResult();
@@ -1746,7 +1773,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s %s',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('Cannot bind to the LDAP server'),
                         $server
                     )
@@ -1784,7 +1811,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s. %s: %s',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('User was not authorized by the LDAP server'),
                         _('User DN'),
                         $userDN
@@ -1852,7 +1879,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s.',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('All methods of binding have failed')
                     )
                 );
@@ -1875,7 +1902,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s %s!',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('Using the group match function'),
                         _('but bind password is not set')
                     )
@@ -1894,7 +1921,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s %s',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('Cannot bind to the LDAP server'),
                         $server
                     )
@@ -1932,7 +1959,7 @@ class LDAP extends \FOG\Base\FOGController
                     sprintf(
                         '%s %s() %s. %s: %s',
                         _('Plugin'),
-                        __METHOD__,
+                        $method,
                         _('User was not authorized by the LDAP server'),
                         _('User DN'),
                         $userDN
@@ -1958,10 +1985,11 @@ class LDAP extends \FOG\Base\FOGController
         );
     }
     /**
-     * Opens the connection to this server and sets the protocol options.
+     * Opens the connection to one address and sets its options.
      *
-     * The part of authLDAP() that kerberosLookup() needs unchanged: TLS
-     * options first, then the handle, then LDAPv3 and no referrals.
+     * _walk() calls it for every sign-in and lookup: TLS options first, then
+     * the handle, then LDAPv3, no referrals and the time limits. It sends
+     * nothing: the first request connects, and starts TLS.
      *
      * @param string $server the ldap(s)://host:port URL from _ldapUp()
      *
@@ -2016,9 +2044,10 @@ class LDAP extends \FOG\Base\FOGController
      * (Duo and similar) in front of the directory. It answers the bind only
      * after the person approves on a phone, so a short limit locks them out.
      *
-     * While another address can still be asked it is 10 seconds, so that the
-     * web server does not end the request first. No password of a person was
-     * sent then. _stayHere() sets the 60 seconds before that.
+     * While the entry has several addresses and none is fixed yet it is 10
+     * seconds, so that the web server does not end the request first. No
+     * password of a person was sent then. _stayHere() sets the 60 seconds
+     * before that.
      *
      * Set it before the first bind.
      *
@@ -2036,16 +2065,17 @@ class LDAP extends \FOG\Base\FOGController
         );
     }
     /**
-     * Whether the bind that just failed got no answer. It logs that, and
+     * Whether the request that just failed got no answer. It logs that, and
      * closes the connection.
      *
      * @param string $server the server URL, for the log
+     * @param array  $codes  the LDAP results that count as no answer
      *
      * @return bool false for a wrong password and every other answer
      */
-    private function _noAnswer($server)
+    private function _noAnswer($server, array $codes = self::NO_ANSWER)
     {
-        if (!in_array($this->errno(), self::NO_ANSWER, true)) {
+        if (!in_array($this->errno(), $codes, true)) {
             return false;
         }
         error_log(
@@ -2354,8 +2384,9 @@ class LDAP extends \FOG\Base\FOGController
                 throw new \Exception('the bind account cannot be read');
             }
             $failed = 'the server is down';
+            $notPermitted = false;
             // Never with the person's password, so each address may be asked.
-            $entries = $this->_walk(function () use ($bindDN, $bindPass, $name, &$failed) {
+            $entries = $this->_walk(function () use ($bindDN, $bindPass, $name, &$failed, &$notPermitted) {
                 $this->set_option(LDAP_OPT_NETWORK_TIMEOUT, self::LOOKUP_TIMEOUT);
                 $this->set_option(LDAP_OPT_TIMEOUT, self::LOOKUP_TIMEOUT);
                 $entries = false;
@@ -2377,13 +2408,12 @@ class LDAP extends \FOG\Base\FOGController
                     return $entries;
                 }
                 $code = $this->errno();
-                $failed = '' === $bindDN && in_array($code, self::NOT_PERMITTED, true)
-                    ? ''
-                    : 'the search failed with LDAP error ' . $code;
-                return '' === $failed ? false : $this->_nextOrStop($bound ? $code : $this->_bindResult());
+                $failed = 'the search failed with LDAP error ' . $code;
+                $notPermitted = '' === $bindDN && in_array($code, self::NOT_PERMITTED, true);
+                return $notPermitted ? false : $this->_nextOrStop($bound ? $code : $this->_bindResult());
             }, false);
             if (!is_array($entries)) {
-                if ('' === $failed) {
+                if ($notPermitted) {
                     return null;
                 }
                 throw new \Exception($failed);
@@ -2512,18 +2542,19 @@ class LDAP extends \FOG\Base\FOGController
         $bindPass = \FOG\Agent\DirectoryPlacement::decodeStored(
             $this->get('bindPwd')
         );
-        $bind = 'bind';
-        if (empty($bindDN)) {
+        $asPerson = empty($bindDN);
+        if ($asPerson) {
             $bindDN = $this->_signedInDN;
             $bindPass = trim($pass);
-            $bind = '_bindAsPerson';
         }
         @$this->unbind();
         // Without a password a server can accept the bind as anonymous.
         if (empty($bindDN)
             || empty($bindPass)
-            || !$this->_walk(function () use ($bind, $bindDN, $bindPass) {
-                return @$this->{$bind}($bindDN, $bindPass);
+            || !$this->_walk(function () use ($asPerson, $bindDN, $bindPass) {
+                return $asPerson
+                    ? $this->_bindAsPerson($bindDN, $bindPass)
+                    : @$this->bind($bindDN, $bindPass);
             })
         ) {
             @$this->unbind();
