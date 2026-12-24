@@ -125,8 +125,12 @@ namespace FOG\Auth {
             }
             return [] !== $admins;
         }
+        /** With $GLOBALS['notFull'] the caller does not hold full access. */
         public static function assertPermission($permission, $refusal)
         {
+            if (!empty($GLOBALS['notFull'])) {
+                throw new \Exception($refusal, 403);
+            }
         }
     }
     class SiteScope
@@ -371,14 +375,18 @@ namespace {
             return $text;
         }
     }
+    defined('FOG_STUB_PATTERN') || define('FOG_STUB_PATTERN', '/./');
     // One process holds one core, so the old one runs in a child.
     $old = 'old-core' === ($argv[1] ?? '');
 
     /** The users table and core's User on top of it. */
     class TableUser
     {
-        /** Core's own pattern refuses a typed name that is not ASCII. */
-        const PATTERN = '/./';
+        /**
+         * Core's own pattern refuses a typed name that is not ASCII. A test
+         * that wants it defines FOG_STUB_PATTERN first.
+         */
+        const PATTERN = FOG_STUB_PATTERN;
         public static $rows = [];
         protected $data = [];
         protected $plain = false;
@@ -606,6 +614,18 @@ namespace {
                     throw new \Exception('the server row is not locked');
                 }
                 $this->_rows = isset($GLOBALS['servers'][$bind['id']]) ? [['lsID' => $bind['id']]] : [];
+            } elseif (false !== strpos($sql, "'lsdomain'")) {
+                // The step that adds the domain did not run with 'noDomains'.
+                $this->_rows = [['n' => empty($GLOBALS['noTable']) && empty($GLOBALS['noDomains']) ? 1 : 0]];
+            } elseif (false !== strpos($sql, '`lsDomain` AS `domain`')) {
+                if (!empty($GLOBALS['domainsFail'])) {
+                    return $this->_fail('gone away', 2006);
+                }
+                foreach ($GLOBALS['servers'] as $id => $one) {
+                    $this->_rows[] = ['id' => (string)$id, 'name' => $one['row']['name'] ?? '', 'domain' => $one['row']['domain'] ?? null];
+                }
+            } elseif (0 === strpos($sql, 'UPDATE `LDAPServers`')) {
+                $GLOBALS['updates'][] = [$sql, $bind];
             } elseif (false !== strpos($sql, 'information_schema')) {
                 $this->_rows = [['n' => empty($GLOBALS['noTable']) ? 1 : 0]];
             } elseif (false !== strpos($sql, 'FOR UPDATE')) {
