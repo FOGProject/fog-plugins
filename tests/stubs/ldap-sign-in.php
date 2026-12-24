@@ -59,6 +59,11 @@ namespace FOG\Base {
             $this->_row[$key] = $value;
             return $this;
         }
+        public function save()
+        {
+            $GLOBALS['savedRows'][] = $this->_row;
+            return true;
+        }
         public static function getSetting($key)
         {
             return 'FOG_PLUGIN_LDAP_PORTS' === $key ? $GLOBALS['ports'] ?? '389,636,3268,3269' : '';
@@ -145,10 +150,17 @@ namespace FOG\Plugins\LDAP\Items {
     }
     function pfsockopen($address, int $port, ...$args)
     {
-        return $port < 1 || in_array($address, $GLOBALS['down'] ?? [], true) ? false : fopen('php://memory', 'r');
+        // A list is no host name.
+        return $port < 1 || false !== strpos($address, ',') || in_array($address, $GLOBALS['down'] ?? [], true)
+            ? false
+            : fopen('php://memory', 'r');
     }
+    /** A new connection has no error, and no limit yet. */
     function ldap_connect($server)
     {
+        $GLOBALS['connected'][] = $server;
+        $GLOBALS['ldapError'] = 0;
+        $GLOBALS['limits'] = [];
         return 'connection';
     }
     function ldap_unbind($connection)
@@ -247,18 +259,30 @@ namespace FOG\Plugins\LDAP\Items {
         }
         return in_array($GLOBALS['ldapError'], [1, -1, -5], true) ? false : new \ArrayObject($found);
     }
-    /** The directory in $GLOBALS['servers'][id]. */
+    /**
+     * The directory in $GLOBALS['servers'][id]. 'at' holds what is different
+     * at one address: address => keys. $GLOBALS['calls'] gets each call that
+     * goes over the network: the address, what it is, the name and the
+     * password of a bind, and the seconds that it waits for an answer.
+     */
     class LDAP extends RealLDAP
     {
         public function __call($function, $args)
         {
             $server = $GLOBALS['servers'][$this->get('id')];
+            $address = preg_replace('#^ldaps?://(.*):\d+$#', '$1', (string)end($GLOBALS['connected']));
+            $server = ($server['at'][$address] ?? []) + $server;
+            if (in_array($function, ['bind', 'read', 'search'], true)) {
+                $what = 'read' === $function && '' === (string)$args[0] ? 'root' : $function;
+                $GLOBALS['calls'][] = [$address, $what, 'bind' === $function ? $args : [], $GLOBALS['limits'][LDAP_OPT_TIMEOUT] ?? null];
+            }
             // Each call to the server replaces the message of the one before.
             if (in_array($function, ['bind', 'read', 'search'], true)) {
                 $GLOBALS['diagnostic'] = 'bind' === $function ? $server['diagnostics'][$args[0]] ?? '' : '';
             }
             switch ($function) {
                 case 'set_option':
+                    $GLOBALS['limits'][$args[0]] = $args[1];
                     return true;
                 case 'bind':
                     if (false !== strpos($args[0] . $args[1], "\0")) {
@@ -281,6 +305,10 @@ namespace FOG\Plugins\LDAP\Items {
                     $GLOBALS['rootReads'][] = $this->get('id');
                     if (!empty($GLOBALS['rootFails'])) {
                         $GLOBALS['rootFails']--;
+                        return false;
+                    }
+                    if (isset($server['rootError'])) {
+                        $GLOBALS['ldapError'] = $server['rootError'];
                         return false;
                     }
                     return empty($server['root']) ? false : new \ArrayObject([$server['root']]);

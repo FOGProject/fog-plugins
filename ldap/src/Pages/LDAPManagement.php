@@ -540,7 +540,13 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'address',
                 $address,
                 true
-            ),
+            )
+            . '<small class="form-text text-muted">'
+            . _(
+                'Several addresses, with commas, are for copies of one '
+                . 'directory. FOG asks the next one when one does not answer.'
+            )
+            . '</small>',
             self::makeLabel(
                 $labelClass,
                 'isLDAPs',
@@ -1239,7 +1245,13 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'address',
                 $address,
                 true
-            ),
+            )
+            . '<small class="form-text text-muted">'
+            . _(
+                'Several addresses, with commas, are for copies of one '
+                . 'directory. FOG asks the next one when one does not answer.'
+            )
+            . '</small>',
             self::makeLabel(
                 $labelClass,
                 'isLDAPs',
