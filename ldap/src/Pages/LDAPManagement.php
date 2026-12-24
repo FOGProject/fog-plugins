@@ -248,11 +248,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
      *
      * The useGroupMatch checkbox has the id "groupmatch".
      *
-     * @param bool $hasPassword whether a bind password is stored
+     * Nothing requires a bind password. A server with a Bind DN and no
+     * password still answers an anonymous lookup (LDAP::entriesFor()).
      *
      * @return array
      */
-    private static function _rules($hasPassword)
+    private static function _rules()
     {
         $when = static function (array $show, array $require = []) {
             return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
@@ -276,8 +277,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             ),
             'kerberosRealms' => $when([$kerberos, ['kerberosRealms' => $set]], $kerberos),
             'bindDN' => $when([], $kerberos),
-            // A stored password is not on the page, so blank keeps it.
-            'bindPwd' => $when($bind, $hasPassword ? [] : $bind),
+            'bindPwd' => $when($bind),
             'displayNameAttr' => $when($displayName, $displayName)
         ];
     }
@@ -420,7 +420,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $ports,
             $port
         );
-        $rules = self::_rules(false);
+        $rules = self::_rules();
         $nestedGroups = filter_input(INPUT_POST, 'nestedGroups');
         $nestedSel = self::selectForm(
             'nestedGroups',
@@ -1090,7 +1090,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $ports,
             $port
         );
-        $rules = self::_rules('' !== (string)$this->obj->get('bindPwd'));
+        $rules = self::_rules();
         $nestedGroups = (
             filter_input(INPUT_POST, 'nestedGroups') ?:
             $this->obj->get('nestedGroups')

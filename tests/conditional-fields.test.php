@@ -269,7 +269,7 @@ namespace {
         'nestedDepth' => ['show' => [$match + ['nestedGroups' => ['expand']], ['nestedDepth' => $set]]],
         'kerberosRealms' => ['show' => [$kerberos, ['kerberosRealms' => $set]], 'require' => $kerberos],
         'bindDN' => ['require' => $kerberos],
-        'bindPwd' => ['show' => $bind, 'require' => $bind],
+        'bindPwd' => ['show' => $bind],
         'displayNameAttr' => ['show' => $display, 'require' => $display]
     ];
     $oidcRules = [
@@ -278,9 +278,8 @@ namespace {
         'postLogoutUri' => ['show' => ['enabled' => $checked, 'singleLogout' => $checked]]
     ];
     $domainRules = [
-        'bindPwd' => ['show' => $bind, 'require' => $bind],
-        'joinUser' => ['require' => ['joinPwd' => $set]],
-        'joinPwd' => ['require' => ['joinUser' => $set]]
+        'bindPwd' => ['show' => $bind],
+        'joinUser' => ['require' => ['joinPwd' => $set]]
     ];
     $locationRules = [
         'storagegroup' => ['show' => ['storagenode' => ['']], 'require' => ['storagenode' => ['']]]
@@ -288,15 +287,12 @@ namespace {
     $want = [
         'ldap-add' => $ldapRules,
         'ldap-edit' => $ldapRules,
-        // A stored password is not on the page, so nothing requires one.
-        'ldap-edit-password' => ['bindPwd' => ['show' => $bind]] + $ldapRules,
+        'ldap-edit-password' => $ldapRules,
         'oidc-edit' => $oidcRules,
         'oidc-edit-on' => $oidcRules,
         'domain-add' => $domainRules,
         'domain-edit' => $domainRules,
-        // A stored join password asks for no user: a blank user turns the
-        // join account off.
-        'domain-edit-passwords' => ['bindPwd' => ['show' => $bind], 'joinUser' => $domainRules['joinUser']],
+        'domain-edit-passwords' => $domainRules,
         'location-add' => $locationRules,
         'location-edit' => $locationRules
     ];
@@ -305,7 +301,23 @@ namespace {
         return $rules;
     };
 
+    // These two edit forms hold a record with a Bind DN and no stored
+    // password. It works today, so the form must save it: the browser must not
+    // require a password, from the markup or from a rule.
+    $noPassword = static function (array $forms, $core) use ($check) {
+        foreach (['ldap-edit' => ['bindPwd'], 'domain-edit' => ['bindPwd', 'joinPwd']] as $name => $ids) {
+            foreach ($ids as $id) {
+                $found = preg_match('/<input\b(?:[^>\']|\'[^\']*\')*\sid="' . $id . '"(?:[^>\']|\'[^\']*\')*>/', $forms[$name] ?? '', $tag);
+                $check(
+                    "$name$core: a record with no stored $id is valid",
+                    1 === $found && 0 === preg_match('/\srequired\b|data-require-when/', $tag[0])
+                );
+            }
+        }
+    };
+
     $ruled = $render('rule');
+    $noPassword($ruled, '');
     foreach ($want as $name => $rules) {
         $got = rulesOf($ruled[$name] ?? '');
         $check("$name: the rules " . json_encode($got), $sorted($got) === $sorted($rules));
@@ -342,6 +354,7 @@ namespace {
         echo "skip: FOG_CORE is not set, so core's own helpers are not used\n";
     } else {
         $real = $render('core');
+        $noPassword($real, ' on core');
         foreach ($want as $name => $rules) {
             $got = rulesOf($real[$name] ?? '');
             $check("$name on core: the rules " . json_encode($got), $sorted($got) === $sorted($rules));

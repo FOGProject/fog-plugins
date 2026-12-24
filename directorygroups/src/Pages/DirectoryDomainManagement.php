@@ -64,27 +64,24 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
      * A core without FOGPage::fieldWhen() (FOG 1.8) gets '', and its form
      * does not change.
      *
-     * The join fields never hide: each one asks for the other. A stored join
-     * password does not ask for a user, so a blank user still turns the join
-     * account off.
+     * The join fields never hide. A typed join password asks for a user. A
+     * stored one does not, so a blank user still turns the join account off.
      *
-     * @param bool $hasBindPwd whether a bind password is stored
-     * @param bool $hasJoinPwd whether a join password is stored
+     * Nothing requires a password. With no bind password the join account
+     * still works, and with no join password each host keeps its own.
      *
      * @return array
      */
-    private static function _rules($hasBindPwd, $hasJoinPwd)
+    private static function _rules()
     {
         $when = static function (array $show, array $require = []) {
             return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
                 ? \FOG\Base\FOGPage::fieldWhen($show, $require)
                 : '';
         };
-        $bind = ['bindDN' => ['not' => ['']]];
         return [
-            'bindPwd' => $when($bind, $hasBindPwd ? [] : $bind),
-            'joinUser' => $when([], ['joinPwd' => ['not' => ['']]]),
-            'joinPwd' => $when([], $hasJoinPwd ? [] : ['joinUser' => ['not' => ['']]])
+            'bindPwd' => $when(['bindDN' => ['not' => ['']]]),
+            'joinUser' => $when([], ['joinPwd' => ['not' => ['']]])
         ];
     }
     /**
@@ -101,11 +98,7 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
     private function _fields(array $values, $isEdit)
     {
         $labelClass = 'col-sm-3 col-form-label';
-        // A stored password is not on the page, so blank keeps it.
-        $rules = self::_rules(
-            $isEdit && '' !== (string)$this->obj->get('bindPwd'),
-            $isEdit && '' !== (string)$this->obj->get('joinPwd')
-        );
+        $rules = self::_rules();
         $text = function ($name, $label, $placeholder, $required = false, $rule = '') use ($values, $labelClass) {
             return [
                 self::makeLabel($labelClass, $name, $label) => self::makeInput(
@@ -164,12 +157,7 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
                     $isEdit ? _('Leave blank to keep the current password') : '',
                     'password',
                     'joinPwd',
-                    '',
-                    false,
-                    false,
-                    -1,
-                    -1,
-                    $rules['joinPwd']
+                    ''
                 )
             ];
     }
