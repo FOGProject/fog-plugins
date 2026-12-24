@@ -58,7 +58,6 @@ $expected = [
     'windowskey' => 'windowskey/src/Managers/WindowsKeyManager.php',
     'ldap' => 'ldap/src/Managers/LDAPManager.php',
     'oidc' => 'oidc/src/Managers/OIDCManager.php',
-    'capone' => 'capone/src/Managers/CaponeManager.php',
     'subnetgroup' => 'subnetgroup/src/Managers/SubnetGroupManager.php',
 ];
 

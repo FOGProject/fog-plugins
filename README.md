@@ -3,7 +3,7 @@
 The plugins that ship with [FOG Project](https://github.com/FOGProject/fogproject).
 One repository, one release, per-plugin versions in each manifest.
 
-This is the source of truth for the 16 bundled plugins. The FOG build pins a
+This is the source of truth for the 14 bundled plugins. The FOG build pins a
 revision of this repository and lays its contents into
 `packages/web/lib/plugins/` in the tarball.
 
@@ -86,7 +86,6 @@ the rest.
 
 | Plugin | Version | What it does |
 |---|---|---|
-| `capone` | 1.6.0 | Automation plugin — image a host straight from PXE without registering it |
 | `directorygroups` | 1.6.0 | Group hosts by Active Directory OU, across one or more domains |
 | `helloworld` | 1.6.0 | Skeleton example: config, model, manager, page, hooks, JS |
 | `ldap` | 1.6.0 | Authenticate FOG users against an LDAP or AD directory |
@@ -109,6 +108,10 @@ does not exist** — which made a plugin an admin could uninstall, or a
 half-failed upgrade could remove, the wrong home for it. Site moved into
 `FOGProject/fogproject` proper; nothing here replaces it.
 
+`capone` is gone too. FOG 1.9 replaces it with **Deploy by Hardware Model** in core
+([fogproject#3584](https://github.com/FOGProject/fogproject/issues/3584)), and its upgrade
+converts the rules of an active Capone. FOG 1.8 pins a release that still has it: v1.6.49 or older.
+
 ## Writing a plugin
 
 The full guide is
@@ -129,7 +132,7 @@ Filtered out of `FOGProject/fogproject` with `git-filter-repo`, keeping both
 `packages/web/lib/plugins/` and the `packages/web/management/plugins/` path it
 was moved from on 2014-05-20. The tip tree is byte-for-byte identical to the
 source subdirectory it was taken from, and per-file history crosses that move —
-`git log --follow capone/config/plugin.config.php` reaches back to 2014.
+`git log --follow location/config/plugin.config.php` reaches back to 2014.
 
 `git subtree split` does not work on the FOG history: the repository has two
 root commits, and subtree cannot map parents across the second one, so it
