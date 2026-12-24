@@ -34,6 +34,13 @@ use FOG\Plugins\Ntfy\Items\Ntfy;
 class NtfyHandler extends Ntfy
 {
     /**
+     * The seconds to wait for the ntfy server. Core waits a day by default, and the
+     * event that sends the message waits with it.
+     *
+     * @var int
+     */
+    const TIMEOUT = 15;
+    /**
      * The full topic URL to publish to (server + endpoint).
      *
      * @var string
@@ -128,7 +135,7 @@ class NtfyHandler extends Ntfy
             $auth,
             false,
             false,
-            false,
+            self::TIMEOUT,
             $headers
         );
         return json_decode($data[0]);
