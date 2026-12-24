@@ -126,7 +126,22 @@ class PushbulletManagement extends \FOG\Base\FOGPage
                 if (\FOG\Plugins\Pushbullet\Items\Pushbullet::tokenInUse($token)) {
                     throw new \Exception(_('Account already linked'));
                 }
-                $userInfo = (new \FOG\Plugins\Pushbullet\Util\PushbulletHandler($token))->getUserInformation();
+                $handler = new \FOG\Plugins\Pushbullet\Util\PushbulletHandler($token);
+                $userInfo = $handler->getUserInformation();
+                // A failed connection decodes to null, and a bad token
+                // answers with an "error" object.
+                if (!is_object($userInfo)) {
+                    throw new \Exception(_('Pushbullet did not answer'));
+                }
+                if (isset($userInfo->error)) {
+                    throw new \Exception(
+                        sprintf(
+                            '%s: %s',
+                            _('Pushbullet did not accept the token'),
+                            $userInfo->error->message ?? ''
+                        )
+                    );
+                }
                 $Pushbullet = (new \FOG\Plugins\Pushbullet\Items\Pushbullet())
                     ->set('token', $token)
                     ->set('name', $userInfo->name)
@@ -135,11 +150,22 @@ class PushbulletManagement extends \FOG\Base\FOGPage
                     $serverFault = true;
                     throw new \Exception(_('Add pushbullet account failed!'));
                 }
-                $userInfo->pushNote(
-                    '',
-                    'FOG',
-                    _('Account linked')
-                );
+                // The account is saved. A welcome message that fails must not
+                // show an error page.
+                try {
+                    $handler->pushNote(
+                        '',
+                        'FOG',
+                        _('Account linked')
+                    );
+                } catch (\Throwable $e) {
+                    error_log(
+                        sprintf(
+                            'FOG Pushbullet: welcome message failed: %s',
+                            $e->getMessage()
+                        )
+                    );
+                }
                 return $Pushbullet;
             }
         );

@@ -178,8 +178,9 @@ namespace FOG\Plugins\LDAP\Items {
     ));
     /**
      * The groups of a server that a search finds: 'groups' is DN => attributes.
-     * 'groupCodes' holds the LDAP errors of the next group searches, and a
-     * code of 1 gives no result. With 'range' a member list comes in parts.
+     * 'groupCodes' holds the LDAP errors of the next group searches. A code of
+     * 1, or no answer (-1 and -5), gives no result. With 'range' a member
+     * list comes in parts.
      */
     function directoryGroups(array $server, $base, $filter, $attributes, $only = 0, $limit = 0)
     {
@@ -237,7 +238,7 @@ namespace FOG\Plugins\LDAP\Items {
             $names = array_slice(array_keys($entry), 1);
             $found[] = $entry + $names + ['count' => count($names)];
         }
-        return 1 === $GLOBALS['ldapError'] ? false : new \ArrayObject($found);
+        return in_array($GLOBALS['ldapError'], [1, -1, -5], true) ? false : new \ArrayObject($found);
     }
     /** The directory in $GLOBALS['servers'][id]. */
     class LDAP extends RealLDAP

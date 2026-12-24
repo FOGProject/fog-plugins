@@ -91,11 +91,35 @@ abstract class PushbulletExtends extends \FOG\Base\Event
                     _(self::$shortdesc)
                 )
             );
-            (new \FOG\Plugins\Pushbullet\Util\PushbulletHandler($Pushbullet->token))->pushNote(
-                '',
-                $title,
-                _(self::$message)
-            );
+            // One account that fails stops neither the others nor the event.
+            // The log names the account, never its token.
+            try {
+                $response = (new \FOG\Plugins\Pushbullet\Util\PushbulletHandler($Pushbullet->token))->pushNote(
+                    '',
+                    $title,
+                    _(self::$message)
+                );
+            } catch (\Throwable $e) {
+                error_log(
+                    sprintf(
+                        'FOG Pushbullet: push to %s failed: %s',
+                        $Pushbullet->name,
+                        $e->getMessage()
+                    )
+                );
+                return;
+            }
+            // A refused token answers with an "error" object, and a failed
+            // connection decodes to null. Neither one throws.
+            if (!is_object($response) || isset($response->error)) {
+                error_log(
+                    sprintf(
+                        'FOG Pushbullet: push to %s failed: %s',
+                        $Pushbullet->name,
+                        $response->error->message ?? _('no response from server')
+                    )
+                );
+            }
         };
     }
     /**

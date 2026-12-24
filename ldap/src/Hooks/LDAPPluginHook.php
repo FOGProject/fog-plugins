@@ -369,8 +369,15 @@ class LDAPPluginHook extends \FOG\Base\Hook
         // Display name and API access come from the first accepted server.
         // OR-ing allowapi across servers would let a server that grants
         // nothing else still hand out API access.
+        //
+        // A lookup that fails answers false. That must not clear a name that
+        // an earlier sign-in stored.
+        $display = $answers[0]['display']();
+        if (false === $display) {
+            $display = (string)$tmpUser->get('display') ?: $tmpUser->get('name');
+        }
         $tmpUser
-            ->set('display', $answers[0]['display']())
+            ->set('display', $display)
             ->set('api', $answers[0]['server']->get('allowapi'))
             ->set('authsource', self::AUTH_SOURCE);
         self::_syncTargets($tmpUser, $roleIds, $groupIds);

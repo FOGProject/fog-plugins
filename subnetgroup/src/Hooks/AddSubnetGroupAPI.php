@@ -108,6 +108,10 @@ class AddSubnetGroupAPI extends \FOG\Base\Hook
         if ($arguments['classname'] != $this->node) {
             return;
         }
-        $arguments['data']['group'] = $arguments['class']->get('group')->get();
+        // By the id. Only load() fills the 'group' relationship, so an item
+        // that was just created has none.
+        $arguments['data']['group'] = (new \FOG\Items\Group(
+            $arguments['class']->get('groupID')
+        ))->get();
     }
 }
