@@ -85,7 +85,8 @@ namespace {
             foreach ($items as $id => $item) {
                 $value = $useidsel ? $id : $item;
                 $html .= '<option value="' . \Initiator::e($value) . '"'
-                    . ($value == $selected ? ' selected' : '') . '>'
+                    // As text: on PHP 7.4, 0 == '' would select the first option.
+                    . ((string)$value === (string)$selected ? ' selected' : '') . '>'
                     . \Initiator::e($item) . '</option>';
             }
             return $html . '</select>';
