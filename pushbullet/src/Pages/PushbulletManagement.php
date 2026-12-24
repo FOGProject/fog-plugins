@@ -128,14 +128,17 @@ class PushbulletManagement extends \FOG\Base\FOGPage
                 }
                 $handler = new \FOG\Plugins\Pushbullet\Util\PushbulletHandler($token);
                 $userInfo = $handler->getUserInformation();
-                // A bad token answers with an "error" object, and a failed
-                // connection decodes to null.
-                if (!is_object($userInfo) || isset($userInfo->error)) {
+                // A failed connection decodes to null, and a bad token
+                // answers with an "error" object.
+                if (!is_object($userInfo)) {
+                    throw new \Exception(_('Pushbullet did not answer'));
+                }
+                if (isset($userInfo->error)) {
                     throw new \Exception(
                         sprintf(
                             '%s: %s',
                             _('Pushbullet did not accept the token'),
-                            $userInfo->error->message ?? _('no answer')
+                            $userInfo->error->message ?? ''
                         )
                     );
                 }

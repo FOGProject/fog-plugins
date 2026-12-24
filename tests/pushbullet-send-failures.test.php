@@ -161,7 +161,8 @@ namespace {
         } catch (\Throwable $e) {
             $error = $e->getMessage();
         }
-        $check("bad token, $why: $error", "Pushbullet did not accept the token: $why" === $error);
+        $want = null === $user ? 'Pushbullet did not answer' : "Pushbullet did not accept the token: $why";
+        $check("bad token, $why: $error", $want === $error);
         $check("bad token, $why: nothing saved", [] === FOGController::$saved);
         $check("bad token, $why: no message", [] === PushbulletHandler::$sent);
     }

@@ -55,6 +55,21 @@ namespace FOG\Base {
     }
 }
 
+namespace FOG\Items {
+    class Group
+    {
+        private $_id;
+        public function __construct($id)
+        {
+            $this->_id = $id;
+        }
+        public function get()
+        {
+            return ['id' => $this->_id];
+        }
+    }
+}
+
 namespace FOG\Router {
     class Route
     {
@@ -194,6 +209,23 @@ namespace {
     foreach ($failures as $failure) {
         fwrite(STDERR, "FAIL: $failure\n");
     }
+    /*
+     * The reply to a create. Only load() fills the 'group' relationship, so
+     * the new item has none, and the hook must find the group by its id.
+     */
+    require $root . '/Hooks/AddSubnetGroupAPI.php';
+    $class = new \ReflectionClass(\FOG\Plugins\SubnetGroup\Hooks\AddSubnetGroupAPI::class);
+    $new = (new \FOG\Plugins\SubnetGroup\Items\SubnetGroup())->set('groupID', 7);
+    $data = ['id' => 1];
+    try {
+        $class->newInstanceWithoutConstructor()->adjustGetter(
+            ['classname' => 'subnetgroup', 'class' => $new, 'data' => &$data]
+        );
+    } catch (\Throwable $e) {
+        $data = $e->getMessage();
+    }
+    $check('the reply to a create holds the group', ['id' => 1, 'group' => ['id' => 7]] === $data);
+
     echo $checks . ' checks, ' . count($failures) . " failed\n";
     exit($failures ? 1 : 0);
 }
