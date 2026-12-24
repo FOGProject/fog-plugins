@@ -949,11 +949,11 @@ class LDAP extends \FOG\Base\FOGController
         $todo = self::_withoutDomain($rows);
         if ($new && !self::hasSignInList()) {
             // Two domains make people type one, and only an administrator
-            // turns that on. So a new server gets the first domain or none.
+            // turns that on. So a new server never gets the second one.
             $todo = array_filter($todo, static function ($row) use ($new) {
                 return $row['id'] === $new;
             });
-            if ($before) {
+            if (1 === count($before)) {
                 self::$_domainNotes[] = _('FOG set no domain for this LDAP server. "Set the domains" on the list of LDAP servers sets one for every server. People then type the domain to sign in, for example kim@example.com.');
                 foreach ($todo as $row) {
                     self::_noteDomains([], [], [self::_copyText($row, $have)]);
@@ -979,10 +979,13 @@ class LDAP extends \FOG\Base\FOGController
             if (!$new) {
                 throw $e;
             }
-            self::_noteRefusal($e);
             // With two domains already, one for the new server shuts nobody
             // out. A check that failed says nothing, so then there is none.
-            $set = 409 === $e->getCode() && count($before) > 1 ? array_intersect_key($set, [$new => true]) : [];
+            $keep = 409 === $e->getCode() && count($before) > 1 ? array_intersect_key($set, [$new => true]) : [];
+            if ($keep !== $set) {
+                self::_noteRefusal($e);
+            }
+            $set = $keep;
             if (!$set) {
                 return $before;
             }

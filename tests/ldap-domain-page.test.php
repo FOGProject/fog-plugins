@@ -347,7 +347,7 @@ namespace {
     $answer = $save(0, 'dc=new', [], 4);
     $check('the first server', "{$did}new (new).$one" === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
     $answer = $save(0, 'dc=new', $second, 4);
-    $check('a third server says only what FOG did', ($list ? "{$did}new (new)." : $not) === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
+    $check('a third server says only what FOG did', "{$did}new (new)." === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
     $check('no account without a link: no number', false === strpos($save(0, 'dc=new', $first, 0)['msg'], 'LDAP accounts'));
     $plain = 'LDAP Server updated!';
     $check('an edit without another domain says nothing', $plain === $save(1, 'ou=x,dc=a', $second, 4)['msg'] && 'example1' === FOGController::$saved[0][1]['domain']);

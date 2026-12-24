@@ -198,7 +198,7 @@ namespace {
         $label = json_encode($value);
         $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'typed']]);
         $why = $add('dc=new', 'new', ['domain' => $value]);
-        $check("a new server with the domain $label: $why", [1 => 'a', 2 => 'typed', 3 => $list ? 'new' : null] === $domains() && '' === $why);
+        $check("a new server with the domain $label: $why", [1 => 'a', 2 => 'typed', 3 => 'new'] === $domains() && '' === $why);
         $given([]);
         $add('dc=new', 'new', ['domain' => $value]);
         $check("the first server with the domain $label", [1 => 'new'] === $domains());
@@ -246,6 +246,8 @@ namespace {
     $check('a first, a second and a third server: ' . json_encode($got), ($list ? [1, 2, 3] : [1, 1, 1]) === $got);
     $check('the answer for the third names the button', $list === (false === strpos($last, 'FOG set no domain for this LDAP server. "Set the domains"')));
     $check('and the button sets the others', '' === $set() && [1 => 'a', 2 => 'b', 3 => 'c'] === $domains());
+    $add('dc=d', 'fourth');
+    $check('domains are on, so a fourth server gets its own', [1 => 'a', 2 => 'b', 3 => 'c', 4 => 'd'] === $domains() && 'FOG set the domain of these LDAP servers: fourth (d).' === $notes());
     // An old server without a domain beside one that has one.
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
     $why = $add('dc=a');
@@ -257,7 +259,8 @@ namespace {
 
     /*
      * A create never fails because of the domain, and never locks out. On FOG
-     * 1.8 it never makes a second domain, so there is nothing to refuse.
+     * 1.8 it never makes the second domain and sets no other server, so there
+     * is nothing to refuse.
      */
     $noAdmin = 'no administrator could sign in';
     $you = 'you could not sign in';
@@ -280,7 +283,7 @@ namespace {
         $why = $add('dc=d');
         $wanted = $list ? $wanted : array_map(static function ($dc) {
             return $dc[1] ?? null;
-        }, $dcs) + [count($dcs) + 1 => null];
+        }, $dcs) + [count($dcs) + 1 => 3 === count($dcs) ? 'd' : null];
         $check("a create, $label: " . json_encode($domains()) . $why, '' === $why && $wanted === $domains());
         $check("a create, $label: the answer", ($list && '' !== $text) === (false !== strpos($notes(), 'FOG did not set every domain.'))
             && (!$list || '' === $text || false !== strpos($notes(), $text)));
@@ -305,7 +308,7 @@ namespace {
         $GLOBALS['servers'][2] = $dc(2, 'b', [], ['id' => 2, 'searchDN' => 'dc=b']);
     };
     $why = $add('ou=x,dc=b');
-    $check("another server took the domain before the lock: $why", [1 => 'a', 2 => 'b', 3 => $list ? 'x.b' : null] === $domains() && '' === $why);
+    $check("another server took the domain before the lock: $why", [1 => 'a', 2 => 'b', 3 => 'x.b'] === $domains() && '' === $why);
     // An older plugin writes a domain without the lock.
     $given([1 => ['dc=a', $list ? 'a' : null]]);
     $before = ['UPDATE `LDAPServers`' => static function () {
