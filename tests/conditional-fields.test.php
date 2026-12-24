@@ -168,7 +168,16 @@ namespace {
         ];
         $domainRow = ['id' => 1, 'name' => 'a.example', 'uri' => 'ldaps://dc', 'bindDN' => 'cn=svc', 'joinUser' => 'join'];
 
+        // Stored rows that have Kerberos on with a gap. The server saves them.
+        $noRealm = ['kerberosRealms' => ' , '] + $server;
+        $noBind = ['bindDN' => ''] + $server;
+        // With Kerberos off, an empty field is not a gap.
+        $off = ['kerberos' => 0, 'kerberosRealms' => '', 'bindDN' => ''] + $server;
+
         return [
+            'ldap-edit-no-realm' => $call($page($ldap, $noRealm), 'ldapGeneral'),
+            'ldap-edit-no-binddn' => $call($page($ldap, $noBind), 'ldapGeneral'),
+            'ldap-edit-kerberos-off' => $call($page($ldap, $off), 'ldapGeneral'),
             'ldap-add' => $call($page($ldap, []), '_addFields'),
             'ldap-edit' => $call($page($ldap, $server), 'ldapGeneral'),
             'ldap-edit-password' => $call($page($ldap, ['bindPwd' => 'secret'] + $server), 'ldapGeneral'),
@@ -284,7 +293,14 @@ namespace {
     $locationRules = [
         'storagegroup' => ['show' => ['storagenode' => ['']], 'require' => ['storagenode' => ['']]]
     ];
+    $noRealmRules = $ldapRules;
+    unset($noRealmRules['kerberosRealms']['require']);
+    $noBindRules = $ldapRules;
+    unset($noBindRules['bindDN']);
     $want = [
+        'ldap-edit-no-realm' => $noRealmRules,
+        'ldap-edit-no-binddn' => $noBindRules,
+        'ldap-edit-kerberos-off' => $ldapRules,
         'ldap-add' => $ldapRules,
         'ldap-edit' => $ldapRules,
         'ldap-edit-password' => $ldapRules,
@@ -335,10 +351,29 @@ namespace {
             1 === preg_match('/function toggleDisplayNameAttr\(\) \{\s*(\/\/[^\n]*\s*)*if \(window\.FogConditionalFields\) \{\s*return;/', $source)
         );
     }
-    $check(
-        'the template picker fires change on each field it fills',
-        false !== strpos(file_get_contents("$root/ldap/js/fog.ldap.template.js"), "val(template[field]).trigger('change')")
-    );
+    // The template picker runs in node. The CI workflow does not set node up:
+    // it uses the node of the runner image. A box with no node checks the text.
+    $script = "$root/ldap/js/fog.ldap.template.js";
+    if ('' === trim((string)shell_exec('command -v node'))) {
+        echo "skip: node is not present, so the template picker is only searched as text\n";
+        $check(
+            'the template picker fires change on each field it fills',
+            false !== strpos(file_get_contents($script), "val(template[field]).trigger('change')")
+        );
+    } else {
+        $pick = static function ($choice) use ($root, $script) {
+            $command = 'node ' . escapeshellarg("$root/tests/stubs/run-template-picker.js")
+                . ' ' . escapeshellarg($script) . ' ' . escapeshellarg($choice);
+            return json_decode((string)shell_exec($command . ' 2>&1'), true);
+        };
+        $filled = [];
+        foreach (['userNameAttr' => 'sAMAccountName', 'groupNameAttr' => 'name', 'grpMemberAttr' => 'member'] as $id => $value) {
+            $filled[] = [$id, 'val', $value];
+            $filled[] = [$id, 'trigger', 'change'];
+        }
+        $check('the template picker fills each field and then fires change on it', $filled === $pick('ad'));
+        $check('a choice with no template changes no field', [] === $pick(''));
+    }
 
     // A blank password on the edit page keeps the stored one, hidden or not.
     $source = file_get_contents("$root/ldap/src/Pages/LDAPManagement.php");

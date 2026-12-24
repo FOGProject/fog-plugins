@@ -5,7 +5,8 @@
  *
  * FOG_STUB_RULE decides which core this is. Without it, FOGPage has no
  * fieldWhen(), as on FOG 1.8. With it, FOGPage has one that writes the same
- * attributes as core's FOGPageRender::fieldWhen().
+ * attributes as core's FOGPageRender::fieldWhen() for a list of values and for
+ * 'not'. It has no 'min', which no plugin form uses.
  *
  * The input helpers print what core prints, so an extra attribute lands where
  * it does in core.

@@ -778,7 +778,10 @@ class LocationManagement extends \FOG\Base\FOGPage
         );
     }
     /**
-     * Get storage node
+     * Get the storage group of a storage node
+     *
+     * The answer is the group id only. getData() does not mask, so the whole
+     * record holds the password and the key of the node.
      *
      * @return void
      */
@@ -786,11 +789,14 @@ class LocationManagement extends \FOG\Base\FOGPage
     {
         $nodeID = filter_input(INPUT_POST, 'nodeID');
         \FOG\Router\Route::indiv('storagenode', $nodeID);
-        echo \FOG\Router\Route::getData();
+        $node = json_decode(\FOG\Router\Route::getData(), true);
+        echo json_encode(['storagegroupID' => $node['storagegroupID'] ?? '']);
         exit;
     }
     /**
-     * Get storage group
+     * Get the storage nodes of a storage group
+     *
+     * The answer is the node ids only, which is all that the form reads.
      *
      * @return void
      */
@@ -798,7 +804,8 @@ class LocationManagement extends \FOG\Base\FOGPage
     {
         $groupID = filter_input(INPUT_POST, 'groupID');
         \FOG\Router\Route::indiv('storagegroup', $groupID);
-        echo \FOG\Router\Route::getData();
+        $group = json_decode(\FOG\Router\Route::getData(), true);
+        echo json_encode(['allnodes' => $group['allnodes'] ?? []]);
         exit;
     }
 }

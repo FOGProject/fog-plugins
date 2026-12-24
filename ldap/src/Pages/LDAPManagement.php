@@ -251,9 +251,24 @@ class LDAPManagement extends \FOG\Base\FOGPage
      * Nothing requires a bind password. A server with a Bind DN and no
      * password still answers an anonymous lookup (LDAP::entriesFor()).
      *
+     * The server saves a stored server that has Kerberos on with no realm or
+     * no Bind DN (LDAP::_assertKerberosUsable()). So the form must not require
+     * the field that is already empty in the stored row.
+     *
+     * Three rules are in the browser only. The server does not refuse these:
+     * - grpMemberAttr empty: with group matching on, every group search filter
+     *   is not valid. No mapped group matches, so the server signs nobody in.
+     * - groupNameAttr empty: a group mapped by DN can still match. The second
+     *   search does not use the name, and LDAP::_isNamed() compares the DN.
+     * - displayNameAttr empty: kerberosLookup() skips it. getDisplayName(),
+     *   for a password sign-in, does not skip it and finds no name.
+     *
+     * @param array $storedGaps the Kerberos fields that are empty in a stored
+     *                          row that has Kerberos on
+     *
      * @return array
      */
-    private static function _rules()
+    private static function _rules(array $storedGaps = [])
     {
         $when = static function (array $show, array $require = []) {
             return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
@@ -275,8 +290,14 @@ class LDAPManagement extends \FOG\Base\FOGPage
             'nestedDepth' => $when(
                 [$match + ['nestedGroups' => ['expand']], ['nestedDepth' => $set]]
             ),
-            'kerberosRealms' => $when([$kerberos, ['kerberosRealms' => $set]], $kerberos),
-            'bindDN' => $when([], $kerberos),
+            'kerberosRealms' => $when(
+                [$kerberos, ['kerberosRealms' => $set]],
+                in_array('kerberosRealms', $storedGaps, true) ? [] : $kerberos
+            ),
+            'bindDN' => $when(
+                [],
+                in_array('bindDN', $storedGaps, true) ? [] : $kerberos
+            ),
             'bindPwd' => $when($bind),
             'displayNameAttr' => $when($displayName, $displayName)
         ];
@@ -1090,7 +1111,17 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $ports,
             $port
         );
-        $rules = self::_rules();
+        // What the stored row already lacks, as LDAP::save() reads it.
+        $storedGaps = [];
+        if (1 === (int)$this->obj->get('kerberos')) {
+            if ('' === trim((string)$this->obj->get('kerberosRealms'), ", \t\r\n")) {
+                $storedGaps[] = 'kerberosRealms';
+            }
+            if ('' === trim((string)$this->obj->get('bindDN'))) {
+                $storedGaps[] = 'bindDN';
+            }
+        }
+        $rules = self::_rules($storedGaps);
         $nestedGroups = (
             filter_input(INPUT_POST, 'nestedGroups') ?:
             $this->obj->get('nestedGroups')
