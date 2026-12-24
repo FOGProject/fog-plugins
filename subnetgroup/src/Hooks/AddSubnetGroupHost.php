@@ -110,7 +110,11 @@ class AddSubnetGroupHost extends \FOG\Base\Hook
             $subnets = explode(',', $subnetList);
 
             foreach ($subnets as &$subnet) {
-                if ($this->_ipCIDRCheck($ip, $subnet)) {
+                // A row stored before save() checked can hold a bad entry. It
+                // is skipped: it must not stop check-in or match every host.
+                if (\FOG\Plugins\SubnetGroup\Items\SubnetGroup::isValidSubnetList($subnet)
+                    && $this->_ipCIDRCheck($ip, trim($subnet))
+                ) {
                     $Host->addGroup($SNGroup->groupID)->save();
                     unset($subnet);
                     continue 2;
