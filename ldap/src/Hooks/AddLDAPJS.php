@@ -80,12 +80,14 @@ class AddLDAPJS extends \FOG\Base\Hook
             // The user edit page carries the injected directory links tab.
             'user' => ['secondary' => true],
         ]);
-        // The template select is on the create and edit pages and, through
+        // The template select and the domain are on the create and edit pages and, through
         // the create modal, on the list.
         global $node;
         if ('ldap' === $node) {
-            $arguments['files'][] = \FOG\Items\Plugin::bundledWebRoot()
-                . "{$this->node}/js/fog.ldap.template.js";
+            foreach (['template', 'domain'] as $script) {
+                $arguments['files'][] = \FOG\Items\Plugin::bundledWebRoot()
+                    . "{$this->node}/js/fog.ldap.$script.js";
+            }
         }
     }
 }
