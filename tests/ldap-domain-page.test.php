@@ -5,12 +5,11 @@
  *   - the forms show the domain as text when the table has the column, and
  *     only then, and a posted domain is ignored;
  *   - a form without a domain says who sets it;
- *   - on FOG 1.8 only, the list has the button "Set the domains" for a user
- *     with full access, and its request refuses everybody else;
+ *   - FOG 1.8 has no list of domains, and its forms and answers have none;
  *   - the answer of a save says which domains FOG set, and no other save does;
  *   - the update of the plugin adds the column and the table of past links.
  *
- * It runs as FOG 1.8 and as FOG 1.9, which has the list of domains.
+ * It runs as FOG 1.9, which has the list of domains, and as FOG 1.8.
  *
  * Usage: php tests/ldap-domain-page.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -26,8 +25,8 @@ namespace FOG\Base {
 }
 
 namespace FOG\Items {
-    // One process holds one core, so FOG 1.9 runs in a child.
-    if ('list-core' === ($argv[1] ?? '')) {
+    // One process holds one core, so FOG 1.8 runs in a child.
+    if ('no-list' !== ($argv[1] ?? '')) {
         class User
         {
             const SIGN_IN_KEEPS_ACCOUNT = true;
@@ -96,12 +95,11 @@ namespace FOG\Plugins\LDAP\Pages {
 }
 
 namespace {
-    $list = 'list-core' === ($argv[1] ?? '');
+    $list = 'no-list' !== ($argv[1] ?? '');
     $root = dirname(__DIR__);
     require $root . '/tests/stubs/fog-stubs.php';
     require $root . '/tests/stubs/page-stubs.php';
 
-    use FOG\Auth\Authorization as PageAuthorization;
     use FOG\Base\FOGController;
     use FOG\Base\FOGManagerController;
     use FOG\Db\SchemaReconciler;
@@ -203,7 +201,6 @@ namespace {
     };
     FOGController::$DB = FOGManagerController::$DB = \FOG\Base\FOGBase::$DB = new DomainPageDb();
     PageStubBase::$HookManager = new DomainPageHooks();
-    PageStubBase::$buttons = true;
     FOGController::$settings = ['FOG_PLUGIN_LDAP_PORTS' => '389,636'];
     $page = (new ReflectionClass(LDAPManagement::class))->newInstanceWithoutConstructor();
     // What a form or the list shows.
@@ -223,9 +220,10 @@ namespace {
         foreach ($forms as $form => $id) {
             $page->obj = new LDAP($id);
             $html = $shown($form);
+            $has = $has && $list;
             $check("$form " . ($has ? 'has' : 'has not') . ' the domain', $has === (false !== strpos($html, 'id="domain"')));
             $check("$form has no input for it", false === strpos($html, 'name="domain"'));
-            $says = $id ? 'example.org' : ($list ? 'FOG sets the domain from the search base when you save.' : 'None yet.');
+            $says = $id ? 'example.org' : 'FOG sets the domain from the search base when you save.';
             $check("$form has it right below the search base", !$has || 1 === preg_match('~for="searchDN"(?:(?!for=").)*for="domain"~s', preg_replace('~<(?!label|output)[^>]*>~', '', $html)));
             $check("$form shows the stored domain, or who sets it", $has === (false !== strpos($html, 'id="domain">' . $says . '</output>')) && $has === (false !== strpos($html, 'for="domain"')));
         }
@@ -234,51 +232,26 @@ namespace {
     DomainPageDb::$column = true;
     $reset();
     $page->obj = new LDAP(1);
-    $check('the domain is escaped', false !== strpos($shown('ldapGeneral'), 'id="domain">&lt;b&gt;</output>'));
+    $check('the domain is escaped', $list === (false !== strpos($shown('ldapGeneral'), 'id="domain">&lt;b&gt;</output>')));
     DomainPageDb::$rows = [1 => ['a', 'example1'], 2 => ['b', 'example2'], 3 => ['old', null]];
-    foreach (['an AJAX request' => [true, true], 'a request that wants no HTML' => [false, false]] as $label => list($ajax, $wants)) {
-        PageStubBase::$ajax = $ajax;
-        PageStubBase::$showhtml = $wants;
-        $check("the list: $label gets no button", 'the list' === $shown('index'));
-    }
-    PageStubBase::$ajax = false;
-    PageStubBase::$showhtml = true;
-
     /*
-     * What the form of a new server, the one of server 1 and the list say.
+     * What the form of a new server and the one of server 1 say.
      */
-    $hint = '"Set the domains" on the list of LDAP servers sets it.';
     $later = 'FOG sets the domain from the search base when you save.';
     $soon = 'None yet. FOG sets it when somebody opens the sign-in page.';
-    // [the servers, the new form, the form, the list has the button]
     foreach (
         [
-            'two servers, this one has no domain' => [[1 => ['a', null], 2 => ['b', 'example2']], 'None yet.', "None yet. $hint", true],
-            'two servers, this one has a domain' => [[1 => ['a', 'example1'], 2 => ['b', null]], 'None yet.', 'example1', true],
-            'every server has a domain' => [[1 => ['a', 'example1'], 2 => ['b', 'example2']], $later, 'example1', false],
-            'the only server has no domain' => [[1 => ['a', null]], 'None yet.', 'None yet.', false]
-        ] as $label => list(DomainPageDb::$rows, $new, $form, $button)
+            'this one has no domain' => [[1 => ['a', null], 2 => ['b', 'example2']], $soon],
+            'this one has a domain' => [[1 => ['a', 'example1'], 2 => ['b', null]], 'example1'],
+            'the only server has no domain' => [[1 => ['a', null]], $soon]
+        ] as $label => list(DomainPageDb::$rows, $form)
     ) {
-        if ($list) {
-            list($new, $form, $button) = [$later, 'example1' === $form ? $form : $soon, false];
-        } elseif ($button) {
-            $new = "None yet. $hint";
-        }
         $page->obj = new LDAP(0);
-        $check("$label: the form of a new server", false !== strpos(html_entity_decode($shown('_addFields')), "id=\"domain\">$new</output>"));
+        $check("$label: the form of a new server", $list === (false !== strpos(html_entity_decode($shown('_addFields')), "id=\"domain\">$later</output>")));
         FOGController::$stored[LDAP::class] = [1 => ['id' => 1, 'name' => 'a', 'domain' => DomainPageDb::$rows[1][1]]];
         $page->obj = new LDAP(1);
-        $check("$label: the form", false !== strpos(html_entity_decode($shown('ldapGeneral')), "id=\"domain\">$form</output>"));
-        $html = $shown('index');
-        $check("$label: the button of the list", $button === (false !== strpos($html, 'id="ldap-set-domains"')) && $button === (false !== strpos($html, 'alert-warning')));
-        // The list closes before the row of the button, so it covers no text.
-        $check("$label: the text", $button === (1 === preg_match('~each LDAP server\.<ul[^>]*><li>People can then also sign in [^<]*</li><li>FOG cannot remove the domains again\.</li></ul><div class="clearfix"><button[^>]*float-end~', $html)));
-        PageAuthorization::$full = false;
-        $check("$label: no button without full access", false === strpos($shown('index'), 'ldap-set-domains'));
-        PageAuthorization::$full = true;
+        $check("$label: the form", $list === (false !== strpos(html_entity_decode($shown('ldapGeneral')), "id=\"domain\">$form</output>")));
     }
-    $script = file_get_contents("$root/ldap/js/fog.ldap.list.js");
-    $check('the script posts the button', false !== strpos($script, "$('#ldap-set-domains')") && false !== strpos($script, "'post', '../management/index.php?node=ldap&sub=setDomains'"));
 
     /*
      * The answer of a save.
@@ -309,50 +282,15 @@ namespace {
     $check('the page stores no posted domain', ['a' => 'example1', 'b' => $list ? 'b' : null] + ($list ? ['new' => 'new'] : []) === $stored() && !isset(FOGController::$saved[0][1]['domain']));
     $check('a new server beside two without a domain', ($list ? "{$did}a (a), b (b), new (new)." : '') === $said($save(0, 'dc=new', $none)));
     $check('the first server', ($list ? "{$did}new (new)." : '') === $said($save(0, 'dc=new', [])));
-    $check('a third server', "{$did}new (new)." === $said($save(0, 'dc=new', $second)));
+    $check('a third server', ($list ? "{$did}new (new)." : '') === $said($save(0, 'dc=new', $second)));
     $plain = 'LDAP Server updated!';
     $check('an edit without another domain says nothing', $plain === $save(1, 'ou=x,dc=a', $second)['msg'] && 'example1' === FOGController::$saved[0][1]['domain']);
-    $check('an edit with another domain says so', "$plain{$did}a (c)." === $save(1, 'dc=c', $second)['msg'] && 'c' === FOGController::$saved[0][1]['domain']);
+    $check('an edit with another domain says so', $plain . ($list ? "{$did}a (c)." : '') === $save(1, 'dc=c', $second)['msg'] && ($list ? 'c' : 'example1') === FOGController::$saved[0][1]['domain']);
     DomainPageDb::$refuse = true;
     $late = ' FOG could not set the domain of every LDAP server now.';
-    $check('a new server whose domain failed is stored, and the answer has no query', $late === $said($save(0, 'dc=new', $second)));
+    $check('a new server whose domain failed is stored, and the answer has no query', ($list ? $late : '') === $said($save(0, 'dc=new', $second)));
     DomainPageDb::$refuse = false;
 
-    /*
-     * The button.
-     */
-    $press = static function (array $rows) use ($page) {
-        DomainPageDb::$rows = $rows;
-        PageStubBase::$HookManager->listeners = FOGController::$saved = [];
-        $page->setDomainsPost();
-        return $page->answer;
-    };
-    $every = 'Every LDAP server has a domain.';
-    $check('the button sets the domains', [
-        'msg' => "$every{$did}a (a), b (b).", 'title' => 'Set the Domains Success'
-    ] === $press($none) && ['a' => 'a', 'b' => 'b'] === $stored());
-    $check('a second click changes nothing', $every === $press($second)['msg'] && ['a' => 'example1', 'b' => 'example2'] === $stored());
-    PageAuthorization::$full = false;
-    $failed = $press($none);
-    $check('without full access: 403', isset($failed['error']) && [403, false] === $page->failure && ['a' => null, 'b' => null] === $stored());
-    PageAuthorization::$full = true;
-    DomainPageDb::$refuse = true;
-    $failed = $press($none);
-    DomainPageDb::$refuse = false;
-    $check('an error of the database is a server fault', 'The database did not store the change. Try again.' === $failed['error'] && [0, true] === $page->failure);
-    // Core runs fooPost() only when the page has a public method foo() too.
-    // Without one it shows the list, and the button does nothing.
-    foreach (glob("$root/ldap/js/*.js") as $file) {
-        preg_match_all("/'post',\s*'[^']*[?&]node=ldap&sub=(\w+)/", file_get_contents($file), $subs);
-        foreach ($subs[1] as $sub) {
-            $check("core finds sub=$sub of " . basename($file), is_callable([$page, $sub]) && is_callable([$page, $sub . 'Post'])
-                && !(new ReflectionMethod($page, $sub))->isStatic());
-            $posted[] = $sub;
-        }
-    }
-    $check('the button is one of them', in_array('setDomains', $posted ?? [], true));
-    $page->setDomains();
-    $check('a GET goes to the list', ['../management/index.php?node=ldap&sub=list', 302] === PageStubBase::$redirect);
     FOGController::$newId = 0;
 
     // No test here can run the script. Core puts the headers in the order of
@@ -391,9 +329,9 @@ namespace {
     (new LDAPManager())->uninstall();
     $check('the uninstall drops the table', in_array('ldapPastLink', FOGManagerController::$uninstalled, true));
 
-    if (!$list) {
-        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' list-core 2>&1', $out, $status);
-        $check('the same on FOG 1.9: ' . implode("\n", $out), 0 === $status);
+    if ($list) {
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' no-list 2>&1', $out, $status);
+        $check('the same on FOG 1.8: ' . implode("\n", $out), 0 === $status);
     }
 
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";

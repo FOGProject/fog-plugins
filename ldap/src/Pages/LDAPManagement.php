@@ -238,7 +238,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
         return ['on' => $on, 'realms' => $realms];
     }
     /**
-     * The domain as plain text, once the table has the column. FOG sets it.
+     * The domain as plain text, once the table has the column. FOG sets it, and
+     * only a FOG with the Directory sign-in page uses it.
      *
      * @param string $labelClass the class of the label
      *
@@ -247,18 +248,14 @@ class LDAPManagement extends \FOG\Base\FOGPage
     private function _domainField($labelClass)
     {
         try {
-            if (!LDAP::hasDomains() || !LDAP::keepsAccount()) {
+            if (!LDAP::hasDomains() || !LDAP::hasSignInList()) {
                 return [];
             }
             $text = (string)$this->obj->get('domain');
-            if ('' === $text && (int)$this->obj->get('id') < 1 && LDAP::setsNewDomain()) {
-                $text = _('FOG sets the domain from the search base when you save.');
-            } elseif ('' === $text && LDAP::hasSignInList()) {
-                $text = _('None yet. FOG sets it when somebody opens the sign-in page.');
-            } elseif ('' === $text) {
-                $text = _('None yet.') . (LDAP::canSetDomains()
-                    ? ' ' . _('"Set the domains" on the list of LDAP servers sets it.')
-                    : '');
+            if ('' === $text) {
+                $text = (int)$this->obj->get('id') < 1
+                    ? _('FOG sets the domain from the search base when you save.')
+                    : _('None yet. FOG sets it when somebody opens the sign-in page.');
             }
         } catch (\Throwable $e) {
             return [];
@@ -270,68 +267,6 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 _('Domain')
             ) => '<output class="form-control-plaintext" id="domain">' . \Initiator::e($text) . '</output>'
         ];
-    }
-    /**
-     * Shows the button that gives a domain to each server without one.
-     *
-     * @return void
-     */
-    private static function _showSetDomains()
-    {
-        try {
-            if (!\FOG\Auth\Authorization::can('*') || !LDAP::canSetDomains()) {
-                return;
-            }
-        } catch (\Throwable $e) {
-            // The page works without the button.
-            return;
-        }
-        echo '<div class="alert alert-warning" id="ldap-domains">'
-            . \Initiator::e(_('FOG can set the missing domains from the search base of each LDAP server.'))
-            . '<ul class="mt-2 mb-2"><li>'
-            . \Initiator::e(_('People can then also sign in with their name and a domain, for example kim@example.com.'))
-            . '</li><li>' . \Initiator::e(_('FOG cannot remove the domains again.')) . '</li></ul>'
-            . '<div class="clearfix">'
-            . self::makeButton('ldap-set-domains', _('Set the domains'), 'btn btn-primary float-end', 'type="button"')
-            . '</div></div>';
-    }
-    /**
-     * Core runs setDomainsPost() only when this method exists. A GET goes to
-     * the list of servers.
-     *
-     * @return void
-     */
-    public function setDomains()
-    {
-        self::redirect('../management/index.php?node=ldap&sub=list', 302);
-    }
-    /**
-     * Gives a domain to each server that has none.
-     *
-     * @return void
-     */
-    public function setDomainsPost()
-    {
-        $this->handleEditPost(
-            'LDAP',
-            'LDAP_SET_DOMAINS',
-            _('Every LDAP server has a domain.'),
-            _('Set the Domains Success'),
-            _('Set the Domains Fail'),
-            function (&$serverFault) {
-                // As for a new server: refused without full access.
-                (new LDAP())->assertAssignable();
-                try {
-                    self::_saveAndTell(static function () {
-                        LDAP::setDomains();
-                        return true;
-                    }, 'LDAP_SET_DOMAINS_SUCCESS');
-                } catch (\Exception $e) {
-                    $serverFault = 409 !== $e->getCode();
-                    throw $e;
-                }
-            }
-        );
     }
     /**
      * Saves servers, and says what FOG did with the domains.
@@ -363,21 +298,6 @@ class LDAPManagement extends \FOG\Base\FOGPage
             });
         }
         return $saved;
-    }
-    /**
-     * Shows the list, with the button that sets the missing domains.
-     *
-     * @param mixed ...$args what core passes
-     *
-     * @return void
-     */
-    public function index(...$args)
-    {
-        // As core: an AJAX request gets JSON, and it can want no HTML at all.
-        if (!self::$ajax && false !== self::$showhtml) {
-            self::_showSetDomains();
-        }
-        parent::index(...$args);
     }
     /**
      * The conditional rules of the server form (fogproject#3385), by field.

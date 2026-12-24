@@ -177,7 +177,7 @@ namespace {
         (new LDAP(0))->set('name', 'new')->set('address', 'dc3')->set('searchDN', 'dc=new')->save();
         $check('FOG 1.6 gives the only server no domain', 1 === count($servers) && [] === LDAP::domains());
         LDAP::setDomains();
-        $check('FOG 1.6 sets no domains', [] === LDAP::domains() && !LDAP::canSetDomains());
+        $check('FOG 1.6 sets no domains', [] === LDAP::domains());
         echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
         exit($fails ? 1 : 0);
     }

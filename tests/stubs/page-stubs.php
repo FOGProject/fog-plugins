@@ -46,25 +46,11 @@ namespace {
         public static $showhtml = true;
 
         /**
-         * Whether makeButton() writes one. The forms are compared without.
-         *
-         * @var bool
-         */
-        public static $buttons = false;
-
-        /**
          * What the last save answered.
          *
          * @var array
          */
         public $answer = [];
-
-        /**
-         * The code of the last refusal, and whether it is a server fault.
-         *
-         * @var array
-         */
-        public $failure = [];
 
         public function index(...$args)
         {
@@ -73,14 +59,6 @@ namespace {
 
         public static function checkAuthAndCSRF()
         {
-        }
-
-        /** Where the last redirect goes, and its status. */
-        public static $redirect = [];
-
-        public static function redirect($url = '', $status = 308)
-        {
-            self::$redirect = [$url, $status];
         }
 
         protected function handleAddPost($entity, $hook, $done, $title, $failed, callable $build)
@@ -105,8 +83,6 @@ namespace {
                 $hook .= '_FAIL';
                 $msg = json_encode(['error' => $e->getMessage(), 'title' => $failed]);
             }
-            // Core's failureCode() reads both.
-            $this->failure = isset($e) ? [$e->getCode(), $fault] : [];
             self::$HookManager->processEvent($hook, ['msg' => &$msg]);
             $this->answer = json_decode($msg, true);
         }
@@ -188,9 +164,7 @@ namespace {
 
         public static function makeButton($id, $text, $class, $props = '')
         {
-            return self::$buttons
-                ? '<button id="' . $id . '" class="' . $class . '" ' . $props . '>' . $text . '</button>'
-                : '';
+            return '';
         }
 
         public static function makeModal($id, $header, $body, $footer, $addClass = '', $type = '')
@@ -253,35 +227,18 @@ namespace FOG\Base {
 namespace FOG\Auth {
     class Authorization
     {
-        /**
-         * Whether the caller holds everything.
-         *
-         * @var bool
-         */
-        public static $full = true;
-
         public static function can($perm)
         {
-            return self::$full;
+            return true;
         }
 
         public static function assertPermission($perm, $message = '')
         {
-            if (!self::$full) {
-                throw new \Exception($message, 403);
-            }
         }
-
-        /**
-         * Whether an administrator is left.
-         *
-         * @var bool
-         */
-        public static $admin = true;
 
         public static function adminExistsGiven(array $changes)
         {
-            return self::$admin;
+            return true;
         }
     }
 }

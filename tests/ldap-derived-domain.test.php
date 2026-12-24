@@ -3,16 +3,15 @@
  * FOG sets the domain of an LDAP server, and nobody types it.
  *
  * Runs the real LDAP on the stand-ins of
- * tests/stubs/ldap-sign-in.php, as FOG 1.8 and as FOG 1.9, which has the list
- * of domains on the Directory sign-in page:
+ * tests/stubs/ldap-sign-in.php, as FOG 1.9, which has the list of domains on
+ * the Directory sign-in page:
  *
  *   - the domain comes from the search base, and every server gets another one;
  *   - a domain that a caller sends is ignored;
  *   - a new server is stored whatever happens to its domain, except when the
  *     domains cannot be read;
- *   - on FOG 1.9 a new server and the sign-in page set all missing domains;
- *   - on FOG 1.8 "Set the domains" sets them. A new server gets one only when
- *     two or more others have one;
+ *   - a new server and the sign-in page set all missing domains;
+ *   - FOG 1.8 has no list, and sets no domain;
  *   - no administrator is needed who has a link, because a domain shuts out
  *     nobody;
  *   - another search base gives another domain only when it names one.
@@ -25,8 +24,8 @@
  */
 
 namespace {
-    // One process holds one core, so FOG 1.9 runs in a child.
-    $list = 'list-core' === ($argv[1] ?? '');
+    // One process holds one core, so FOG 1.8 runs in a child.
+    $list = 'no-list' !== ($argv[1] ?? '');
     if ($list) {
         define('FOG_STUB_LIST', true);
     }
@@ -45,8 +44,7 @@ namespace {
         }
     };
     $one = $id('1');
-    $core = $list ? 'FOG 1.9' : 'FOG 1.8';
-    $check("$core has the list or not", $list === LDAP::hasSignInList() && LDAP::keepsAccount());
+    $check('the core has the list or not', $list === LDAP::hasSignInList() && LDAP::keepsAccount());
 
     $held = new ReflectionProperty('FOG\Plugins\LDAP\Util\LDAPDatabase', '_held');
     $held->setAccessible(true);
@@ -99,14 +97,20 @@ namespace {
         }, $GLOBALS['servers']);
     };
 
-    // One more server without a domain. Only the button sets it on FOG 1.8.
-    $fill = static function (array $dcs, $base, $name = 'new') use ($list, $given, $add, $set) {
-        if ($list) {
-            $given($dcs);
-            return $add($base, $name);
-        }
-        $given($dcs + [count($dcs) + 1 => [$base, null, $name]]);
-        return $set();
+    if (!$list) {
+        $given([1 => ['dc=a'], 2 => ['dc=b', 'typed'], 3 => ['dc=c', 'c']]);
+        $was = [1 => null, 2 => 'typed', 3 => 'c'];
+        $check('FOG 1.8: a new server gets no domain, and no other one does', '' === $add('dc=d') && $was + [4 => null] === $domains());
+        $check('FOG 1.8: another search base changes no domain', '' === run([(new LDAP(2))->set('searchDN', 'dc=z'), 'save']) && 'typed' === $domains()[2]);
+        $check('FOG 1.8: no other way sets one', '' === $set() && $was + [4 => null] === $domains() && '' === $notes() && [] === $serverLog);
+        echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
+        exit($fails ? 1 : 0);
+    }
+
+    // The only new server, or one more beside others.
+    $fill = static function (array $dcs, $base, $name = 'new') use ($given, $add) {
+        $given($dcs);
+        return $add($base, $name);
     };
 
     /*
@@ -140,7 +144,7 @@ namespace {
         $why = $fill([], $base, 'My Server');
         $check("'$base' gives $wanted: " . json_encode($domains()) . $why, [1 => $wanted] === $domains() && '' === $why);
         $check("'$base': FOG says so", "FOG set the domain of these LDAP servers: My Server ($wanted)." === $notes());
-        $check("'$base': the saved object has the domain", !$list || $wanted === $GLOBALS['added']->get('domain'));
+        $check("'$base': the saved object has the domain", $wanted === $GLOBALS['added']->get('domain'));
     }
 
     /*
@@ -180,7 +184,7 @@ namespace {
         $check("a new server with the domain $label: $why", [1 => 'a', 2 => 'typed', 3 => 'new'] === $domains() && '' === $why);
         $given([]);
         $add('dc=new', 'new', ['domain' => $value]);
-        $check("the first server with the domain $label", [1 => $list ? 'new' : null] === $domains());
+        $check("the first server with the domain $label", [1 => 'new'] === $domains());
         $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'typed'], 3 => ['dc=c']]);
         foreach ([2, 3] as $id) {
             $server = (new LDAP($id))->set('domain', $value)->set('address', 'dc7');
@@ -210,12 +214,8 @@ namespace {
     $two = [1 => ['dc=a'], 2 => ['dc=b']];
     $given($two);
     $why = $add('dc=c');
-    $check("a new server beside two without a domain: $why", '' === $why && $domains() === ($list
-        ? [1 => 'a', 2 => 'b', 3 => 'c']
-        : [1 => null, 2 => null, 3 => null]));
-    $check('FOG names the servers that it changed', $notes() === ($list
-        ? 'FOG set the domain of these LDAP servers: server1 (a), server2 (b), new (c).'
-        : ''));
+    $check("a new server beside two without a domain: $why", '' === $why && $domains() === [1 => 'a', 2 => 'b', 3 => 'c']);
+    $check('FOG names the servers that it changed', $notes() === 'FOG set the domain of these LDAP servers: server1 (a), server2 (b), new (c).');
     // Servers that are added one after the other.
     $given([]);
     $got = [];
@@ -223,20 +223,19 @@ namespace {
         $add($dn, "name $dn");
         $got[] = count(LDAP::domains());
     }
-    $check('a first, a second and a third server: ' . json_encode($got), ($list ? [1, 2, 3] : [0, 0, 0]) === $got);
-    $check('the button sets the others', '' === $set() && [1 => 'a', 2 => 'b', 3 => 'c'] === $domains());
+    $check('a first, a second and a third server: ' . json_encode($got), [1, 2, 3] === $got);
     $add('dc=d', 'fourth');
     $check('beside three domains a fourth server gets its own', [1 => 'a', 2 => 'b', 3 => 'c', 4 => 'd'] === $domains() && 'FOG set the domain of these LDAP servers: fourth (d).' === $notes());
     // An old server without a domain beside one that has one.
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
     $why = $add('dc=a');
-    $check("beside a domain and a blank server: $why", '' === $why && [1 => 'a', 2 => $list ? 'b' : null, 3 => $list ? 'a.a' : null] === $domains());
-    $check('the audit log has a row for each server that changed', ($list ? [[2, '{"domain":"b"}'], [3, '{"domain":"a.a"}']] : []) === array_map(static function ($row) {
+    $check("beside a domain and a blank server: $why", '' === $why && [1 => 'a', 2 => 'b', 3 => 'a.a'] === $domains());
+    $check('the audit log has a row for each server that changed', [[2, '{"domain":"b"}'], [3, '{"domain":"a.a"}']] === array_map(static function ($row) {
         return [$row['subjectID'], $row['text']];
     }, Audit::$rows));
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b'], 3 => ['dc=c']]);
     $why = $add('dc=d');
-    $check("beside two domains and a blank server: $why", '' === $why && [1 => 'a', 2 => 'b', 3 => $list ? 'c' : null, 4 => 'd'] === $domains());
+    $check("beside two domains and a blank server: $why", '' === $why && [1 => 'a', 2 => 'b', 3 => 'c', 4 => 'd'] === $domains());
     // An edit, by a person who changes neither the base nor the domain.
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b'], 3 => ['dc=c', 'c']]);
     $check('an edit sets no missing one', '' === run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [1 => 'a', 2 => null, 3 => 'c'] === $domains());
@@ -257,11 +256,11 @@ namespace {
     }
     $given($two);
     $admins = [3];
-    $check('a create beside servers without a domain', '' === $add('dc=c') && ($list ? [1 => 'a', 2 => 'b', 3 => 'c'] : [1 => null, 2 => null, 3 => null]) === $domains());
+    $check('a create beside servers without a domain', '' === $add('dc=c') && [1 => 'a', 2 => 'b', 3 => 'c'] === $domains());
 
     /*
      * Two requests at once, and errors. The server is stored without its
-     * domain, and the sign-in page or the button sets it.
+     * domain, and the sign-in page sets it.
      */
     $pair = [1 => ['dc=a', 'a'], 2 => ['dc=c', 'c']];
     $late = 'FOG could not set the domain of every LDAP server now.';
@@ -307,18 +306,15 @@ namespace {
     $check('and so does a change', '' !== run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [] === $savedRows);
 
     /*
-     * "Set the domains", the button of FOG 1.8, and the sign-in page of FOG 1.9.
+     * What the sign-in page does.
      */
     $given([1 => ['dc=a'], 2 => ['dc=b', 'typed'], 3 => ['dc=a']]);
-    $check('only FOG 1.8 has a button', !$list === LDAP::canSetDomains());
     $why = $set();
     $check("each missing domain: $why", '' === $why && [1 => 'a', 2 => 'typed', 3 => 'a.a'] === $domains());
     Audit::$rows = [];
-    $check('a second time changes nothing', '' === $set() && [1 => 'a', 2 => 'typed', 3 => 'a.a'] === $domains() && [] === Audit::$rows && '' === $notes() && !LDAP::canSetDomains());
+    $check('a second time changes nothing', '' === $set() && [1 => 'a', 2 => 'typed', 3 => 'a.a'] === $domains() && [] === Audit::$rows && '' === $notes());
     $given([]);
-    $check('no server', '' === $set() && !LDAP::canSetDomains());
-    $given([1 => ['dc=a']]);
-    $check('one server: no button', !LDAP::canSetDomains());
+    $check('no server', '' === $set());
     $given($two);
     $updateFails = true;
     $check('one server fails: none is changed', '' !== $set() && [1 => null, 2 => null] === $domains());
@@ -338,7 +334,7 @@ namespace {
     $check('another server is deleted before the lock', '' === $set() && [1 => 'a'] === $domains());
     $given($two);
     $noDomains = true;
-    $check('before the step that adds the column', '' === $set() && !LDAP::canSetDomains() && [1 => null, 2 => null] === $domains());
+    $check('before the step that adds the column', '' === $set() && [1 => null, 2 => null] === $domains());
     // That step runs in the same request as the one that sets the domains.
     $noDomains = false;
     $check('after it, in the same request', '' === $set() && [1 => 'a', 2 => 'b'] === $domains());
@@ -370,10 +366,8 @@ namespace {
     $check('another base while no administrator has a link', '' === $why && [1 => 'c', 2 => 'b'] === $domains());
     $check('and one more', '' === $change(1, 'ou=z,dc=a') && 'ou=z,dc=a' === $servers[1]['row']['searchDN']);
 
-    if (!$list) {
-        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' list-core 2>&1', $out, $status);
-        $check('the same on FOG 1.9: ' . implode("\n", $out), 0 === $status);
-    }
+    exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' no-list 2>&1', $out, $status);
+    $check('FOG 1.8: ' . implode("\n", $out), 0 === $status);
 
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);

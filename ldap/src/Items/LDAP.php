@@ -748,18 +748,6 @@ class LDAP extends \FOG\Base\FOGController
         return count($domains) === count($rows) ? array_values($domains) : [];
     }
     /**
-     * Whether "Set the domains" has something to do. Only a FOG without the
-     * Directory sign-in page has it. A newer one sets each domain by itself.
-     *
-     * @throws \Exception when the database cannot answer
-     * @return bool
-     */
-    public static function canSetDomains()
-    {
-        $rows = self::keepsAccount() && !self::hasSignInList() ? self::_domainRows() : [];
-        return count($rows) > 1 && [] !== self::_missingDomains($rows);
-    }
-    /**
      * Every server with its domain and its search base.
      *
      * @param bool $lock as for domains()
@@ -869,17 +857,6 @@ class LDAP extends \FOG\Base\FOGController
         }
     }
     /**
-     * Whether a new server gets its domain at once: on a FOG with the
-     * Directory sign-in page, or when two or more servers have one.
-     *
-     * @throws \Exception when the database cannot answer
-     * @return bool
-     */
-    public static function setsNewDomain()
-    {
-        return self::keepsAccount() && (self::hasSignInList() || count(self::domains()) > 1);
-    }
-    /**
      * Sets the domain of a new server, after its save. The server is stored
      * already, so a failure only leaves it without one.
      *
@@ -887,41 +864,35 @@ class LDAP extends \FOG\Base\FOGController
      */
     private function _fillDomains()
     {
-        $id = (int)$this->get('id');
         $notes = self::$_domainNotes;
         try {
-            if (self::setsNewDomain()) {
-                self::setDomains(self::hasSignInList() ? 0 : $id);
-                $this->set('domain', self::domains()[$id] ?? null);
-                self::$_domainNotes = array_merge($notes, self::$_domainNotes);
-            }
+            self::setDomains();
+            $this->set('domain', self::domains()[(int)$this->get('id')] ?? null);
+            self::$_domainNotes = array_merge($notes, self::$_domainNotes);
         } catch (\Exception $e) {
             error_log('FOG LDAP: a domain is missing: ' . ($e instanceof \PDOException ? 'database error' : $e->getMessage()));
             self::$_domainNotes = array_merge($notes, [_('FOG could not set the domain of every LDAP server now.')]);
         }
     }
     /**
-     * Gives a domain to every server that has none. The caller checks who
-     * asks.
-     *
-     * @param int $only the one server to give it to, or 0
+     * Gives a domain to every server that has none. A FOG without the
+     * Directory sign-in page gives none.
      *
      * @throws \Exception when it is refused or fails. Then nothing changed
      * @return void
      */
-    public static function setDomains($only = 0)
+    public static function setDomains()
     {
         self::$_domainNotes = [];
         // The step that adds the column can have run in this request.
         self::$_hasDomains = null;
-        if (!self::keepsAccount() || !self::hasDomains()) {
+        if (!self::hasSignInList() || !self::hasDomains()) {
             return;
         }
         LDAPDatabase::holdAdminLock();
-        LDAPDatabase::inTransaction(static function () use ($only) {
+        LDAPDatabase::inTransaction(static function () {
             $rows = self::_domainRows(true);
             $set = self::_missingDomains($rows);
-            $set = $only ? array_intersect_key($set, [$only => true]) : $set;
             if ($set) {
                 self::_storeDomains($set, array_column($rows, 'name', 'id'));
             }
@@ -992,7 +963,7 @@ class LDAP extends \FOG\Base\FOGController
     private function _moveDomain(array $row)
     {
         $base = (string)$this->get('searchDN');
-        if ('' === $row['domain'] || !self::keepsAccount()
+        if ('' === $row['domain'] || !self::hasSignInList()
             || self::_domainOf($base) === self::_domainOf($row['base'])
         ) {
             return false;
