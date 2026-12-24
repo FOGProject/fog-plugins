@@ -8,7 +8,9 @@
  *   - the answer of the save that gives a second server a domain says so, with
  *     those names and the number of accounts without a link;
  *   - no other save says it;
- *   - the update of the plugin adds the column and the table of past links.
+ *   - the update of the plugin adds the column and the table of past links;
+ *   - it adds the setting of the list on the sign-in form, and keeps the value
+ *     that is there.
  *
  * Usage: php tests/ldap-domain-page.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -49,6 +51,24 @@ namespace FOG\Db {
     }
 }
 
+namespace FOG\Managers {
+    /** The settings, by name. */
+    class SettingManager
+    {
+        public static $rows = [];
+        public function exists($name, $id = 0, $field = 'name')
+        {
+            return isset(self::$rows[$name]);
+        }
+        public function insertBatch($fields, $values)
+        {
+            foreach ($values as $row) {
+                self::$rows[$row[0]] = array_combine($fields, $row);
+            }
+        }
+    }
+}
+
 namespace FOG\Plugins\LDAP\Pages {
     /** The posted form. */
     function filter_input($type, $name)
@@ -66,6 +86,7 @@ namespace {
     use FOG\Base\FOGManagerController;
     use FOG\Db\SchemaReconciler;
     use FOG\Items\Schema;
+    use FOG\Managers\SettingManager;
     use FOG\Plugins\LDAP\Items\LDAP;
     use FOG\Plugins\LDAP\Managers\LDAPManager;
     use FOG\Plugins\LDAP\Pages\LDAPManagement;
@@ -296,6 +317,13 @@ namespace {
     DomainPageDb::$broken = false;
     SchemaReconciler::$orphans = 'refused';
     $check('the step of the foreign key reports an error', 'refused' === $steps[37]());
+    $key = 'FOG_PLUGIN_LDAP_LOGIN_LIST';
+    $check('the step of the setting', true === $steps[38]() && '1' === (SettingManager::$rows[$key]['value'] ?? null));
+    // The uninstall removes the settings of this category.
+    $check('the category of the setting', 'Plugin: LDAP' === SettingManager::$rows[$key]['category']);
+    SettingManager::$rows[$key]['value'] = '0';
+    $steps[38]();
+    $check('the step keeps the value that is there', '0' === SettingManager::$rows[$key]['value']);
     (new LDAPManager())->uninstall();
     $check('the uninstall drops the table', in_array('ldapPastLink', FOGManagerController::$uninstalled, true));
 

@@ -96,33 +96,16 @@ namespace {
      */
     $signIn = static function ($name, $chosen = '') {
         $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = Audit::$rows = $GLOBALS['calls'] = $GLOBALS['searched'] = [];
-        if ('' === $chosen) {
-            $user = $authenticated = null;
-            (new LDAPPluginHook())->checkAddUser(
-                ['username' => $name, 'password' => 'secret', 'user' => &$user, 'authenticated' => &$authenticated]
-            );
-            if ($authenticated) {
-                return $user->get('name');
-            }
-            return null === $user ? 'local' : 'refused';
+        $user = $authenticated = null;
+        // The sign-in form hands the chosen domain over. FOG 1.8 has none.
+        (new LDAPPluginHook())->checkAddUser(
+            ['username' => $name, 'password' => 'secret', 'user' => &$user, 'authenticated' => &$authenticated]
+            + ('' === $chosen ? [] : ['domain' => $chosen])
+        );
+        if ($authenticated) {
+            return $user->get('name');
         }
-        // The login page will hand the chosen domain over like this.
-        $foreign = false;
-        $user = LDAPPluginHook::provisionFromDirectory($name, static function ($LDAP, $sent = 'no name') {
-            return [
-                'matched' => $LDAP->authLDAP($sent, 'secret'),
-                'display' => static function () use ($sent) {
-                    return $sent;
-                },
-                'refusal' => static function ($other) use ($LDAP) {
-                    return $LDAP->otherNameRefusal($other, 'secret');
-                },
-                'lists' => static function () {
-                    return false;
-                }
-            ];
-        }, $foreign, $chosen);
-        return $user ? $user->get('name') : ($foreign ? 'local' : 'refused');
+        return null === $user ? 'local' : 'refused';
     };
     $log = static function ($reason) {
         return 1 === count($GLOBALS['errorLog'])
@@ -219,6 +202,18 @@ namespace {
     $check('a chosen domain that no server has', 'refused' === $signIn('kim', 'example3') && [] === $asked() && $log('chosen domain'));
     $given([1 => $dc(1, null, ['kim' => $one])]);
     $check('a chosen domain when no server has one', 'refused' === $signIn('kim', 'example1') && [] === $asked());
+    $given([2 => $pair[2]]);
+    $check('a chosen domain that is gone since the form was drawn', 'refused' === $signIn('kim', 'example1') && [] === $asked());
+    // Never 'local': core would then compare the password of the local kim.
+    foreach (['two domains' => $pair, 'one domain' => [2 => $pair[2]]] as $label => $dcs) {
+        $given($dcs, ['kim' => '']);
+        $check("$label, a local kim and an unknown domain", 'refused' === $signIn('kim', 'example3') && [] === $asked());
+        $dcs[2]['passwords'] = ['cn=svc' => 'svc'];
+        $given($dcs, ['kim' => '']);
+        $check("$label, a local kim and a password that is wrong", 'refused' === $signIn('kim', 'example2'));
+        // With one domain, the local kim is reason enough to ask nobody.
+        $check("$label, a local kim: who is asked", (isset($dcs[1]) ? ['dc2'] : []) === $asked());
+    }
 
     $given($pair, ['kim' => 'ldap'], [1, $one, 3]);
     $check('a bare name with one link asks that server', 'kim' === $signIn('kim') && ['dc1'] === $asked());
