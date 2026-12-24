@@ -260,8 +260,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
      *   is not valid. No mapped group matches, so the server signs nobody in.
      * - groupNameAttr empty: a group mapped by DN can still match. The second
      *   search does not use the name, and LDAP::_isNamed() compares the DN.
-     * - displayNameAttr empty: kerberosLookup() skips it. getDisplayName(),
-     *   for a password sign-in, does not skip it and finds no name.
+     * - displayNameAttr empty: kerberosLookup() and getDisplayName() skip it,
+     *   and the user name stands in.
      *
      * @param array $storedGaps the Kerberos fields that are empty in a stored
      *                          row that has Kerberos on

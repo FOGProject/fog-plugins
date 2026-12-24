@@ -109,6 +109,24 @@ namespace FOG\Plugins\LDAP\Tests {
         $check("the display name, bind account '$bindDN'", 'Kim K.' === (new LDAP(1))->getDisplayName('kim@x.y', 'kim pw'));
     }
 
+    // With no value to give, the user name stands in, with no notice. An
+    // empty attribute name asks the directory nothing.
+    $notices = [];
+    set_error_handler(function ($level, $message) use (&$notices) {
+        if (error_reporting() & $level) {
+            $notices[] = $message;
+        }
+        return true;
+    });
+    unset($servers[1]['ids'][$kim]['displayname']);
+    $check('an entry with no display name gives the user name', 'kim@x.y' === (new LDAP(1))->getDisplayName('kim@x.y', 'kim pw'));
+    $servers[1]['row'] = ['displayNameAttr' => ' '] + $servers[1]['row'];
+    $binds = [];
+    $check('an empty display name attribute gives the user name', 'kim@x.y' === (new LDAP(1))->getDisplayName(' kim@x.y ', 'kim pw'));
+    $check('an empty display name attribute makes no bind', [] === $binds);
+    restore_error_handler();
+    $check('no notice: ' . implode('; ', $notices), [] === $notices);
+
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);
 }

@@ -1036,7 +1036,11 @@ class LDAP extends \FOG\Base\FOGController
      */
     public function getDisplayName($user, $pass)
     {
-        if (!$this->get('displayNameOn')) {
+        // With no attribute to ask for, the user name stands in, as with
+        // display names off.
+        if (!$this->get('displayNameOn')
+            || '' === trim((string)$this->get('displayNameAttr'))
+        ) {
             return trim($user);
         }
         /**
@@ -1295,7 +1299,8 @@ class LDAP extends \FOG\Base\FOGController
             @$this->unbind();
             return false;
         }
-        return $entries[0][$displayNameAttr][0];
+        // An entry can have no value for the attribute.
+        return $entries[0][$displayNameAttr][0] ?? trim($user);
     }
     /**
      * Removes the server and the group mappings scoped to it.
