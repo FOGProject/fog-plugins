@@ -112,7 +112,8 @@ class AddLDAPKerberos extends \FOG\Base\Hook
      * Core offers LOGIN_PAGE_REDIRECT only when FOG_LOCAL_LOGIN is
      * undefined, so management/login.php never reaches this method and the
      * local form stays reachable whatever this does. Only one provider can
-     * own the redirect: if another plugin already set it, it keeps it.
+     * own the redirect: if another plugin already set it, it keeps it. A core
+     * that takes 'conflict' then redirects nobody and says so on the page.
      *
      * @param mixed $arguments where to send the browser instead
      *
@@ -129,6 +130,9 @@ class AddLDAPKerberos extends \FOG\Base\Hook
                 . ' login page, and two providers want the redirect; leaving'
                 . ' the first one in place'
             );
+            if (array_key_exists('conflict', $arguments)) {
+                $arguments['conflict'] = true;
+            }
             return;
         }
         $arguments['redirect'] = LDAPKerberos::startUrl();

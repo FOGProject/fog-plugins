@@ -85,6 +85,10 @@ class OIDCLoginRedirect extends \FOG\Base\Hook
      * rather than back to index.php (OIDCFlow::_fail()), so a provider that
      * is down produces one error message rather than a redirect loop.
      *
+     * When another plugin already set a redirect, a core that takes
+     * 'conflict' redirects nobody and says so on the page. An older core has
+     * no such key, and this provider wins there.
+     *
      * @param mixed $arguments where to send the browser instead
      *
      * @return void
@@ -93,6 +97,17 @@ class OIDCLoginRedirect extends \FOG\Base\Hook
     {
         $url = OIDCFlow::loginRedirectUrl();
         if ('' === $url) {
+            return;
+        }
+        if (array_key_exists('conflict', $arguments)
+            && '' !== (string)$arguments['redirect']
+        ) {
+            error_log(
+                'FOG OIDC: another provider already redirects the login page,'
+                . ' and two providers want the redirect; leaving the first one'
+                . ' in place'
+            );
+            $arguments['conflict'] = true;
             return;
         }
         $arguments['redirect'] = $url;
