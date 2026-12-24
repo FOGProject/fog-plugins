@@ -214,6 +214,15 @@ namespace {
         // With one domain, the local kim is reason enough to ask nobody.
         $check("$label, a local kim: who is asked", (isset($dcs[1]) ? ['dc2'] : []) === $asked());
     }
+    // "This FOG server": 'local' is a call that left user and authenticated alone.
+    foreach (['two domains' => $pair, 'one domain' => [2 => $pair[2]], 'no domain' => [1 => $dc(1, null, ['kim' => $one])]] as $label => $dcs) {
+        foreach (['no account' => [], 'a local kim' => ['kim' => ''], 'a kim of LDAP' => ['kim' => 'ldap']] as $who => $have) {
+            $given($dcs, $have);
+            $rows = TableUser::$rows;
+            $check("this FOG server, $label, $who: core decides", 'local' === $signIn('kim', ':local') && $rows === TableUser::$rows);
+            $check("this FOG server, $label, $who: nobody is asked", [] === $asked() && [] === $GLOBALS['errorLog']);
+        }
+    }
 
     $given($pair, ['kim' => 'ldap'], [1, $one, 3]);
     $check('a bare name with one link asks that server', 'kim' === $signIn('kim') && ['dc1'] === $asked());

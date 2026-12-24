@@ -310,6 +310,7 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 . 'more LDAP servers have a domain. The list shows the domain '
                 . 'names to everybody who can open the sign-in page. With 0, '
                 . 'people type the domain, for example kim@example1. '
+                . 'The list needs FOG 1.9 or later. '
                 . 'Default: 1 (on)',
                 '1',
                 $category

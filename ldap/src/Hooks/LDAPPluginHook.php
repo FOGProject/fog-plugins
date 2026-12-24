@@ -159,6 +159,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
      */
     public function checkAddUser($arguments)
     {
+        // "This FOG server" on the sign-in form: core checks the local account.
+        // Plugin 1.6.49 asks its servers then, but it gives the form no list.
+        if (':local' === ($arguments['domain'] ?? '')) {
+            return;
+        }
         $user = trim($arguments['username']);
         $pass = trim($arguments['password']);
         /**
