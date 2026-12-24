@@ -1424,6 +1424,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
         } elseif (!$byLink) {
             $user = $named;
             self::_assertNameDecides($name, $user, $links, $answers, $others);
+            // A link of one of these entries was found above, also of a
+            // disabled account. A past link counts only without a link.
+            foreach ($user->isValid() ? [] : $answers as $answer) {
+                self::_assertEnabled(self::_pastUsers($answer['server'], [$answer['external']]));
+            }
         }
         // A past link of another server: the one of the domain counts from the
         // next sign-in on.

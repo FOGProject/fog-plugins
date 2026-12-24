@@ -6,8 +6,10 @@
  * links. Every person signs in twice from the same start: while no server has
  * a domain (the reference), and after FOG set the domains.
  *
- *   1. Who got in without a choice still gets in, to the same account. With a
- *      chosen domain that holds when its server accepts the typed name, and
+ *   1. Who got in without a choice still gets in, to the same account. The one
+ *      exception: a new account beside a disabled one that has a past link,
+ *      with a domain, to an entry that accepted the sign-in. With a chosen
+ *      domain the rule holds when its server accepts the typed name, and
  *      counted for the account in the reference.
  *   2. Who gets in has the account that they had, or a new one. Nobody gets
  *      the account of another person, unless the reference gives it too. A
@@ -17,7 +19,8 @@
  *      account is linked to. An enabled account with a past link to such an
  *      entry is the person's when the password fits there. A disabled one
  *      refuses, also at the server of the domain, and also who got in
- *      without a domain.
+ *      without a domain. No new account stands beside a disabled one that has
+ *      or had an entry which accepted the sign-in, with a choice or without.
  *   3. Nobody gets in when the server of the chosen domain refuses them.
  *   4. No server gets a password that it did not get before, except the
  *      server of the domain.
@@ -149,6 +152,13 @@ namespace {
                 'id' => 9, 'name' => 'kim', 'authsource' => '', 'password' => 'x', 'display' => '',
                 'api' => '1', 'roles' => ['60'], 'usergroups' => [], 'disabled' => $chance(20) ? '1' : '0'
             ];
+        }
+        // An account with a past link can have a link too, of an entry that
+        // is gone. The first 300 worlds are recorded without it.
+        foreach ($seed > 300 ? array_unique(array_column($world['pasts'], 0)) : [] as $id) {
+            if ($chance(50)) {
+                $world['links'][] = [$pick(array_keys($world['servers'])), sprintf('uuid:%08d-0000-4000-8000-000000000000', 900 + $id), $id];
+            }
         }
         return $world;
     };
@@ -360,7 +370,7 @@ namespace {
     };
 
     $fails = [];
-    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'refused beside a past link' => 0, 'as recorded' => 0];
+    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'refused beside a past link' => 0, 'no choice, refused beside a disabled one' => 0,'as recorded' => 0];
     $n = 0;
     $fixture = __DIR__ . '/fixtures/ldap-domains-reference.txt';
     $expected = [];
@@ -520,6 +530,20 @@ namespace {
                             }
                         }
 
+                        // A disabled account that has, or had, an entry which
+                        // accepts the typed name and the password.
+                        $isEnded = $wasEnded = false;
+                        foreach (array_keys($world['servers']) as $number) {
+                            $LDAP = new LDAP($number);
+                            $external = false !== $LDAP->authLDAP($name, $password) ? $LDAP->signedInID() : '';
+                            foreach ('' === $external ? [] : $world['pasts'] as list($id, $old, $domain)) {
+                                $wasEnded = $wasEnded || ($old === $external && ($domains[$domain] ?? $domain) === $domains[$number] && $world['users'][$id]['disabled']);
+                            }
+                            foreach ('' === $external ? [] : $world['links'] as list(, $of, $id)) {
+                                $isEnded = $isEnded || ($of === $external && $world['users'][$id]['disabled']);
+                            }
+                        }
+
                         // 1. The server of a chosen domain has to count for the
                         // account. When it did not in the reference, FOG refuses.
                         $counted = false === strpos(implode($was['log']), ": server$server: ");
@@ -536,6 +560,8 @@ namespace {
                         }
                         if ($mustEnter && !$now['id'] && ($isDouble || ($isReserved && '' !== $chosen))) {
                             $cases['refused beside a past link']++;
+                        } elseif ($mustEnter && !$now['id'] && '' === $chosen && $wasNew && $wasEnded) {
+                            $cases['no choice, refused beside a disabled one']++;
                         } elseif ($mustEnter && !$now['id']) {
                             $bad(1, 'refused now');
                         } elseif ($mustEnter && !$wasNew && $now['id'] !== $was['id'] && !$isBack) {
@@ -601,6 +627,9 @@ namespace {
                         }
                         if ($isNew && $isReserved && ('' !== $chosen || !$wasNew)) {
                             $bad(2, 'a new account for a person who is disabled');
+                        }
+                        if ($isNew && ($isEnded || $wasEnded)) {
+                            $bad(2, 'a new account beside a disabled one with the same entry');
                         }
                         // Nor a past link, also when the person got in before.
                         foreach ($isNew ? $before : [] as $past) {

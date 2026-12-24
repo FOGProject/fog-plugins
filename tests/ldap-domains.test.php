@@ -445,6 +445,37 @@ namespace {
     $servers[2]['names'] = ['kim@example2' => ['uid=kim,dc=x']];
     TableUser::$rows[3]['disabled'] = '1';
     $check('kim@example2 is disabled, and server 2 knows no kim', 'refused' === $signIn('kim', 'example1') && 2 === count($names()) && $log('is disabled'));
+    // Without a choice: a disabled account that had an entry which accepts the
+    // person. It has a link at a server that knows no kim, or none.
+    foreach (['a link elsewhere' => [[3, $three, 3]], 'no link' => []] as $label => $rows) {
+        foreach (['example1' => $one, 'example2' => $two] as $domain => $external) {
+            $given($plain + [3 => $dc(3, 'example3', [])], ['boss' => 'ldap'], ...$rows);
+            TableUser::$rows[3]['disabled'] = '1';
+            TableDb::past(3, $external, $domain);
+            $result = $signIn('kim');
+            // 'local': core looks for a kim itself, and there is none. Without
+            // a link the past link gives the account back, and core refuses
+            // the disabled account.
+            $check(
+                "no choice, disabled with a past link of $domain and $label: no second account",
+                ['boss'] === $names() && ($rows ? 'local' === $result && $log('is disabled') && 1 === count(TableDb::$pasts) : 'boss' === $result)
+            );
+        }
+    }
+    $given($plain, ['boss' => 'ldap'], [1, $one, 3]);
+    TableUser::$rows[3]['disabled'] = '1';
+    $check('no choice, disabled with a link: its own account, which core refuses', 'boss' === $signIn('kim') && ['boss'] === $names());
+    foreach (['an enabled account' => ['0', $one, 'example1'], 'a past link without a domain' => ['1', $one, null], 'another entry' => ['1', $three, 'example1']] as $label => $row) {
+        $given($plain + [3 => $dc(3, 'example3', [])], ['boss' => 'ldap'], [3, $three, 3]);
+        TableUser::$rows[3]['disabled'] = $row[0];
+        TableDb::past(3, $row[1], $row[2]);
+        $check("no choice, $label: a new account, as before", 'kim' === $signIn('kim') && ['boss', 'kim'] === $names());
+    }
+    // An account with the name is the person's, as before.
+    $given([1 => $plain[1], 3 => $dc(3, 'example3', [])], ['boss' => 'ldap', 'kim' => 'ldap'], [3, $three, 3]);
+    TableUser::$rows[3]['disabled'] = '1';
+    TableDb::past(3, $one, 'example1');
+    $check('no choice, and the name has an account: as before', 'kim' === $signIn('kim') && [[1, $one, 4], [3, $three, 3]] === $links());
     // Server 1 knows the typed name, so it is as without a domain.
     $given($mixed($one, []));
     $check('a new account has the name that the server knows as typed', 'kim@example1' === $signIn('kim@example1', 'example1'));
