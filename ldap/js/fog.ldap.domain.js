@@ -22,6 +22,14 @@
         .on('input.ldapdomain change.ldapdomain', '#searchDN, #domain', function() {
             offer($(this).closest('form'));
         })
+        // The create modal resets its form when it opens. The fields are blank
+        // only after this event.
+        .on('reset.ldapdomain', 'form', function() {
+            var form = $(this);
+            setTimeout(function() {
+                offer(form);
+            }, 0);
+        })
         .on('click.ldapdomain', '.ldap-domain-suggest', function() {
             $(this).closest('form').find('#domain').val($(this).data('domain')).trigger('change').trigger('focus');
         });

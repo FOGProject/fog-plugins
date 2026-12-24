@@ -254,6 +254,14 @@ class LDAPManagement extends \FOG\Base\FOGPage
         } catch (\Throwable $e) {
             return [];
         }
+        // fog.ldap.domain.js shows it while the domain is blank and the search
+        // base names one. LDAP::assertAssignable() lets only `*` set a domain.
+        $suggest = \FOG\Auth\Authorization::can('*')
+            ? '<div><button type="button" class="btn btn-link btn-sm p-0 d-none ldap-domain-suggest" data-text="'
+                /* translators: %s is a domain, for example example.com */
+                . \Initiator::e(_('Use %s, from the search base'))
+                . '"></button></div>'
+            : '';
         return [
             self::makeLabel(
                 $labelClass,
@@ -274,12 +282,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 . 'domain, only servers with a domain are used.'
             )
             . '</small>'
-            // fog.ldap.domain.js shows it while the domain is blank and the
-            // search base names one.
-            . '<div><button type="button" class="btn btn-link btn-sm p-0 d-none ldap-domain-suggest" data-text="'
-            /* translators: %s is a domain, for example example.com */
-            . \Initiator::e(_('Use %s, from the search base'))
-            . '"></button></div>'
+            . $suggest
             . $this->_domainEffect()
         ];
     }

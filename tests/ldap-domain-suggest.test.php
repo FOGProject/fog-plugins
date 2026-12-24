@@ -2,8 +2,8 @@
 /**
  * The domain that the LDAP server form suggests from the search base.
  *
- * It runs the function of ldap/js/fog.ldap.domain.js in node. The button is
- * only searched as text here.
+ * It runs ldap/js/fog.ldap.domain.js in node, on a small form. tests/stubs/
+ * run-domain-suggest.js is that form.
  *
  * Usage: php tests/ldap-domain-suggest.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -22,6 +22,7 @@ $source = file_get_contents("$root/ldap/js/fog.ldap.domain.js");
 $page = file_get_contents("$root/ldap/src/Pages/LDAPManagement.php");
 $check('the page has the button', false !== strpos($page, 'ldap-domain-suggest" data-text="'));
 $check('the button does not submit the form', false !== strpos($page, '<button type="button" class="btn btn-link btn-sm p-0 d-none ldap-domain-suggest"'));
+$check('only a user who may set a domain gets it', 1 === preg_match("/\\\$suggest = [^;]*Authorization::can\('\*'\)\s*\?/", $page));
 $check('the script is loaded', false !== strpos(file_get_contents("$root/ldap/src/Hooks/AddLDAPJS.php"), "['template', 'domain']"));
 $found = preg_match('/^    function suggested\(base\) \{.*?^    \}$/ms', $source, $function);
 $check('the function is there', 1 === $found);
@@ -48,6 +49,20 @@ if ('' === trim((string)shell_exec('command -v node'))) {
     $got = json_decode((string)shell_exec('node -e ' . escapeshellarg($js) . ' 2>&1'), true);
     foreach (array_values($cases) as $i => $want) {
         $check('from ' . json_encode(array_keys($cases)[$i]) . ' got ' . json_encode($got[$i] ?? null), $want === ($got[$i] ?? null));
+    }
+}
+if ('' !== trim((string)shell_exec('command -v node'))) {
+    $steps = json_decode((string)shell_exec('node ' . escapeshellarg("$root/tests/stubs/run-domain-suggest.js") . ' ' . escapeshellarg("$root/ldap/js/fog.ldap.domain.js") . ' 2>&1'), true);
+    $offer = 'Use example1.com, from the search base';
+    $want = [
+        'load' => [$offer, ''],
+        'click' => ['', 'example1.com'],
+        'typed domain, new base' => ['', 'mine.org'],
+        'domain cleared' => ['Use other.org, from the search base', ''],
+        'form reset' => ['', '']
+    ];
+    foreach ($want as $step => $state) {
+        $check("$step: the button and the domain, got " . json_encode($steps[$step] ?? null), $state === ($steps[$step] ?? null));
     }
 }
 echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
