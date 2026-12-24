@@ -273,6 +273,23 @@ namespace FOG\Base {
          */
         public static $inserted = [];
         /**
+         * The settings a test wants, by key.
+         *
+         * @var array
+         */
+        public static $settings = [];
+        /**
+         * Reads a setting.
+         *
+         * @param string $key the key
+         *
+         * @return string
+         */
+        public static function getSetting($key)
+        {
+            return self::$settings[$key] ?? '';
+        }
+        /**
          * Records the rows instead of storing them.
          *
          * @param array  $fields the fields

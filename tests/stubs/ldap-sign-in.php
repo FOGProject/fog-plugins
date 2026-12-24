@@ -499,7 +499,8 @@ namespace {
         protected $plain = false;
         public function __construct($id = 0)
         {
-            $this->data = self::$rows[$id] ?? [];
+            // Core swallows a failed read, and only the id is left.
+            $this->data = $id && TableDb::isUnread('SELECT * FROM `users` WHERE `uId`') ? ['id' => $id] : self::$rows[$id] ?? [];
         }
         public function get($key)
         {
@@ -512,7 +513,7 @@ namespace {
         }
         public function isValid()
         {
-            return (int)$this->get('id') > 0;
+            return (int)$this->get('id') > 0 && '' !== $this->get('name');
         }
         public function isAPIOnly()
         {
@@ -528,7 +529,8 @@ namespace {
         }
         public function load($key)
         {
-            foreach (self::$rows as $row) {
+            $isUnread = TableDb::isUnread('SELECT * FROM `users` WHERE `uName`');
+            foreach ($isUnread ? [] : self::$rows as $row) {
                 if (self::same($row[$key], $this->data[$key])) {
                     $this->data = $row;
                 }
@@ -617,7 +619,11 @@ namespace {
      * The users, ldapIdentity and ldapPastLink tables, and nothing else.
      *
      * With 'noPasts' the step that makes ldapPastLink did not run. With
-     * 'pastsFail' it holds the first word of a query of it that fails.
+     * 'pastsFail' it holds the first word of a query of it that fails, and with
+     * 'grantsFail' that of a query of ldapUserGrant. With 'failsEmpty' the last
+     * one gives no rows and not false. A query that matches the expression in
+     * 'unread' fails and gives no rows, as core does it. So does the read after
+     * the first 'failAfter' ones.
      */
     class TableDb
     {
@@ -634,6 +640,14 @@ namespace {
         private $_id = 0;
         private $_rows = [];
         private $_saved;
+        /** Whether a query fails. TableUser asks it for the reads of core. */
+        public static function isUnread($sql)
+        {
+            if (isset($GLOBALS['failAfter']) && 0 === strpos($sql, 'SELECT') && 0 === $GLOBALS['failAfter']--) {
+                return true;
+            }
+            return !empty($GLOBALS['unread']) && preg_match($GLOBALS['unread'], $sql);
+        }
         public function query($sql, $data = [], $bind = [])
         {
             foreach ($GLOBALS['before'] ?? [] as $start => $run) {
@@ -654,6 +668,11 @@ namespace {
             if (!empty($GLOBALS['broken'])) {
                 return $this->_fail('gone away', 2006);
             }
+            if (self::isUnread($sql)) {
+                $this->_fail('gone away', 2006);
+                $this->_rows = [];
+                return $this;
+            }
             if (!empty($GLOBALS['deadlocks']) && 0 === strpos($sql, 'INSERT')) {
                 $GLOBALS['deadlocks']--;
                 return $this->_fail('deadlock', 1213);
@@ -662,6 +681,12 @@ namespace {
                 && (!empty($GLOBALS['noPasts']) || 0 === strpos($sql, $GLOBALS['pastsFail'] ?? 'none'))
             ) {
                 return $this->_fail('gone away', 2006);
+            }
+            if (false !== strpos($sql, '`ldapUserGrant`') && 0 === strpos($sql, $GLOBALS['grantsFail'] ?? 'none')) {
+                $this->_fail('gone away', 2006);
+                // Core gives [] for a query that fails in execute().
+                $this->_rows = empty($GLOBALS['failsEmpty']) ? false : [];
+                return $this;
             }
             if ('START TRANSACTION' === $sql) {
                 $this->_saved = self::_tables();
@@ -806,6 +831,15 @@ namespace {
                 foreach (array_keys($GLOBALS['servers']) as $id) {
                     $this->_rows[] = ['id' => $id];
                 }
+            } elseif (0 === strpos($sql, 'SELECT `settingValue` AS `value` FROM `globalSettings`')) {
+                $value = $GLOBALS['settings']['FOG_PLUGIN_LDAP_NOMATCH_ROLE'] ?? null;
+                $this->_rows = null === $value ? [] : [['value' => $value]];
+            } elseif (preg_match('/^SELECT `uName` FROM `users` WHERE `(uId|uName)` = :value$/', $sql, $part)) {
+                foreach (TableUser::$rows as $row) {
+                    if ('uId' === $part[1] ? (int)$row['id'] === $bind['value'] : TableUser::same($row['name'], $bind['value'])) {
+                        $this->_rows[] = ['uName' => $row['name']];
+                    }
+                }
             } elseif ('SELECT `uId` AS `id` FROM `users` WHERE `uAuthSource` = :source' === $sql) {
                 foreach (TableUser::$rows as $row) {
                     if ($bind['source'] === $row['authsource']) {
@@ -886,9 +920,24 @@ namespace {
                     $this->_rows[] = ['lugTargetType' => $grant[0], 'lugTargetID' => $grant[1]];
                 }
             } elseif (0 === strpos($sql, 'DELETE FROM `ldapUserGrant`')) {
-                unset(self::$grants[$bind['user']]);
+                // Without these conditions it is each row of the account.
+                $isOne = false !== strpos($sql, '`lugUserID` = :user AND `lugTargetType` = :type AND `lugTargetID` = :target');
+                // What the account has now, in the table that the query names.
+                $held = [];
+                foreach (['roles' => ['roleUserAssoc', 'ruaUserID', 'ruaRoleID'], 'usergroups' => ['userGroupMembers', 'ugmUserID', 'ugmGroupID']] as $kind => $of) {
+                    if (false !== strpos($sql, vsprintf('AND NOT EXISTS (SELECT 1 FROM `%s` WHERE `%s` = `lugUserID` AND `%s` = `lugTargetID`)', $of))) {
+                        $held = array_map('strval', TableUser::$rows[$bind['user']][$kind] ?? []);
+                    }
+                }
+                self::$grants[$bind['user']] = array_values(array_filter(self::$grants[$bind['user']] ?? [], static function ($row) use ($bind, $isOne, $held) {
+                    return $isOne && ($row !== [$bind['type'], (string)$bind['target']] || in_array($row[1], $held, true));
+                }));
+                self::$grants = array_filter(self::$grants);
             } elseif (0 === strpos($sql, 'INSERT IGNORE INTO `ldapUserGrant`')) {
-                self::$grants[$bind['user']][] = [$bind['type'], (string)$bind['target']];
+                $row = [$bind['type'], (string)$bind['target']];
+                if (!in_array($row, self::$grants[$bind['user']] ?? [], true)) {
+                    self::$grants[$bind['user']][] = $row;
+                }
             } elseif (preg_match('/^SELECT `(?:at|oc|ua)ID` AS `id` FROM `(\w+)`/', $sql, $part)) {
                 foreach (self::$credentials[$part[1]] ?? [] as $id => $user) {
                     if ($user === $bind['user']) {

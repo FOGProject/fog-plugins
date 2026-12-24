@@ -16,6 +16,7 @@
 namespace FOG\Plugins\LDAP\Managers;
 
 use FOG\Plugins\LDAP\Hooks\LDAPPluginHook;
+use FOG\Plugins\LDAP\Util\LDAPDatabase;
 
 /**
  * LDAPManager
@@ -458,6 +459,16 @@ class LDAPManager extends \FOG\Base\FOGManagerController
         if (is_string($hasMap)) {
             return $hasMap;
         }
+        // An install that is past steps 5 to 7 may not have these tables yet.
+        // Each one is a CREATE IF NOT EXISTS.
+        $managers = [
+            new \FOG\Plugins\LDAP\Managers\LDAPGroupManager(),
+            new \FOG\Plugins\LDAP\Managers\LDAPGroupRoleAssociationManager(),
+            new \FOG\Plugins\LDAP\Managers\LDAPGroupUserGroupAssociationManager(),
+        ];
+        foreach ($managers as $manager) {
+            $manager->install();
+        }
         if ($hasMap) {
             return $this->_migrateFromGroupMap();
         }
@@ -468,7 +479,11 @@ class LDAPManager extends \FOG\Base\FOGManagerController
          * deleted. Any existing row means the migration has already
          * happened.
          */
-        if ($this->_ldapGroupCount() > 0) {
+        $count = $this->_ldapGroupCount();
+        if (is_string($count)) {
+            return $count;
+        }
+        if ($count > 0) {
             return true;
         }
         return $this->_migrateFromServerColumns();
@@ -476,20 +491,17 @@ class LDAPManager extends \FOG\Base\FOGManagerController
     /**
      * How many directory groups are defined.
      *
-     * @return int
+     * @return int|string the number, or the database error
      */
     private function _ldapGroupCount()
     {
-        try {
-            $rows = self::$DB
-                ->query('SELECT COUNT(`lgID`) AS `cnt` FROM `LDAPGroups`')
-                ->fetch('', 'fetch_all')
-                ->get();
-        } catch (\Exception $e) {
-            return 0;
-        }
-        if (!is_array($rows) || empty($rows)) {
-            return 0;
+        $rows = self::$DB
+            ->query('SELECT COUNT(`lgID`) AS `cnt` FROM `LDAPGroups`')
+            ->fetch('', 'fetch_all')
+            ->get();
+        if (self::$DB->error) {
+            // "No group" would copy again what an admin has deleted.
+            return self::$DB->error;
         }
         return (int)($rows[0]['cnt'] ?? 0);
     }
@@ -592,16 +604,6 @@ class LDAPManager extends \FOG\Base\FOGManagerController
      */
     private function _migrateFromGroupMap()
     {
-        // An install that has LDAPGroupMap is past steps 5 and 6, so it may
-        // not have these tables yet. Each one is a CREATE IF NOT EXISTS.
-        $managers = [
-            new \FOG\Plugins\LDAP\Managers\LDAPGroupManager(),
-            new \FOG\Plugins\LDAP\Managers\LDAPGroupRoleAssociationManager(),
-            new \FOG\Plugins\LDAP\Managers\LDAPGroupUserGroupAssociationManager(),
-        ];
-        foreach ($managers as $manager) {
-            $manager->install();
-        }
         $rows = self::$DB
             ->query(
                 'SELECT `lgmServerID`, `lgmGroup`, `lgmTargetType`, '
@@ -642,18 +644,24 @@ class LDAPManager extends \FOG\Base\FOGManagerController
      * an install that re-runs before an admin has authored anything must
      * still be able to reconstruct the same mappings.
      *
-     * @return bool
+     * All of it is stored or nothing. The next run would take a part for the
+     * whole, because it finds a group.
+     *
+     * @return bool|string true, or the database error
      */
     private function _migrateFromServerColumns()
     {
         $roleByColumn = [
-            'lsAdminGroup' => trim(
-                (string)self::getSetting('FOG_PLUGIN_LDAP_ADMIN_ROLE')
-            ),
-            'lsUserGroup' => trim(
-                (string)self::getSetting('FOG_PLUGIN_LDAP_USER_ROLE')
-            )
+            'lsAdminGroup' => 'FOG_PLUGIN_LDAP_ADMIN_ROLE',
+            'lsUserGroup' => 'FOG_PLUGIN_LDAP_USER_ROLE'
         ];
+        foreach ($roleByColumn as $column => $setting) {
+            $roleByColumn[$column] = trim((string)self::getSetting($setting));
+            // Core gives no value for a setting that it could not read.
+            if (self::$DB->error) {
+                return self::$DB->error;
+            }
+        }
         $servers = self::$DB
             ->query(
                 'SELECT `lsID`, `lsAdminGroup`, `lsUserGroup` '
@@ -661,9 +669,29 @@ class LDAPManager extends \FOG\Base\FOGManagerController
             )
             ->fetch('', 'fetch_all')
             ->get();
-        if (!is_array($servers)) {
-            return true;
+        if (self::$DB->error) {
+            return self::$DB->error;
         }
+        try {
+            LDAPDatabase::inTransaction(function () use ($servers, $roleByColumn) {
+                $this->_copyServerColumns((array)$servers, $roleByColumn);
+            });
+        } catch (\Exception $e) {
+            return $e->getMessage() ?: 'database error';
+        }
+        return true;
+    }
+    /**
+     * Stores the groups of the servers with their roles. Runs in a
+     * transaction, so a query that fails throws.
+     *
+     * @param array $servers      rows of LDAPServers
+     * @param array $roleByColumn the role id, or '', by column
+     *
+     * @return void
+     */
+    private function _copyServerColumns(array $servers, array $roleByColumn)
+    {
         foreach ($servers as $server) {
             foreach ($roleByColumn as $column => $roleId) {
                 if ('' === $roleId) {
@@ -689,7 +717,6 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 }
             }
         }
-        return true;
     }
     /**
      * Seeds the grant record for users who signed in before it existed.

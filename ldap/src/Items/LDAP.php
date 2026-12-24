@@ -3439,15 +3439,11 @@ class LDAP extends \FOG\Base\FOGController
     private function _mappedGroupNames()
     {
         try {
-            $rows = self::$DB
-                ->query(
-                    'SELECT `lgName` FROM `LDAPGroups` '
-                    . 'WHERE `lgServerID` = :server',
-                    [],
-                    ['server' => (int)$this->get('id')]
-                )
-                ->fetch('', 'fetch_all')
-                ->get();
+            $rows = LDAPDatabase::readRows(
+                'SELECT `lgName` FROM `LDAPGroups` '
+                . 'WHERE `lgServerID` = :server',
+                ['server' => (int)$this->get('id')]
+            );
         } catch (\Exception $e) {
             error_log(
                 sprintf(
@@ -3458,17 +3454,6 @@ class LDAP extends \FOG\Base\FOGController
                     $e->getMessage()
                 )
             );
-            $this->_searchesDone = false;
-            $this->_answered = false;
-            return [];
-        }
-        /**
-         * PDODB reports a failed query as false rather than throwing
-         * (throwOnQueryError is off), and (array)false is [false], not [].
-         * Normalise before iterating or a missing table becomes a bogus
-         * row instead of no rows.
-         */
-        if (!is_array($rows)) {
             $this->_searchesDone = false;
             $this->_answered = false;
             return [];

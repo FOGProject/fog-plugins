@@ -165,7 +165,6 @@ namespace {
     $check('a past link keeps the account for its person', 'kim@one.com' === $enter('kim', 'one.com'));
     $given($pair, [4 => 'kim']);
     TableDb::past(4, $two, 'two.com');
-    $servers[2]['passwords']['uid=kim,dc=x'] = 'secret';
     $check('who gets it back, also with the other domain', 'kim' === $enter('kim', 'one.com') && [2] === array_column(TableDb::$links, 'server'));
     $given($pair, [4 => 'kim']);
     TableDb::past(4, $two, 'two.com');

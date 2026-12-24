@@ -10,7 +10,8 @@
  * WHAT IS CHECKED. No plugin puts a placeholder in a SHOW statement. The
  * schema steps run from step 7, where an install with LDAPGroupMap stands:
  * every mapping arrives, and a database error stops the updater while
- * LDAPGroupMap is still there.
+ * LDAPGroupMap is still there. The same holds for the server columns, where a
+ * part of the mappings must not look like all of them.
  *
  * The database is a fake that knows only the statements of the migration. It
  * refuses a placeholder in SHOW, as the real servers do.
@@ -29,6 +30,9 @@
 
 $root = dirname(__DIR__);
 require __DIR__ . '/stubs/fog-stubs.php';
+// The managers and LDAPDatabase have one database handle.
+class_alias('FOG\Base\FOGManagerController', 'FOG\Base\FOGBase');
+require $root . '/ldap/src/Util/LDAPDatabase.php';
 foreach (['LDAPGroup', 'LDAPGroupRoleAssociation', 'LDAPGroupUserGroupAssociation', 'LDAP'] as $name) {
     require $root . '/ldap/src/Managers/' . $name . 'Manager.php';
 }
@@ -41,16 +45,40 @@ class MapDatabase
     public $error = false;
     public $tables = [];
     public $failOn = '';
+    /** How many queries with failOn work before one fails. */
+    public $worksFor = 0;
+    /** Core gives false or no rows for a query that failed. */
+    public $failsEmpty = false;
     private $_rows = [];
+    private $_throws = false;
+
+    /** As core does it: a failed query throws, and nothing stays. */
+    public function transaction(callable $work)
+    {
+        $tables = $this->tables;
+        $this->_throws = true;
+        try {
+            $work();
+        } catch (\Throwable $e) {
+            $this->tables = $tables;
+            throw $e;
+        } finally {
+            $this->_throws = false;
+            $this->error = false;
+        }
+    }
 
     public function query($sql, $data = [], $binds = [])
     {
         $this->error = false;
         $this->_rows = [];
         if (preg_match('/^SHOW\b.*:\w/s', $sql)
-            || ('' !== $this->failOn && false !== strpos($sql, $this->failOn))
+            || ('' !== $this->failOn && false !== strpos($sql, $this->failOn) && 0 > --$this->worksFor)
         ) {
             $this->error = 'refused: ' . $sql;
+            if ($this->_throws) {
+                throw new \PDOException($this->error);
+            }
             return $this;
         }
         if ('CREATE TABLE ...' === $sql) {
@@ -93,7 +121,7 @@ class MapDatabase
     public function get($field = '')
     {
         if ($this->error) {
-            return false;
+            return $this->failsEmpty && '' === $field ? [] : false;
         }
         return '' === $field ? $this->_rows : ($this->_rows[0][$field] ?? null);
     }
@@ -198,5 +226,64 @@ $update();
 $db->tables['LDAPGroups'] = [1 => ['server' => 1, 'name' => 'admins']];
 $before = $db->tables;
 $check('' === $update() && $before == $db->tables, 'a second update changes nothing');
+
+// No LDAPGroupMap: the mappings come from the columns of the servers.
+\FOG\Base\FOGBase::$settings = ['FOG_PLUGIN_LDAP_ADMIN_ROLE' => '2', 'FOG_PLUGIN_LDAP_USER_ROLE' => '3'];
+$fromColumns = static function () use ($start) {
+    $db = $start();
+    unset($db->tables['LDAPGroupMap']);
+    $db->tables['LDAPServers'] = [
+        ['lsID' => 1, 'lsAdminGroup' => 'admins', 'lsUserGroup' => 'staff, techs'],
+        ['lsID' => 2, 'lsAdminGroup' => '', 'lsUserGroup' => 'staff'],
+    ];
+    return $db;
+};
+$isWhole = static function ($db) {
+    return array_values($db->tables['LDAPGroups'] ?? []) == [
+        ['server' => 1, 'name' => 'admins'],
+        ['server' => 1, 'name' => 'staff'],
+        ['server' => 1, 'name' => 'techs'],
+        ['server' => 2, 'name' => 'staff'],
+    ]
+    && array_values($db->tables['ldapGroupRoleAssoc'] ?? []) == [
+        ['group' => 1, 'target' => 2],
+        ['group' => 2, 'target' => 3],
+        ['group' => 3, 'target' => 3],
+        ['group' => 4, 'target' => 3],
+    ];
+};
+$db = $fromColumns();
+$check('' === $update() && $isWhole($db), 'every group of the server columns arrives');
+$before = $db->tables;
+$check('' === $update() && $before == $db->tables, 'and a second update copies nothing twice');
+
+$errors = [
+    'COUNT(`lgID`)' => ['the groups cannot be counted', 0],
+    'FROM `LDAPServers`' => ['the servers cannot be read', 0],
+    'INTO `LDAPGroups`' => ['the second group cannot be written', 1],
+    'SELECT `lgID`' => ['the second group cannot be read', 1],
+    'INTO `ldapGroupRoleAssoc`' => ['the second role link cannot be written', 1],
+];
+foreach ($errors as $sql => list($what, $worksFor)) {
+    foreach ([false, true] as $failsEmpty) {
+        $how = $what . ($failsEmpty ? ' (no rows)' : '');
+        $db = $fromColumns();
+        $db->failOn = $sql;
+        $db->worksFor = $worksFor;
+        $db->failsEmpty = $failsEmpty;
+        $check('' !== $update() && [] === ($db->tables['LDAPGroups'] ?? []), "$how: the update stops and keeps no part");
+        $db->failOn = '';
+        $check('' === $update() && $isWhole($db), "$how: the next update copies every group");
+        $before = $db->tables;
+        $check('' === $update() && $before == $db->tables, "$how: and the one after it nothing");
+    }
+}
+// Core gives no value for a setting that it could not read.
+$db = $fromColumns();
+\FOG\Base\FOGBase::$settings = [];
+$db->error = 'gone away';
+$copy = new ReflectionMethod(\FOG\Plugins\LDAP\Managers\LDAPManager::class, '_migrateFromServerColumns');
+$copy->setAccessible(true);
+$check('gone away' === $copy->invoke(new \FOG\Plugins\LDAP\Managers\LDAPManager()), 'the roles cannot be read: the update stops');
 
 exit($failed ? 1 : 0);

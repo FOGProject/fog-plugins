@@ -39,8 +39,8 @@ class LDAPUserGrantManager extends \FOG\Base\FOGManagerController
      * LDAPManager::schema().
      *
      * The unique index across user, kind and target is what lets the sync
-     * rewrite a user's grants with plain INSERT IGNORE after clearing them,
-     * and stops a double sign in recording the same grant twice.
+     * record a user's grants with plain INSERT IGNORE, and stops a double sign
+     * in recording the same grant twice.
      *
      * @return string
      */
