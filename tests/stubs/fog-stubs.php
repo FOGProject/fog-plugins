@@ -273,15 +273,21 @@ namespace FOG\Base {
          */
         public static $inserted = [];
         /**
-         * Reads a setting from FOGController's fixture.
+         * The settings a test wants, by key.
          *
-         * @param string $key the setting name
+         * @var array
+         */
+        public static $settings = [];
+        /**
+         * Reads a setting.
          *
-         * @return mixed
+         * @param string $key the key
+         *
+         * @return string
          */
         public static function getSetting($key)
         {
-            return FOGController::$settings[$key] ?? '';
+            return self::$settings[$key] ?? '';
         }
         /**
          * Records the rows instead of storing them.

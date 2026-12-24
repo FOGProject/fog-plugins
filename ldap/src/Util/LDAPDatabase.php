@@ -87,8 +87,9 @@ class LDAPDatabase extends \FOG\Base\FOGBase
     public static function readRows($sql, array $binds)
     {
         $rows = self::$DB->query($sql, [], $binds)->fetch('', 'fetch_all')->get();
-        // PDODB reports a failed query as false.
-        if (!is_array($rows)) {
+        // PDODB reports a failed query as false, or as no rows and an error.
+        // Each query resets the error.
+        if (!is_array($rows) || self::$DB->error) {
             throw new \Exception('database error');
         }
         return $rows;

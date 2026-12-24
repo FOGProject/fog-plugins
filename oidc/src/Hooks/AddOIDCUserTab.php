@@ -87,7 +87,13 @@ class AddOIDCUserTab extends \FOG\Base\Hook
             return;
         }
         $user = $arguments['obj'];
-        $identities = OIDCIdentity::forUser($user->get('id'));
+        try {
+            $identities = OIDCIdentity::forUser($user->get('id'));
+        } catch (\Exception $e) {
+            // The page of the user must open without the tab.
+            error_log('FOG OIDC: no Identity Provider Links tab: ' . $e->getMessage());
+            return;
+        }
         if (count($identities) < 1) {
             return;
         }

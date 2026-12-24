@@ -401,6 +401,120 @@ namespace {
             }
         }
     }
+    // A read that fails and gives no rows must not hide the disabled account.
+    // The database works again before the new account would be stored.
+    foreach (['a link', 'a past link'] as $has) {
+        foreach (['example1', ''] as $chosen) {
+            foreach (
+                [
+                    'nothing' => null,
+                    'which tables there are' => '/`information_schema`/',
+                    'the links' => '/^SELECT.*`ldapIdentity`/s',
+                    'the past links' => '/^SELECT.*`ldapPastLink`/s'
+                ] as $what => $part
+            ) {
+                $given($plain + [3 => $dc(3, 'example3', [])], ['boss' => 'ldap'], 'a link' === $has ? [2, $two, 3] : [3, $three, 3]);
+                TableUser::$rows[3]['disabled'] = '1';
+                if ('a link' === $has) {
+                    $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
+                } else {
+                    TableDb::past(3, $two, 'example2');
+                }
+                $was = [TableUser::$rows, TableDb::$links, TableDb::$pasts];
+                $unread = $part;
+                $before = ['START TRANSACTION' => static function () {
+                    $GLOBALS['unread'] = null;
+                }];
+                $result = $signIn('kim', $chosen);
+                $unread = null;
+                $before = [];
+                $check(
+                    "a disabled account with $has, chosen '$chosen', the read fails of $what: refused",
+                    in_array($result, ['refused', 'local'], true) && $was === [TableUser::$rows, TableDb::$links, TableDb::$pasts]
+                );
+            }
+        }
+    }
+    // boss is the account of kim, by a past link only. Core gives an account
+    // that is not valid when it cannot read the row.
+    foreach (['0', '1'] as $disabled) {
+        foreach (['example1', ''] as $chosen) {
+            foreach (['* FROM `users` WHERE `uId`', '`uName` FROM `users` WHERE `uId`'] as $read) {
+                $given([1 => $dc(1, 'example1', ['kim' => $one])], ['boss' => 'ldap']);
+                TableUser::$rows[3]['disabled'] = $disabled;
+                TableDb::past(3, $one, 'example1');
+                $unread = '/^SELECT ' . preg_quote($read, '/') . '/';
+                $result = $signIn('kim', $chosen);
+                $unread = null;
+                $check(
+                    "boss is kim's by a past link, disabled $disabled, chosen '$chosen', $read fails: refused",
+                    'refused' === $result && ['boss'] === $names() && 1 === count(TableDb::$pasts) && $log('database error')
+                );
+                // Core refuses the disabled account itself.
+                $check('and the next sign-in gets boss', 'boss' === $signIn('kim', $chosen) && ['boss'] === $names());
+            }
+        }
+    }
+    // Each read fails in turn: never an account that a working database would
+    // not make, and never another account.
+    $tried = 0;
+    foreach (['0', '1'] as $disabled) {
+        foreach (['link' => [[1, $one, 3]], 'link at server 2' => [[2, $two, 3]], 'past link' => [], 'nothing' => []] as $has => $rows) {
+            foreach (['boss', 'kim'] as $name) {
+                foreach ([['kim', 'example1'], ['kim', ''], ['kim@example1', '']] as list($typed, $chosen)) {
+                    foreach ([$one => 'example1', $two => 'example2'] as $external => $domain) {
+                        if ('past link' !== $has && $external === $two) {
+                            continue;
+                        }
+                        $prepare = static function () use ($given, $plain, $name, $rows, $has, $disabled, $external, $domain) {
+                            $given($plain, [$name => 'ldap', 'loc' => ''], ...$rows);
+                            TableUser::$rows[3]['disabled'] = $disabled;
+                            if ('past link' === $has) {
+                                TableDb::past(3, $external, $domain);
+                            }
+                        };
+                        $prepare();
+                        $wanted = $signIn($typed, $chosen);
+                        $most = count($names());
+                        $wrong = [];
+                        for ($at = 0; $at < 200; $at++) {
+                            $prepare();
+                            $failAfter = $at;
+                            $result = $signIn($typed, $chosen);
+                            $isHit = $failAfter < 0;
+                            $failAfter = null;
+                            if (!$isHit) {
+                                break;
+                            }
+                            $tried++;
+                            if (!in_array($result, [$wanted, 'refused', 'local'], true) || count($names()) > ('refused' === $wanted || 'local' === $wanted ? 2 : $most)) {
+                                $wrong[] = "$at: $result";
+                            }
+                        }
+                        $check("$name with $has, disabled $disabled, '$typed' at '$chosen', each read fails in turn: " . implode(', ', $wrong), !$wrong && $at < 200);
+                    }
+                }
+            }
+        }
+    }
+    $check('the reads of core were among them', $tried > 1000);
+    // The fallback role, for a server without group matching.
+    foreach ([false, true] as $isUnread) {
+        $given([1 => $dc(1, 'example1', ['kim' => $one])], ['kim' => 'ldap'], [1, $one, 3]);
+        TableUser::$rows[3]['roles'] = ['1', '5'];
+        TableDb::$grants = [3 => [['role', '1']]];
+        $settings['FOG_PLUGIN_LDAP_NOMATCH_ROLE'] = $isUnread ? '1' : '';
+        $unread = $isUnread ? '/`globalSettings`/' : null;
+        $result = $signIn('kim');
+        $unread = null;
+        $check(
+            $isUnread ? 'FOG cannot read the fallback role: refused, and the role stays' : 'a blank fallback role is no role',
+            $isUnread ? 'refused' === $result && ['1', '5'] === TableUser::$rows[3]['roles'] && [['role', '1']] === TableDb::$grants[3] && $log('fallback role')
+                : 'kim' === $result && ['5'] === TableUser::$rows[3]['roles']
+        );
+    }
+    unset($settings['FOG_PLUGIN_LDAP_NOMATCH_ROLE']);
+    TableDb::$grants = [];
     // Past links to the entry of server 1 itself. Another account has the name
     // in the second round.
     foreach ([[], ['kim' => '']] as $local) {
@@ -445,6 +559,37 @@ namespace {
     $servers[2]['names'] = ['kim@example2' => ['uid=kim,dc=x']];
     TableUser::$rows[3]['disabled'] = '1';
     $check('kim@example2 is disabled, and server 2 knows no kim', 'refused' === $signIn('kim', 'example1') && 2 === count($names()) && $log('is disabled'));
+    // Without a choice: a disabled account that had an entry which accepts the
+    // person. It has a link at a server that knows no kim, or none.
+    foreach (['a link elsewhere' => [[3, $three, 3]], 'no link' => []] as $label => $rows) {
+        foreach (['example1' => $one, 'example2' => $two] as $domain => $external) {
+            $given($plain + [3 => $dc(3, 'example3', [])], ['boss' => 'ldap'], ...$rows);
+            TableUser::$rows[3]['disabled'] = '1';
+            TableDb::past(3, $external, $domain);
+            $result = $signIn('kim');
+            // 'local': core looks for a kim itself, and there is none. Without
+            // a link the past link gives the account back, and core refuses
+            // the disabled account.
+            $check(
+                "no choice, disabled with a past link of $domain and $label: no second account",
+                ['boss'] === $names() && ($rows ? 'local' === $result && $log('is disabled') && 1 === count(TableDb::$pasts) : 'boss' === $result)
+            );
+        }
+    }
+    $given($plain, ['boss' => 'ldap'], [1, $one, 3]);
+    TableUser::$rows[3]['disabled'] = '1';
+    $check('no choice, disabled with a link: its own account, which core refuses', 'boss' === $signIn('kim') && ['boss'] === $names());
+    foreach (['an enabled account' => ['0', $one, 'example1'], 'a past link without a domain' => ['1', $one, null], 'another entry' => ['1', $three, 'example1']] as $label => $row) {
+        $given($plain + [3 => $dc(3, 'example3', [])], ['boss' => 'ldap'], [3, $three, 3]);
+        TableUser::$rows[3]['disabled'] = $row[0];
+        TableDb::past(3, $row[1], $row[2]);
+        $check("no choice, $label: a new account, as before", 'kim' === $signIn('kim') && ['boss', 'kim'] === $names());
+    }
+    // An account with the name is the person's, as before.
+    $given([1 => $plain[1], 3 => $dc(3, 'example3', [])], ['boss' => 'ldap', 'kim' => 'ldap'], [3, $three, 3]);
+    TableUser::$rows[3]['disabled'] = '1';
+    TableDb::past(3, $one, 'example1');
+    $check('no choice, and the name has an account: as before', 'kim' === $signIn('kim') && [[1, $one, 4], [3, $three, 3]] === $links());
     // Server 1 knows the typed name, so it is as without a domain.
     $given($mixed($one, []));
     $check('a new account has the name that the server knows as typed', 'kim@example1' === $signIn('kim@example1', 'example1'));

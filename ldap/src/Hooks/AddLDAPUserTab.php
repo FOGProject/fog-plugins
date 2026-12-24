@@ -88,16 +88,23 @@ class AddLDAPUserTab extends \FOG\Base\Hook
             return;
         }
         $user = $arguments['obj'];
-        $links = LDAPIdentity::forUser($user->get('id'));
-        $pasts = LDAPPastLink::forUser($user->get('id'));
+        try {
+            $links = LDAPIdentity::forUser($user->get('id'));
+            $pasts = LDAPPastLink::forUser($user->get('id'));
+            $domains = $links ? LDAP::domains() : [];
+        } catch (\Exception $e) {
+            // The page of the user must open without the tab.
+            error_log('FOG LDAP: no Directory Links tab: ' . $e->getMessage());
+            return;
+        }
         if (!$links && !$pasts) {
             return;
         }
         $arguments['pluginsTabData'][] = [
             'name' => _('Directory Links'),
             'id' => self::TAB,
-            'generator' => function () use ($user, $links, $pasts) {
-                $this->renderTab($user, $links, $pasts);
+            'generator' => function () use ($user, $links, $pasts, $domains) {
+                $this->renderTab($user, $links, $pasts, $domains);
             }
         ];
     }
@@ -145,15 +152,15 @@ class AddLDAPUserTab extends \FOG\Base\Hook
     /**
      * Renders the links and the past links.
      *
-     * @param User  $user  the user being edited
-     * @param array $links rows from LDAPIdentity::forUser()
-     * @param array $pasts rows from LDAPPastLink::forUser()
+     * @param User  $user    the user being edited
+     * @param array $links   rows from LDAPIdentity::forUser()
+     * @param array $pasts   rows from LDAPPastLink::forUser()
+     * @param array $domains the domains from LDAP::domains()
      *
      * @return void
      */
-    public function renderTab($user, array $links, array $pasts)
+    public function renderTab($user, array $links, array $pasts, array $domains)
     {
-        $domains = $links ? LDAP::domains() : [];
         echo '<div class="card card-primary card-outline">';
         echo '<div class="card-header">';
         echo '<h4 class="card-title">' . _('Linked Directory Entries') . '</h4>';

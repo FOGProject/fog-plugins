@@ -274,7 +274,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
          *
          * A person who chose a domain does not mean the local account.
          */
-        $tmpUser = self::_byName($user);
+        try {
+            $tmpUser = self::_byName($user);
+        } catch (\Exception $e) {
+            self::_logRefusal($e->getMessage());
+            return null;
+        }
         if ('' === $domain && $tmpUser->isValid() && !self::_isOwned($tmpUser)) {
             $foreign = true;
             return null;
@@ -581,7 +586,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param \FOG\Items\User $tmpUser the account
      * @param array           $answers the servers that count
      *
-     * @return \FOG\Items\User the saved account
+     * @return \FOG\Items\User|null the saved account, or null when the group
+     *                              mappings or the fallback role cannot be
+     *                              read
      */
     private static function _syncAccount($tmpUser, array $answers)
     {
@@ -606,18 +613,33 @@ class LDAPPluginHook extends \FOG\Base\Hook
         foreach ($answers as $answer) {
             $LDAP = $answer['server'];
             if (!$LDAP->get('useGroupMatch')) {
-                $nomatch = trim(
-                    (string)self::getSetting('FOG_PLUGIN_LDAP_NOMATCH_ROLE')
-                );
+                try {
+                    // getSetting() gives nothing for a failed read too, and
+                    // that would take the role away.
+                    $rows = LDAPDatabase::readRows(
+                        'SELECT `settingValue` AS `value` FROM `globalSettings` '
+                        . "WHERE `settingKey` = 'FOG_PLUGIN_LDAP_NOMATCH_ROLE'",
+                        []
+                    );
+                } catch (\Exception $e) {
+                    self::_logRefusal('could not read the fallback role: ' . $e->getMessage());
+                    return null;
+                }
+                $nomatch = trim((string)($rows[0]['value'] ?? ''));
                 if ('' !== $nomatch) {
                     $roleIds[] = $nomatch;
                 }
                 continue;
             }
-            $targets = self::_targetsForGroups(
-                (int)$LDAP->get('id'),
-                (array)$answer['matched']
-            );
+            try {
+                $targets = self::_targetsForGroups(
+                    (int)$LDAP->get('id'),
+                    (array)$answer['matched']
+                );
+            } catch (\Exception $e) {
+                self::_logRefusal('could not read the group mappings: ' . $e->getMessage());
+                return null;
+            }
             $roleIds = array_merge($roleIds, $targets['roles']);
             $groupIds = array_merge($groupIds, $targets['usergroups']);
         }
@@ -652,9 +674,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ->set('display', $display)
             ->set('api', $api)
             ->set('authsource', self::AUTH_SOURCE);
-        self::_syncTargets($tmpUser, $roleIds, $groupIds);
+        $prior = self::_syncTargets($tmpUser, $roleIds, $groupIds);
         $tmpUser->save();
-        self::_recordGrants($tmpUser, $roleIds, $groupIds);
+        self::_recordGrants($tmpUser, $roleIds, $groupIds, $prior);
         return $tmpUser;
     }
     /**
@@ -1027,16 +1049,16 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // The same ID is the same entry, also under another name there. And
             // the password can fit, although the server does not count.
             $asked = $isForeign ? $LDAP : $ask((int)$LDAP->get('id'), $pick['typed'])[0];
-            $theirs += self::_pastUsers($LDAP, [$first['external'], $asked->passwordProved() ? $asked->signedInID() : '']);
+            $theirs += self::_pastUsers($LDAP, [$first['external'], self::_provedID($asked)]);
         }
         // By the link, because the account can have any name.
         self::_assertEnabled(array_map(static function ($link) {
-            return new \FOG\Items\User($link['user']);
+            return self::_byId($link['user']);
         }, LDAPIdentity::related(0, array_filter($ids, 'strlen'))));
         self::_assertEnabled($pasts + $theirs);
         if ($theirs) {
             throw new \Exception(
-                'FOG account ' . key($theirs) . ' was linked to an entry with the username and can be the same person\'s'
+                'FOG account ' . key($theirs) . ' was linked to an entry that can be this person\'s'
                 . '. An administrator can remove the past link. Then this person gets a new one',
                 self::NOT_THEIRS
             );
@@ -1112,6 +1134,17 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return '';
     }
     /**
+     * The external ID of the entry whose password a server proved.
+     *
+     * @param LDAP $LDAP the server, after its answer
+     *
+     * @return string '' when it proved none, or gave no ID
+     */
+    private static function _provedID($LDAP)
+    {
+        return $LDAP->passwordProved() ? $LDAP->signedInID() : '';
+    }
+    /**
      * The accounts that were linked to an entry of a server before.
      *
      * @param LDAP  $LDAP the server
@@ -1126,7 +1159,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $users = [];
         foreach ('' === $domain ? [] : $ids as $external) {
             foreach (LDAPPastLink::owners($domain, $external) as $userId) {
-                $user = new \FOG\Items\User($userId);
+                $user = self::_byId($userId);
                 if ($user->isValid() && self::_isOwned($user)) {
                     $users[$userId] = $user;
                 }
@@ -1268,7 +1301,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $found = [];
         // A link always has an ID, so nothing is found without one.
         foreach (LDAPPastLink::owners($domain, $external) as $userId) {
-            $user = new \FOG\Items\User($userId);
+            $user = self::_byId($userId);
             if ($user->isValid() && self::_isOwned($user) && !LDAPIdentity::related($userId, [])) {
                 $found[] = $user;
             }
@@ -1283,13 +1316,53 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * @param string $name the name
      *
+     * @throws \Exception when the database cannot answer
      * @return \FOG\Items\User not valid when there is none
      */
     private static function _byName($name)
     {
-        return (new \FOG\Items\User())
-            ->set('name', $name)
-            ->load('name');
+        return self::_loaded('uName', $name, static function () use ($name) {
+            return (new \FOG\Items\User())->set('name', $name)->load('name');
+        });
+    }
+    /**
+     * The account that has an id.
+     *
+     * @param int $userId the id, or 0
+     *
+     * @throws \Exception when the database cannot answer
+     * @return \FOG\Items\User not valid when there is none
+     */
+    private static function _byId($userId)
+    {
+        return self::_loaded('uId', (int)$userId, static function () use ($userId) {
+            return new \FOG\Items\User((int)$userId);
+        });
+    }
+    /**
+     * Loads an account, and refuses when core could not read it.
+     *
+     * Core gives an account that is not valid for a failed read too. Then the
+     * person would look new, so FOG first asks whether there is a row.
+     *
+     * @param string     $column the column that finds the account
+     * @param int|string $value  its value
+     * @param callable   $load   returns the account
+     *
+     * @throws \Exception when the database cannot answer
+     * @return \FOG\Items\User not valid when there is none
+     */
+    private static function _loaded($column, $value, callable $load)
+    {
+        $rows = !$value ? [] : LDAPDatabase::readRows(
+            'SELECT `uName` FROM `users` WHERE `' . $column . '` = :value',
+            ['value' => $value]
+        );
+        $user = $load();
+        if ($rows && !$user->isValid()) {
+            throw new \Exception('database error');
+        }
+        return $user;
     }
     /**
      * Whether this plugin owns an account.
@@ -1354,7 +1427,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             self::_assertEnabled(self::_pastUsers($answer['server'], [$same, $answer['external']]));
         }
         foreach ($others as $LDAP) {
-            self::_assertEnabled(self::_pastUsers($LDAP, [$same, $LDAP->passwordProved() ? $LDAP->signedInID() : '']));
+            self::_assertEnabled(self::_pastUsers($LDAP, [$same, self::_provedID($LDAP)]));
         }
         return self::_byPastLink($answers);
     }
@@ -1371,7 +1444,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *                            null when that is done, or cannot be done
      * @param int        $tries   how often to try
      * @param LDAP|null  $server  the server of the domain, or null. Its link
-     *                            comes first, and it has to count
+     *                            comes first, and it has to count, unless a
+     *                            past link of another server decides
      *
      * @throws \Exception with the reason for the log when it is refused. The
      *                    code is NOT_THEIRS when a rule decided that
@@ -1414,7 +1488,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         if ($past) {
             // Kerberos proves a name, so all entries must be the same one. With
-            // a domain its server says which one it is.
+            // a domain its server says which one it is, unless a past link of
+            // another server decides.
             self::_assertOnePerson($name, $named, $first, []);
             list($user, $answer) = $past;
             // Only the server that says it counts.
@@ -1424,6 +1499,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
         } elseif (!$byLink) {
             $user = $named;
             self::_assertNameDecides($name, $user, $links, $answers, $others);
+            // _byPastLink() skips an account that has a link elsewhere. A
+            // disabled one must still refuse.
+            foreach ($user->isValid() ? [] : $answers as $answer) {
+                self::_assertEnabled(self::_pastUsers($answer['server'], [$answer['external']]));
+            }
         }
         // A past link of another server: the one of the domain counts from the
         // next sign-in on.
@@ -1536,7 +1616,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 self::NOT_THEIRS
             );
         }
-        $user = new \FOG\Items\User((int)array_shift($owners));
+        $user = self::_byId(array_shift($owners));
         if ($user->isValid() && !self::_isOwned($user)) {
             throw new \Exception(
                 'the directory entry is linked to FOG account ' . $user->get('id') . ', which LDAP does not own',
@@ -2003,7 +2083,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 return;
             }
             $prior = self::_priorGrants($userId);
-            if (!array_filter($prior) && !$user->get('api') && !array_filter(self::_credentials($userId))) {
+            if (!array_filter((array)$prior) && !$user->get('api') && !array_filter(self::_credentials($userId))) {
                 return;
             }
             self::_assertNoServerLeft([$name, (string)$user->get('name')], $userId, $noGroup, $others);
@@ -2172,7 +2252,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if (!$locked) {
                 throw new \Exception('the account changed during this sign-in');
             }
-            $user = new \FOG\Items\User($userId);
+            $user = self::_byId($userId);
             $prior = self::_priorGrants($userId);
             $left = $keep = $done = [];
             foreach (['roles', 'usergroups'] as $kind) {
@@ -2181,7 +2261,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             }
             $done['kept'] = [];
             foreach (['roles', 'usergroups'] as $kind) {
-                foreach (array_intersect($prior[$kind], $left[$kind]) as $id) {
+                foreach (array_intersect($prior[$kind] ?? [], $left[$kind]) as $id) {
                     $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
                     if (self::_adminRemains([
                         'userRoles' => [$userId => $without['roles']],
@@ -2201,7 +2281,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 $done['kept'][] = 'its API access and remembered sign-ins';
             }
             $done['api'] = $stop && (bool)$user->get('api');
-            self::_syncTargets($user, $keep['roles'], $keep['usergroups']);
+            // When the records could not be read, the roles and the user groups
+            // stay until the next sign-in. A second read could take them all.
+            if (null !== $prior) {
+                self::_syncTargets($user, $keep['roles'], $keep['usergroups'], $prior);
+            }
             if ($done['api']) {
                 // This also stops the token on the account itself.
                 $user->set('api', '0');
@@ -2211,9 +2295,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                     throw new \Exception('database error');
                 }
             }
-            if (array_filter($prior)) {
-                self::_recordGrants($user, $keep['roles'], $keep['usergroups']);
-            }
+            self::_recordGrants($user, $keep['roles'], $keep['usergroups'], $prior);
             foreach (['tokens' => 'APIToken', 'clients' => 'OAuthClient'] as $kind => $class) {
                 $done[$kind] = $stop ? array_map('intval', $credentials[$class]) : [];
                 $class = 'FOG\\Items\\' . $class;
@@ -2255,7 +2337,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         LDAPIdentity::audit(
             'ldap.signin.refused',
-            self::_byName($name),
+            // Only for the audit row, so a failed read does not matter.
+            (new \FOG\Items\User())->set('name', $name)->load('name'),
             ['name' => $name, 'servers' => $servers, 'reason' => $reason],
             $name
         );
@@ -2288,6 +2371,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param int   $serverId the LDAP server the names came from
      * @param array $groups   the matched directory group names
      *
+     * @throws \Exception when the database cannot answer
      * @return array ['roles' => [...], 'usergroups' => [...]]
      */
     private static function _targetsForGroups($serverId, array $groups)
@@ -2334,36 +2418,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param string $sql   the query to run
      * @param array  $binds the bound values
      *
+     * @throws \Exception when the database cannot answer. No ids would take
+     *                    away what the user has
      * @return array
      */
     private static function _targetIds($sql, array $binds)
     {
-        try {
-            $rows = self::$DB
-                ->query($sql, [], $binds)
-                ->fetch('', 'fetch_all')
-                ->get();
-        } catch (\Exception $e) {
-            error_log(
-                sprintf(
-                    '%s %s() %s: %s',
-                    _('Plugin'),
-                    __METHOD__,
-                    _('Could not read the group mappings'),
-                    $e->getMessage()
-                )
-            );
-            return [];
-        }
-        /**
-         * PDODB reports a failed query as false rather than throwing
-         * (throwOnQueryError is off), and (array)false is [false], not [].
-         */
-        if (!is_array($rows)) {
-            return [];
-        }
         $ids = [];
-        foreach ($rows as $row) {
+        foreach (LDAPDatabase::readRows($sql, $binds) as $row) {
             $id = trim((string)($row['target'] ?? ''));
             if ('' !== $id && '0' !== $id) {
                 $ids[] = $id;
@@ -2376,7 +2438,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * @param int $userId the user being authenticated
      *
-     * @return array ['roles' => [...], 'usergroups' => [...]]
+     * @return array|null ['roles' => [...], 'usergroups' => [...]], or null
+     *                    when the database cannot answer
      */
     private static function _priorGrants($userId)
     {
@@ -2388,15 +2451,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return $out;
         }
         try {
-            $rows = self::$DB
-                ->query(
-                    'SELECT `lugTargetType`, `lugTargetID` '
-                    . 'FROM `ldapUserGrant` WHERE `lugUserID` = :user',
-                    [],
-                    ['user' => (int)$userId]
-                )
-                ->fetch('', 'fetch_all')
-                ->get();
+            $rows = LDAPDatabase::readRows(
+                'SELECT `lugTargetType`, `lugTargetID` '
+                . 'FROM `ldapUserGrant` WHERE `lugUserID` = :user',
+                ['user' => (int)$userId]
+            );
         } catch (\Exception $e) {
             error_log(
                 sprintf(
@@ -2407,14 +2466,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                     $e->getMessage()
                 )
             );
-            return $out;
-        }
-        /**
-         * PDODB reports a failed query as false rather than throwing
-         * (throwOnQueryError is off), and (array)false is [false], not [].
-         */
-        if (!is_array($rows)) {
-            return $out;
+            return null;
         }
         foreach ($rows as $row) {
             $id = trim((string)($row['lugTargetID'] ?? ''));
@@ -2434,52 +2486,81 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return $out;
     }
     /**
-     * Replaces the record of what this plugin granted one user.
+     * Updates the record of what this plugin granted one user.
      *
      * Written after the save, because a first-time user has no id until
-     * then. Delete-then-insert rather than a diff: the set is tiny, and
-     * rewriting it wholesale means the record cannot drift out of step
-     * with what was actually applied.
+     * then. Only a record that this login read, and whose grant it took away,
+     * goes. A record that appeared since then, such as one of a role restored
+     * from Recently Deleted, stays: the next login takes that role away when
+     * the directory does not give it. So does the record of a role that the
+     * account has again, because another login at the same time gave it. An
+     * administrator can also give the role by hand between the save and this
+     * DELETE. The database cannot tell the two apart, so that role keeps its
+     * record too, and the next login takes it away.
      *
-     * @param User  $userObj  the user that was just saved
-     * @param array $roleIds  the roles this login granted
-     * @param array $groupIds the user groups this login granted
+     * @param User       $userObj  the user that was just saved
+     * @param array      $roleIds  the roles this login granted
+     * @param array      $groupIds the user groups this login granted
+     * @param array|null $prior    the result of _priorGrants() that this login
+     *                             used. With null nothing is deleted
      *
      * @return void
      */
-    private static function _recordGrants($userObj, array $roleIds, array $groupIds)
+    private static function _recordGrants($userObj, array $roleIds, array $groupIds, $prior)
     {
         $userId = (int)$userObj->get('id');
         if ($userId < 1) {
             return;
         }
-        try {
-            self::$DB->query(
-                'DELETE FROM `ldapUserGrant` WHERE `lugUserID` = :user',
-                [],
-                ['user' => $userId]
-            );
-            $targets = [
-                LDAPUserGrant::TARGET_ROLE => $roleIds,
-                LDAPUserGrant::TARGET_USERGROUP => $groupIds
-            ];
-            foreach ($targets as $type => $ids) {
-                foreach (array_unique($ids) as $id) {
-                    if ((int)$id < 1) {
-                        continue;
-                    }
-                    self::$DB->query(
+        $targets = [
+            LDAPUserGrant::TARGET_ROLE => [
+                $roleIds,
+                $prior['roles'] ?? [],
+                '`roleUserAssoc` WHERE `ruaUserID` = `lugUserID` AND `ruaRoleID` = `lugTargetID`'
+            ],
+            LDAPUserGrant::TARGET_USERGROUP => [
+                $groupIds,
+                $prior['usergroups'] ?? [],
+                '`userGroupMembers` WHERE `ugmUserID` = `lugUserID` AND `ugmGroupID` = `lugTargetID`'
+            ]
+        ];
+        foreach ($targets as $type => list($new, $old, $held)) {
+            $new = array_unique(array_map('intval', $new));
+            foreach ($new as $id) {
+                if ($id > 0) {
+                    self::_writeGrant(
                         'INSERT IGNORE INTO `ldapUserGrant` '
                         . '(`lugUserID`, `lugTargetType`, `lugTargetID`) '
                         . 'VALUES (:user, :type, :target)',
-                        [],
-                        [
-                            'user' => $userId,
-                            'type' => $type,
-                            'target' => (int)$id
-                        ]
+                        ['user' => $userId, 'type' => $type, 'target' => $id]
                     );
                 }
+            }
+            foreach (array_diff(array_map('intval', $old), $new) as $id) {
+                self::_writeGrant(
+                    'DELETE FROM `ldapUserGrant` WHERE `lugUserID` = :user '
+                    . 'AND `lugTargetType` = :type AND `lugTargetID` = :target '
+                    . 'AND NOT EXISTS (SELECT 1 FROM ' . $held . ')',
+                    ['user' => $userId, 'type' => $type, 'target' => $id]
+                );
+            }
+        }
+    }
+    /**
+     * Writes one record of a grant. A failure goes to the log, and the login
+     * goes on with the other records.
+     *
+     * @param string $sql   the query
+     * @param array  $binds the bound values
+     *
+     * @return void
+     */
+    private static function _writeGrant($sql, array $binds)
+    {
+        try {
+            self::$DB->query($sql, [], $binds);
+            if (self::$DB->error) {
+                throw new \Exception('database error');
             }
         } catch (\Exception $e) {
             error_log(
@@ -2521,18 +2602,21 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param User  $userObj  the user being authenticated
      * @param array $roleIds  the role ids this login earns
      * @param array $groupIds the user group ids this login earns
+     * @param array|null $prior the result of _priorGrants(), when the caller
+     *                          has it
      *
-     * @return void
+     * @return array|null the result of _priorGrants(), for _recordGrants().
+     *                    With null this login took nothing away
      */
-    private static function _syncTargets($userObj, array $roleIds, array $groupIds)
+    private static function _syncTargets($userObj, array $roleIds, array $groupIds, ?array $prior = null)
     {
-        $prior = self::_priorGrants((int)$userObj->get('id'));
+        $prior = $prior ?? self::_priorGrants((int)$userObj->get('id'));
         $managedRoles = array_merge(
-            $prior['roles'],
+            $prior['roles'] ?? [],
             array_map('strval', $roleIds)
         );
         $managedGroups = array_merge(
-            $prior['usergroups'],
+            $prior['usergroups'] ?? [],
             array_map('strval', $groupIds)
         );
 
@@ -2545,6 +2629,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $groups = array_diff($current, $managedGroups);
         $groups = array_merge($groups, array_map('strval', $groupIds));
         $userObj->set('usergroups', array_values(array_unique($groups)));
+        return $prior;
     }
     /**
      * Maps this plugin's legacy uType sentinels back onto core's 0/1.
