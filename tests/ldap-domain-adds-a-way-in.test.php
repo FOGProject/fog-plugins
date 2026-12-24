@@ -159,13 +159,14 @@ namespace {
     $pair = [1 => $dc(1, 'one.com', ['kim' => $one]), 2 => $dc(2, 'two.com', ['kim' => $two])];
     $given($pair, [3 => 'kimberly', 4 => 'kim']);
     TableDb::link(1, $one, 3);
-    $check('a link decides, although an account without one has the name', 'kimberly' === $enter('kim', 'one.com') && 1 === count(TableDb::$links));
+    $check('a link decides, although an account without one has the name', 'kimberly' === $enter('kim', 'one.com') && !in_array(4, array_column(TableDb::$links, 'user')));
     $given($pair, [3 => 'kimberly', 4 => 'kim']);
     TableDb::past(3, $one, 'one.com');
     $check('a past link decides, although an account without one has the name', 'kimberly' === $enter('kim', 'one.com'));
     $given($pair, [4 => 'kim']);
     TableDb::past(4, $two, 'two.com');
     $check('a past link keeps the account for its person', 'kim@one.com' === $enter('kim', 'one.com'));
+    TableDb::$links = [];
     $check('who gets it back', 'kim' === $enter('kim', 'two.com'));
     $given($pair, [4 => 'kim']);
     TableDb::past(4, $two, 'two.com');
@@ -193,7 +194,7 @@ namespace {
     $before = ['SELECT `liID`' => $fall];
     $now = $enter('kim', 'one.com');
     $before = [];
-    $check("the chosen server is down the second time: '$now'", ['dc1'] === $down && '' === $now && [] === TableDb::$links);
+    $check("the chosen server is down after it accepted: '$now'", ['dc1'] === $down && 'kim' === $now && 4 === TableDb::$links[0]['user']);
     $down = [];
     // The groups of server 1 refuse kim, so server 2 may not let kim in.
     $given([1 => $pair[1], 2 => $dc(2, 'two.com', ['kim' => $one])], [4 => 'kim']);
@@ -229,7 +230,7 @@ namespace {
         return $rows;
     };
     $linked($one);
-    $check('the linked server answers: no other one gets the password', 'kim' === $enter('kim') && ['dc2'] === $told() && [2 => 3] === $servedBy());
+    $check('the linked server answers first, and then the copy', 'kim' === $enter('kim') && ['dc2', 'dc1'] === $told() && [1 => 3, 2 => 3] === $servedBy());
     $linked($one);
     $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
     $check('the linked server refuses the password: no other one gets it', '' === $enter('kim') && ['dc2'] === $told());
@@ -256,11 +257,11 @@ namespace {
     $servers[3] = $dc(3, 'three.com', ['kim' => $one]);
     TableDb::link(3, $one, 3);
     $down = ['dc2', 'dc3'];
-    $check('two links, and both servers are down: refused', '' === $enter('kim') && [] === $told());
+    $check('two links, and both servers are down: the copy lets the person in', 'kim' === $enter('kim') && ['dc1'] === $told());
     $linked($one, ['allowapi' => '1']);
     $down = ['dc2'];
     TableUser::$rows[3]['api'] = '0';
-    $check('and the copy turns no API access on', 'kim' === $enter('kim') && !TableUser::$rows[3]['api']);
+    $check('the copy comes first, so it decides about API access', 'kim' === $enter('kim') && TableUser::$rows[3]['api']);
     foreach (['another ID' => $two, 'no ID' => ''] as $label => $at) {
         $linked($at);
         $down = ['dc2'];
@@ -271,7 +272,7 @@ namespace {
     TableDb::link(1, $two, 4);
     $down = ['dc2'];
     $now = $enter('kim');
-    $check("the linked server is down, the entry of the other one is lee's: '$now'", '' === $now);
+    $check("the linked server is down, the entry of the other one is lee's: '$now'", 'lee' === $now && [1 => 4, 2 => 3] === $servedBy());
 
     $linked($one);
     $check('the domain of the copy, the same ID under another search base', 'kim' === $enter('kim', 'one.com') && [1 => 3, 2 => 3] === $servedBy() && 2 === count(TableUser::$rows));
@@ -279,11 +280,14 @@ namespace {
     $down = ['dc2'];
     $check('also while the linked server is down', 'kim' === $enter('kim', 'one.com') && [1 => 3, 2 => 3] === $servedBy());
     $linked($two);
+    $check('another ID, and the same password at both: one person', 'kim' === $enter('kim', 'one.com') && [1 => 3, 2 => 3] === $servedBy());
+    $linked($two);
+    $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
     $check('the domain of a server that has the name with another ID: another person', 'kim@one.com' === $enter('kim', 'one.com') && 3 === $servedBy()[2] && 3 !== $servedBy()[1]);
     $linked($one);
     $servers[1]['row']['userNamAttr'] = 'mail';
     $servers[1]['names'] = ['kim@one.com' => $servers[1]['names']['kim']];
-    $check('a copy that knows kim by the mail address only: refused, and no second account', '' === $enter('kim', 'one.com') && 2 === count(TableUser::$rows) && [2 => 3] === $servedBy());
+    $check('a copy that knows kim by the mail address only', 'kim' === $enter('kim', 'one.com') && 2 === count(TableUser::$rows) && [1 => 3, 2 => 3] === $servedBy());
     $linked($one);
     $down = ['dc1'];
     $check('the chosen server is down: refused, and nobody else is asked', '' === $enter('kim', 'one.com') && [] === $told() && [2 => 3] === $servedBy());
@@ -296,7 +300,8 @@ namespace {
     TableDb::link(2, $one, 3);
     $check('a linked student: the link comes before the typed domain', 'kim@one.com' === $enter('kim@one.com'));
     $given($school, [3 => 'kim@one.com']);
-    $check('a student without a link: every server is asked', 'kim@one.com' === $enter('kim@one.com') && 2 === TableDb::$links[0]['server']);
+    $check('a student without a link: the typed domain decides', '' === $enter('kim@one.com') && [] === TableDb::$links);
+    $check('and with the own domain chosen', 'kim@one.com' === $enter('kim@one.com', 'students.one.com') && 2 === TableDb::$links[0]['server']);
     $given($school, []);
     $check('no account has the name: the server of the typed domain', '' === $enter('kim@one.com') && 'ann' === $enter('ann@one.com'));
 
@@ -304,12 +309,12 @@ namespace {
     $given($pair + [3 => $dc(3, null, ['lee' => $one])], [3 => 'lee']);
     TableDb::link(3, $one, 3);
     $calls = [];
-    $check('one link, to a server without a domain: only that server', 'lee' === $enter('lee') && ['dc3'] === array_values(array_unique(array_column($calls, 0))));
+    $check('one link, to a server without a domain: every server', 'lee' === $enter('lee') && ['dc1', 'dc2', 'dc3'] === array_values(array_unique(array_column($calls, 0))));
     $given($pair + [3 => $dc(3, 'three.com', ['kim' => $id('3')])], [3 => 'kim']);
     TableDb::link(1, $one, 3);
     TableDb::link(2, $two, 3);
     $calls = [];
-    $check('two links: those servers only', 'kim' === $enter('kim') && ['dc1', 'dc2'] === array_values(array_unique(array_column($calls, 0))));
+    $check('two links: every server', 'kim' === $enter('kim') && ['dc1', 'dc2', 'dc3'] === array_values(array_unique(array_column($calls, 0))));
 
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);

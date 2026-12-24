@@ -102,7 +102,7 @@ namespace {
     foreach (
         [
             'the server comes back with another ID for the name' => ['example1', ['kim' => $new], 'kim', 'kim@example1'],
-            'another domain gives the same ID' => ['example5', ['kim' => $one], 'kim', 'kim@example5'],
+            'another domain gives the same ID' => ['example5', ['kim' => $one], 'kim', null],
             'the server comes back and gives no ID' => ['example1', ['kim' => ''], 'kim', null],
             'the server comes back with another name for the ID' => ['example1', ['kimberly' => $one], 'kimberly', 'kim']
         ] as $label => list($domain, $people, $typed, $wanted)
@@ -117,10 +117,10 @@ namespace {
     $given([2 => $dc(2, 'example2', []), 3 => $dc(3, ' ', ['kim' => $three])] + $dcs, [3, $three, 3]);
     $goes(3);
     $check('a server without a domain: the past link has none', [[3, $three, null]] === $pasts());
-    $check('a server without a domain: kim of another domain', 'kim@example1' === $named($signIn('kim@example1')));
+    $check('a server without a domain: the name decides, as before', 3 === $signIn('kim@example1'));
     $servers[5] = $dc(5, 'example3', ['kim' => $three]);
     $check('a server without a domain: it comes back with one', 'kim@example3' === $named($signIn('kim@example3')));
-    $check('a server without a domain: the account has no link', !in_array(3, array_column($links(), 2), true));
+    $check('a server without a domain: the account has one link', [[1, $one, 3]] === array_slice($links(), 0, 1));
 
     // Recently Deleted puts the server and the link back, not through link().
     $given($dcs, $kim);
@@ -304,7 +304,7 @@ namespace {
     $given($plain, $kim);
     $goes();
     $servers = [2 => $dcs[2], 3 => $dcs[3]];
-    $check('no domain, and two later: kim of another domain', 'kim@example2' === $named($signIn('kim@example2')));
+    $check('no domain, and two later: the name decides', 3 === $signIn('kim@example2'));
 
     // Two domains, and then one.
     $mine = [[3, $one, 'example1']];
@@ -325,11 +325,11 @@ namespace {
     $given($two2, $kim);
     $goes();
     $servers[2] = $dc(2, 'example2', ['kim' => '']);
-    $check('one domain stays, and gives no ID: refused', 0 === $signIn('kim') && $says('another account has the name') && 1 === count(TableUser::$rows));
+    $check('one domain stays, and gives no ID: refused', 0 === $signIn('kim') && $says($lost) && 1 === count(TableUser::$rows));
     $given($two2, $kim);
     $goes();
     TableUser::$rows[4] = ['id' => 4, 'name' => 'kim@example2', 'authsource' => ''] + TableUser::$rows[3];
-    $check('one domain stays, and both names are taken: refused', 0 === $signIn('kim') && $says('other accounts have the name') && $mine === $pasts());
+    $check('one domain stays, and both names are taken: refused', 0 === $signIn('kim') && $says('the name, with and without the domain') && $mine === $pasts());
     $given($two2, $kim);
     $goes();
     $GLOBALS['before'] = ['START TRANSACTION' => static function () use ($two) {
@@ -356,7 +356,7 @@ namespace {
     $check('the link is lost during the sign-in: refused', 0 === $signIn('kim') && $says($lost) && [] === $links() && $mine === $pasts());
     $given([5 => $dc(5, 'example1', ['kim' => $new])]);
     $GLOBALS['before'] = $loses;
-    $check('the link is lost during the sign-in, same domain, another ID: refused', 0 === $signIn('kim') && $says($lost) && [] === $links() && $mine === $pasts());
+    $check('the link is lost during the sign-in, same domain, another ID: an own account', 'kim@example1' === $named($signIn('kim')) && $mine === $pasts());
     $GLOBALS['before'] = [];
     // Another server has the name with another password.
     $given($none);
@@ -368,7 +368,7 @@ namespace {
     $servers[2]['row']['userNamAttr'] = 'mail';
     TableUser::$rows[4] = ['id' => 4, 'name' => 'kim@example2'] + TableUser::$rows[3];
     TableDb::past(3, $one, 'example1');
-    $check('an old account with the whole address, and two servers have it: refused', 0 === $signIn('kim') && $says('has a person with it too') && [] === $links());
+    $check('an old account with the whole address, and two servers have it: refused', 0 === $signIn('kim') && $says($lost) && [] === $links());
     // A half-done update of the plugin.
     $given([1 => $dcs[1]]);
     $noPasts = true;

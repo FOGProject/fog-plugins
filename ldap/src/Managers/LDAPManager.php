@@ -1091,28 +1091,7 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
             },
-            // 38 - the domains of the servers that have none, for the list
-            // on the Directory sign-in page. A FOG without that page changes
-            // nothing here.
-            function () {
-                return \FOG\Plugins\LDAP\Items\LDAP::hasSignInList() ? $this->_setDomains() : true;
-            },
         ];
-    }
-    /**
-     * Sets the domains in the update of the plugin. After an error, or while
-     * another request has the lock, the step runs again.
-     *
-     * @return bool|string true, or the error
-     */
-    private function _setDomains()
-    {
-        try {
-            \FOG\Plugins\LDAP\Items\LDAP::setDomains();
-        } catch (\Exception $e) {
-            return $e->getMessage() ?: 'database error';
-        }
-        return true;
     }
     /**
      * Adds the LDAPServers columns that a table created by 1.5 lacks, and

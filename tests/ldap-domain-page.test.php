@@ -226,6 +226,7 @@ namespace {
             $check("$form " . ($has ? 'has' : 'has not') . ' the domain', $has === (false !== strpos($html, 'id="domain"')));
             $check("$form has no input for it", false === strpos($html, 'name="domain"'));
             $says = $id ? 'example.org' : ($list ? 'FOG sets the domain from the search base when you save.' : 'None yet.');
+            $check("$form has it right below the search base", !$has || 1 === preg_match('~for="searchDN"(?:(?!for=").)*for="domain"~s', preg_replace('~<(?!label|output)[^>]*>~', '', $html)));
             $check("$form shows the stored domain, or who sets it", $has === (false !== strpos($html, 'id="domain">' . $says . '</output>')) && $has === (false !== strpos($html, 'for="domain"')));
         }
     }
@@ -248,6 +249,7 @@ namespace {
      */
     $hint = '"Set the domains" on the list of LDAP servers sets it.';
     $later = 'FOG sets the domain from the search base when you save.';
+    $soon = 'None yet. FOG sets it when somebody opens the sign-in page.';
     // [the servers, the new form, the form, the list has the button]
     foreach (
         [
@@ -258,7 +260,7 @@ namespace {
         ] as $label => list(DomainPageDb::$rows, $new, $form, $button)
     ) {
         if ($list) {
-            list($new, $form, $button) = [$later, 'example1' === $form ? $form : $later, false];
+            list($new, $form, $button) = [$later, 'example1' === $form ? $form : $soon, false];
         } elseif ($button) {
             $new = "None yet. $hint";
         }
@@ -270,7 +272,7 @@ namespace {
         $html = $shown('index');
         $check("$label: the button of the list", $button === (false !== strpos($html, 'id="ldap-set-domains"')) && $button === (false !== strpos($html, 'alert-warning')));
         // The list closes before the row of the button, so it covers no text.
-        $check("$label: the text", $button === (1 === preg_match('~each LDAP server\.<ul[^>]*><li>FOG cannot remove the domains again\.</li></ul><div class="clearfix"><button[^>]*float-end~', $html)));
+        $check("$label: the text", $button === (1 === preg_match('~each LDAP server\.<ul[^>]*><li>People can then also sign in [^<]*</li><li>FOG cannot remove the domains again\.</li></ul><div class="clearfix"><button[^>]*float-end~', $html)));
         PageAuthorization::$full = false;
         $check("$label: no button without full access", false === strpos($shown('index'), 'ldap-set-domains'));
         PageAuthorization::$full = true;
@@ -338,10 +340,6 @@ namespace {
     $failed = $press($none);
     DomainPageDb::$refuse = false;
     $check('an error of the database is a server fault', 'The database did not store the change. Try again.' === $failed['error'] && [0, true] === $page->failure);
-    PageAuthorization::$admin = false;
-    $failed = $press($none);
-    PageAuthorization::$admin = true;
-    $list || $check('a refusal says why', false !== strpos($failed['error'] ?? '', 'no administrator could sign in') && [409, false] === $page->failure && ['a' => null, 'b' => null] === $stored());
     // Core runs fooPost() only when the page has a public method foo() too.
     // Without one it shows the list, and the button does nothing.
     foreach (glob("$root/ldap/js/*.js") as $file) {
@@ -382,12 +380,9 @@ namespace {
     DomainPageDb::$broken = false;
     SchemaReconciler::$orphans = 'refused';
     $check('the step of the foreign key reports an error', 'refused' === $steps[37]());
-    // tests/ldap-derived-domain.test.php runs the last step.
-    $check('the last step', 38 === array_key_last($steps));
     $key = 'FOG_PLUGIN_LDAP_KERBEROS_REDIRECT';
     (new LDAPManager())->seedSettings();
     $check('a setting is seeded', '0' === (SettingManager::$rows[$key]['value'] ?? null));
-    $check('no setting hides the list of domains', !isset(SettingManager::$rows['FOG_PLUGIN_LDAP_LOGIN_LIST']));
     // The uninstall removes the settings of this category.
     $check('the category of the setting', 'Plugin: LDAP' === SettingManager::$rows[$key]['category']);
     SettingManager::$rows[$key]['value'] = '1';

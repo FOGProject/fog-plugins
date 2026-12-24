@@ -219,7 +219,6 @@ class LDAPRecycleBin extends \FOG\Base\Hook
         }
         LDAPIdentity::drop($go);
         LDAPPastLink::drop($done);
-        LDAPIdentity::assertDomainsLetIn($domains);
     }
     /**
      * Whether a past link of this domain decides who gets an account.

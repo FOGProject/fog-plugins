@@ -64,7 +64,8 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         ]);
     }
     /**
-     * Adds the stored domains.
+     * Adds the domains. While one is missing and cannot be set, there is no
+     * list, and people sign in as without domains.
      *
      * Everybody who can open the sign-in page sees them.
      *
@@ -75,9 +76,9 @@ class AddLDAPLoginList extends \FOG\Base\Hook
     public function loginDomains($arguments)
     {
         try {
-            $domains = LDAP::domains();
+            $domains = LDAP::listedDomains();
         } catch (\Exception $e) {
-            error_log('FOG LDAP: no list of domains for the Directory sign-in page: ' . $e->getMessage());
+            error_log('FOG LDAP: no list of domains for the Directory sign-in page: ' . ($e instanceof \PDOException ? 'database error' : $e->getMessage()));
             return;
         }
         foreach ($domains as $domain) {

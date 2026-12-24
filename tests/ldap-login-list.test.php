@@ -1,12 +1,11 @@
 <?php
 /**
- * The domains that the sign-in form gets from the LDAP plugin.
+ * The domains that the Directory sign-in page gets from the LDAP plugin.
  *
- *   - the only server with its domain gives a list already, and so do two
- *     domains. One domain beside a server without one gives none;
- *   - no setting hides the list;
- *   - a database that does not answer gives no list and one log line, and the
- *     form does not fail;
+ *   - one server gives a list already;
+ *   - the page sets each missing domain. While one cannot be set there is no
+ *     list, so nobody has to choose from a list that lacks their server;
+ *   - an error gives no list and one log line, and the page does not fail;
  *   - the list names domains only, and no server.
  *
  * tests/ldap-domains.test.php has the sign-in with a chosen domain.
@@ -14,6 +13,7 @@
  * Usage: php tests/ldap-login-list.test.php
  * Exit status 0 = pass, 1 = fail.
  */
+define('FOG_STUB_LIST', true);
 require __DIR__ . '/stubs/ldap-sign-in.php';
 require dirname(__DIR__) . '/ldap/src/Util/LDAPKerberos.php';
 require dirname(__DIR__) . '/ldap/src/Hooks/AddLDAPLoginList.php';
@@ -43,11 +43,14 @@ $check('FOG Settings shows the on/off setting as a switch', [
 $check('with one listener', 1 === count($listeners['LOGIN_PAGE_DOMAINS']));
 
 // What the form gets, as core asks for it.
-$list = static function (array $dcs, array $before = [], array $settings = []) {
+$list = static function (array $dcs, array $before = []) {
     $GLOBALS['servers'] = $dcs;
-    $GLOBALS['settings'] = $settings;
     $GLOBALS['errorLog'] = [];
     newRequest();
+    // A new request does not have the lock.
+    $held = new ReflectionProperty('FOG\Plugins\LDAP\Util\LDAPDatabase', '_held');
+    $held->setAccessible(true);
+    $held->setValue(null, false);
     $domains = $before;
     foreach ($GLOBALS['listeners']['LOGIN_PAGE_DOMAINS'] as $listener) {
         $listener(['event' => 'LOGIN_PAGE_DOMAINS', 'domains' => &$domains]);
@@ -58,16 +61,31 @@ $two = [1 => $dc(1, 'example1', []), 2 => $dc(2, 'example2', [])];
 $both = ['example1', 'example2'];
 
 $check('two domains', $both === $list($two));
-$check('a server without a domain is not in the list', $both === $list($two + [3 => $dc(3, null, [])]));
+$stored = static function () {
+    return array_map(static function ($one) {
+        return $one['row']['domain'];
+    }, $GLOBALS['servers']);
+};
+$blank = $dc(3, null, [], ['searchDN' => 'dc=example3']);
+$check('a missing domain is set', array_merge($both, ['example3']) === $list($two + [3 => $blank]) && [1 => 'example1', 2 => 'example2', 3 => 'example3'] === $stored());
 $check('what another plugin gave stays', ['other', 'example1', 'example2'] === $list($two, ['other']));
 $check('no server', [] === $list([]));
-$check('no domain', [] === $list([1 => $dc(1, null, []), 2 => $dc(2, null, [])]));
-$check('one domain and two servers', ['example1'] === $list([1 => $two[1], 2 => $dc(2, null, [])]));
+$check('no domain yet: both are set', ['example3', 'x.example3'] === $list([1 => $blank, 2 => $dc(2, null, [], ['searchDN' => 'ou=x,dc=example3'])]));
+$check('one server without a domain', ['example3'] === $list([1 => $blank]));
 $check('one server', ['example1'] === $list([1 => $two[1]]));
 $check('the stored domain, and not the one of the search base', ['example1'] === $list([1 => $dc(1, 'example1', [], ['searchDN' => 'dc=other,dc=com'])]));
 $check('nothing in the log', [] === $errorLog);
 
-$check('the setting of an unreleased version hides nothing', $both === $list($two, [], ['FOG_PLUGIN_LDAP_LOGIN_LIST' => '0']));
+// Another request has the lock, or the database refuses the domains.
+foreach (['onLock' => static function () {
+    throw new Exception('Another change runs', 409);
+}, 'updateFails' => true] as $cause => $value) {
+    $GLOBALS[$cause] = $value;
+    $check("$cause: no list, and nothing is set", ['other'] === $list([1 => $two[1], 3 => $blank], ['other']) && [1 => 'example1', 3 => null] === $stored());
+    $check("$cause: one log line", 1 === count($errorLog) && false !== strpos($errorLog[0], 'no list of domains'));
+    $GLOBALS[$cause] = null;
+    $check("$cause: the next page has the list", ['example1', 'example3'] === $list([1 => $two[1], 3 => $blank]));
+}
 
 $noDomains = true;
 $check('before the step that adds the column', [] === $list($two) && [] === $errorLog);

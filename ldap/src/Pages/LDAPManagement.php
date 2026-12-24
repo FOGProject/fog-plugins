@@ -251,8 +251,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 return [];
             }
             $text = (string)$this->obj->get('domain');
-            if ('' === $text && (LDAP::hasSignInList() || ((int)$this->obj->get('id') < 1 && count(LDAP::domains()) > 1))) {
+            if ('' === $text && (int)$this->obj->get('id') < 1 && LDAP::setsNewDomain()) {
                 $text = _('FOG sets the domain from the search base when you save.');
+            } elseif ('' === $text && LDAP::hasSignInList()) {
+                $text = _('None yet. FOG sets it when somebody opens the sign-in page.');
             } elseif ('' === $text) {
                 $text = _('None yet.') . (LDAP::canSetDomains()
                     ? ' ' . _('"Set the domains" on the list of LDAP servers sets it.')
@@ -284,9 +286,11 @@ class LDAPManagement extends \FOG\Base\FOGPage
             // The page works without the button.
             return;
         }
-        echo '<div class="alert alert-warning">'
+        echo '<div class="alert alert-warning" id="ldap-domains">'
             . \Initiator::e(_('FOG can set the missing domains from the search base of each LDAP server.'))
-            . '<ul class="mt-2 mb-2"><li>' . \Initiator::e(_('FOG cannot remove the domains again.')) . '</li></ul>'
+            . '<ul class="mt-2 mb-2"><li>'
+            . \Initiator::e(_('People can then also sign in with their name and a domain, for example kim@example.com.'))
+            . '</li><li>' . \Initiator::e(_('FOG cannot remove the domains again.')) . '</li></ul>'
             . '<div class="clearfix">'
             . self::makeButton('ldap-set-domains', _('Set the domains'), 'btn btn-primary float-end', 'type="button"')
             . '</div></div>';
@@ -371,9 +375,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
     {
         // As core: an AJAX request gets JSON, and it can want no HTML at all.
         if (!self::$ajax && false !== self::$showhtml) {
-            echo '<div id="ldap-domains">';
             self::_showSetDomains();
-            echo '</div>';
         }
         parent::index(...$args);
     }
@@ -789,7 +791,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'searchDN',
                 $searchDN,
                 true
-            ),
+            )
+        ] + $this->_domainField($labelClass) + [
             self::makeLabel(
                 $labelClass,
                 'grpSearchDN',
@@ -1001,7 +1004,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 $rules['displayNameAttr']
             )
-        ] + $this->_domainField($labelClass);
+        ];
     }
     /**
      * Create new ldap
@@ -1496,7 +1499,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'searchDN',
                 $searchDN,
                 true
-            ),
+            )
+        ] + $this->_domainField($labelClass) + [
             self::makeLabel(
                 $labelClass,
                 'grpSearchDN',
@@ -1708,7 +1712,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 $rules['displayNameAttr']
             )
-        ] + $this->_domainField($labelClass);
+        ];
 
         $buttons = self::makeButton(
             'general-send',

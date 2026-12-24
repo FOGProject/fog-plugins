@@ -484,17 +484,14 @@ namespace {
             return $text;
         }
     }
-    defined('FOG_STUB_PATTERN') || define('FOG_STUB_PATTERN', '/./');
+    defined('FOG_STUB_PATTERN') || define('FOG_STUB_PATTERN', '/(?=^.{3,50}$)^(?!.*[_\s\-\.]{2,})[\w0-9][\w0-9\s\-\.@]*[\w0-9]$/i');
     // One process holds one core, so the old one runs in a child.
     $old = 'old-core' === ($argv[1] ?? '');
 
     /** The users table and core's User on top of it. */
     class TableUser
     {
-        /**
-         * Core's own pattern refuses a typed name that is not ASCII. A test
-         * that wants it defines FOG_STUB_PATTERN first.
-         */
+        /** Core's own pattern. A test can define FOG_STUB_PATTERN first. */
         const PATTERN = FOG_STUB_PATTERN;
         public static $rows = [];
         protected $data = [];
@@ -608,7 +605,7 @@ namespace {
     class_alias('TableToken', 'FOG\Items\APIToken');
     class_alias('TableClient', 'FOG\Items\OAuthClient');
     class_alias('TableCredential', 'FOG\Items\UserAuth');
-    /** FOG 1.9: the sign-in form has the list. For a test that defines FOG_STUB_LIST. */
+    /** FOG 1.9: the Directory sign-in page has the list. For a test that defines FOG_STUB_LIST. */
     class TableListUser extends TableNewUser
     {
         const SIGN_IN_LOCAL = ':local';
@@ -860,17 +857,6 @@ namespace {
                 foreach ($new as $id => $domain) {
                     $GLOBALS['servers'][$id]['row']['domain'] = $domain;
                 }
-            } elseif (0 === strpos($sql, 'SELECT COUNT(*) AS `n` FROM `users`')) {
-                $not = array_column(self::$links, 'user');
-                if (false !== strpos($sql, 'NOT IN (SELECT `plUserID` FROM `ldapPastLink`')) {
-                    $all = false === strpos($sql, 'WHERE `plDomain` IS NOT NULL)');
-                    $not = array_merge($not, array_column(array_filter(self::$pasts, static function ($row) use ($all) {
-                        return $all || null !== $row['domain'];
-                    }), 'user'));
-                }
-                $this->_rows = [['n' => count(array_filter(TableUser::$rows, static function ($row) use ($bind, $not) {
-                    return $bind['source'] === $row['authsource'] && !in_array($row['id'], $not, true);
-                }))]];
             } elseif (false !== strpos($sql, 'information_schema')) {
                 $this->_rows = [['n' => empty($GLOBALS['noTable']) ? 1 : 0]];
             } elseif (false !== strpos($sql, 'FOR UPDATE')) {
@@ -880,7 +866,7 @@ namespace {
                 }
             } elseif (false !== strpos($sql, 'ldapGroupRoleAssoc')) {
                 $GLOBALS['granted'][] = $bind['server'];
-                $this->_rows = $GLOBALS['roleRows'] ?? [];
+                $this->_rows = $GLOBALS['roleRowsOf'][$bind['server']] ?? $GLOBALS['roleRows'] ?? [];
             } elseif (0 === strpos($sql, 'SELECT `lgName` FROM `LDAPGroups`')) {
                 // true for each server, or a list of server ids.
                 $broken = $GLOBALS['noMapping'] ?? false;

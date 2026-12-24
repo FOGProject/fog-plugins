@@ -103,15 +103,12 @@ class LDAPIdentity extends \FOG\Base\FOGController
      *
      * @param int   $userId      the FOG account, or 0
      * @param array $externalIds the external IDs
-     * @param int   $serverId    with a domain: an ID counts at this server
-     *                           only, because another directory can give the
-     *                           same one to another person. 0 for each server
      *
      * @throws \Exception when the database cannot answer
      * @return array rows of id, server, external and user. user is 0 when the
      *               account no longer exists
      */
-    public static function related($userId, array $externalIds, $serverId = 0)
+    public static function related($userId, array $externalIds)
     {
         if (!self::isInstalled()) {
             return [];
@@ -130,7 +127,7 @@ class LDAPIdentity extends \FOG\Base\FOGController
             . ('' === $in ? '' : ' OR `liExternalID` IN (' . substr($in, 1) . ')'),
             $binds
         );
-        $links = array_map(
+        return array_map(
             static function ($row) {
                 return [
                     'id' => (int)$row['id'],
@@ -141,13 +138,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
             },
             $rows
         );
-        return $serverId < 1 ? $links : array_values(array_filter(
-            $links,
-            static function ($link) use ($userId, $serverId) {
-                return $link['server'] === (int)$serverId
-                    || ($userId > 0 && $link['user'] === (int)$userId);
-            }
-        ));
     }
     /**
      * The kind of an external ID: a key of LDAP::ID_ATTRIBUTES.
@@ -406,59 +396,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
             // Core deletes these links next, and asks about each of them.
             self::$_judged += $lose;
         }
-    }
-    /**
-     * Refuses domains that would lock out every administrator, or the person
-     * who stores them. Call it under the administrator lock.
-     *
-     * With two or more domains only a local account, or a link to a server
-     * that has one, lets a person sign in for sure.
-     *
-     * @param array $domains the domains after the save, by server id
-     *
-     * @throws \Exception code 409
-     * @return void
-     */
-    public static function assertDomainsLetIn(array $domains)
-    {
-        // With the Directory sign-in page a domain shuts out nobody.
-        if (LDAP::hasSignInList() || count($domains) < 2) {
-            return;
-        }
-        $rows = LDAPDatabase::readRows(
-            'SELECT `liServerID` AS `server`, `liUserID` AS `user` FROM `ldapIdentity`',
-            []
-        );
-        $out = array_values(array_diff(self::_ldapAccounts(), self::_usersLetIn($rows, $domains)));
-        if (self::$FOGUser && in_array((int)self::$FOGUser->get('id'), array_map('intval', $out), true)) {
-            throw new \Exception(
-                _('With this change you could not sign in to FOG any more, because two or more LDAP servers would have a domain. Sign out and in again, so that FOG links your account to your LDAP server. Then use "Set the domains" on the list of LDAP servers. If FOG still refuses, use a local administrator account.'),
-                409
-            );
-        }
-        if (!self::_adminRemains($out)) {
-            throw new \Exception(
-                _('With this change no administrator could sign in to FOG any more, because two or more LDAP servers would have a domain. First create a local administrator, or let an administrator of LDAP sign in once, so that FOG links that account to its LDAP server.'),
-                409
-            );
-        }
-    }
-    /**
-     * The accounts that a link lets in.
-     *
-     * @param array $links   rows of server and user
-     * @param array $domains the domains, by server
-     *
-     * @return array ids
-     */
-    private static function _usersLetIn(array $links, array $domains)
-    {
-        return array_column(count($domains) < 2 ? $links : array_filter(
-            $links,
-            static function ($link) use ($domains) {
-                return isset($domains[$link['server']]);
-            }
-        ), 'user');
     }
     /**
      * The accounts that LDAP owns.

@@ -6,16 +6,16 @@
  * stand-ins of tests/stubs/ldap-sign-in.php, on the current core and on FOG
  * 1.6:
  *
- *   - the password goes to the server of the domain, and to no other one;
- *   - a name that says no domain goes to the server of its link, or to every
- *     server, as without domains;
- *   - nobody gets the account of another person: a link and an ID count for
- *     their own server only, and an old account without a link needs a proof;
+ *   - the server of the domain is asked first, and when it refuses, no other
+ *     one gets the password;
+ *   - when it accepts, the account is the one of a sign-in without domains;
+ *   - a person whose name another one has gets an account of their own;
  *   - Kerberos asks the one server with a domain that accepts the realm, or
  *     every server that does;
- *   - with no domain, or one, a sign-in works as before;
- *   - domains that would lock out every administrator, or the person who
- *     stores them, are refused.
+ *   - with no domain, or one, a sign-in works as before.
+ *
+ * tests/ldap-domains-differential.test.php compares the same with random
+ * servers, people and accounts.
  *
  * Usage: php tests/ldap-domains.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -36,15 +36,12 @@ namespace FOG\Plugins\LDAP\Util {
 }
 
 namespace {
-    // Core's own pattern for a username.
-    define('FOG_STUB_PATTERN', '/(?=^.{3,50}$)^(?!.*[_\s\-\.]{2,})[\w0-9][\w0-9\s\-\.@]*[\w0-9]$/i');
     require __DIR__ . '/stubs/ldap-sign-in.php';
     require dirname(__DIR__) . '/ldap/src/Util/LDAPKerberos.php';
 
     use FOG\Audit\Audit;
     use FOG\Plugins\LDAP\Hooks\LDAPPluginHook;
     use FOG\Plugins\LDAP\Items\LDAP;
-    use FOG\Plugins\LDAP\Items\LDAPIdentity;
     use FOG\Plugins\LDAP\Util\LDAPKerberos;
 
     $fails = 0;
@@ -99,7 +96,7 @@ namespace {
     $signIn = static function ($name, $chosen = '') {
         $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = Audit::$rows = $GLOBALS['calls'] = $GLOBALS['searched'] = [];
         $user = $authenticated = null;
-        // The sign-in form hands the chosen domain over. FOG 1.8 has none.
+        // The Directory sign-in page hands the chosen domain over. FOG 1.8 has none.
         (new LDAPPluginHook())->checkAddUser(
             ['username' => $name, 'password' => 'secret', 'user' => &$user, 'authenticated' => &$authenticated]
             + ('' === $chosen ? [] : ['domain' => $chosen])
@@ -190,24 +187,29 @@ namespace {
      */
     $given($pair);
     $check('kim@example2 signs in', 'kim' === $signIn('kim@example2'));
-    $check('kim@example2: server 1 gets nothing', ['dc2'] === $asked() && ['dc2'] === $told());
+    $check('kim@example2: server 1 is asked after it, and has no such name', ['dc2', 'dc1'] === $asked() && ['dc2'] === $told());
     $check('kim@example2: the link is for server 2', [[2, $two, 10]] === $links());
-    $check('the domain has no case', 'kim' === $signIn('kim@EXAMPLE2') && ['dc2'] === $asked());
-    $check('kim signs in with the bare name now, at server 2 only', 'kim' === $signIn('kim') && ['dc2'] === $asked());
+    $check('the domain has no case', 'kim' === $signIn('kim@EXAMPLE2') && ['dc2'] === $told());
+    $check('kim signs in with the bare name now, at server 2 first', 'kim' === $signIn('kim') && ['dc2', 'dc1'] === $told());
+    foreach (['kim' => 'example2', 'kim@example2' => ''] as $typed => $chosen) {
+        $given($pair);
+        $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
+        $check("$typed: server 2 refuses, so server 1 gets nothing", 'refused' === $signIn($typed, $chosen) && ['dc2'] === $asked() && [] === TableUser::$rows);
+    }
     $given($pair);
-    $check('a chosen domain', 'kim' === $signIn('kim', 'example2') && ['dc2'] === $asked());
-    $check('a chosen domain that is typed too', 'kim' === $signIn('kim@example2', 'Example2') && ['dc2'] === $asked());
+    $check('a chosen domain', 'kim' === $signIn('kim', 'example2') && ['dc2', 'dc1'] === $told());
+    $check('a chosen domain that is typed too', 'kim' === $signIn('kim@example2', 'Example2') && 'dc2' === $told()[0]);
     $given([1 => $dc(1, 'example1', ['kim@example2' => $one]), 2 => $pair[2]]);
     $check(
         'a chosen domain wins, and the rest of the name is literal',
-        'kim@example2' === $signIn('kim@example2', 'example1') && ['dc1'] === $asked()
+        'kim@example2' === $signIn('kim@example2', 'example1') && ['dc1'] === $told()
     );
-    // The list on the sign-in form shows from one domain on.
+    // The list on the Directory sign-in page shows from one domain on.
     $single = [1 => $dc(1, 'example1', ['kim' => $one])];
     foreach (['the only server' => $single, 'the only server with a domain' => $single + [2 => $dc(2, null, ['kim' => $two])]] as $label => $dcs) {
         $given($dcs, ['kim' => 'ldap'], [1, $one, 3]);
-        $check("a chosen domain, $label", 'kim' === $signIn('kim', 'example1') && ['dc1'] === $told());
-        $check("a chosen domain that is typed too, $label", 'kim' === $signIn('kim@example1', 'example1') && ['dc1'] === $told());
+        $check("a chosen domain, $label", 'kim' === $signIn('kim', 'example1') && 'dc1' === $told()[0]);
+        $check("a chosen domain that is typed too, $label", 'kim' === $signIn('kim@example1', 'example1') && 'dc1' === $told()[0]);
     }
     $given($single);
     $check('a chosen domain, the only server, a new account', 'kim' === $signIn('kim', 'example1') && [[1, $one, 10]] === $links());
@@ -227,8 +229,7 @@ namespace {
         $dcs[2]['passwords'] = ['cn=svc' => 'svc'];
         $given($dcs, ['kim' => '']);
         $check("$label, a local kim and a password that is wrong", 'refused' === $signIn('kim', 'example2'));
-        // With one domain, the local kim is reason enough to ask nobody.
-        $check("$label, a local kim: who is asked", (isset($dcs[1]) ? ['dc2'] : []) === $asked());
+        $check("$label, a local kim: who is asked", ['dc2'] === $asked());
     }
     // "This FOG server": 'local' is a call that left user and authenticated alone.
     foreach (['two domains' => $pair, 'one domain' => [2 => $pair[2]], 'no domain' => [1 => $dc(1, null, ['kim' => $one])]] as $label => $dcs) {
@@ -241,15 +242,15 @@ namespace {
     }
 
     $given($pair, ['kim' => 'ldap'], [1, $one, 3]);
-    $check('a bare name with one link asks that server', 'kim' === $signIn('kim') && ['dc1'] === $asked());
+    $check('a bare name with one link asks that server first', 'kim' === $signIn('kim') && ['dc1', 'dc2'] === $told());
     $servers[1]['names']['KIM'] = $servers[1]['names']['kim'];
-    $check('in another case too','kim' === $signIn('KIM') && ['dc1'] === $asked());
+    $check('in another case too', 'KIM' === $signIn('KIM') && ['dc1'] === $told());
     // [the accounts and links, the result, who is asked, the links after it]
     foreach (
         [
             'no account' => [[[]], 'kim', ['dc1', 'dc2', 'dc3'], [[1, $one, 10], [2, $two, 10], [3, $three, 10]]],
-            'an account that is linked to both' => [[['kim' => 'ldap'], [1, $one, 3], [2, $two, 3]], 'kim', ['dc1', 'dc2'], [[1, $one, 3], [2, $two, 3]]],
-            'an account that is linked to a server without a domain' => [[['kim' => 'ldap'], [3, $three, 3]], 'kim', ['dc3'], [[3, $three, 3]]],
+            'an account that is linked to both' => [[['kim' => 'ldap'], [1, $one, 3], [2, $two, 3]], 'kim', ['dc1', 'dc2', 'dc3'], [[1, $one, 3], [2, $two, 3], [3, $three, 3]]],
+            'an account that is linked to a server without a domain' => [[['kim' => 'ldap'], [3, $three, 3]], 'kim', ['dc1', 'dc2', 'dc3'], [[1, $one, 3], [2, $two, 3], [3, $three, 3]]],
             'an account whose name has an accent' => [[["k\u{E9}m" => 'ldap'], [1, $one, 3]], 'refused', ['dc1', 'dc2', 'dc3'], [[1, $one, 3]]]
         ] as $label => list($have, $wanted, $who, $after)
     ) {
@@ -261,17 +262,16 @@ namespace {
         $check("a bare name and $label: the links: " . json_encode($links()), $after === $links());
     }
     $given([1 => $dc(1, 'example1', ['kim' => $three]), 2 => $pair[2]], ['kim' => 'ldap'], [1, $one, 3]);
-    $rows = [TableUser::$rows, $links()];
     $check(
-        'a bare name whose server now has another person: refused',
-        'refused' === $signIn('kim') && $rows === [TableUser::$rows, $links()] && $log('another person')
+        'a bare name whose server now has another person: an own account',
+        'kim@example1' === $signIn('kim') && [[1, $one, 3], [1, $three, 11]] === $links()
     );
     $given([1 => $dc(1, 'example1', ['kim' => '']), 2 => $pair[2]], ['kim' => 'ldap'], [1, $one, 3]);
     $check('a bare name whose server gives no ID now: refused', 'refused' === $signIn('kim'));
 
     foreach (
         [
-            '', '@example1', 'kim@', 'kim@@example1', "k\u{ED}m@example1", 'k@example1', 'kim--x@example1', "kim\0@example1",
+            '', '@example1', 'kim@', "k\u{ED}m@example1", 'kim--x@example1', "kim\0@example1",
             str_repeat('k', 42) . '@example1', str_repeat('k', 51)
         ] as $typed
     ) {
@@ -279,12 +279,61 @@ namespace {
         $rows = strlen($typed);
         $check("a name that FOG refuses ($typed, $rows bytes)", 'refused' === $signIn($typed) && [] === $asked() && [] === TableUser::$rows);
     }
+    // FOG has no account with a name of two characters.
+    foreach (['uid' => 'jd', 'mail' => 'jd@example1'] as $attribute => $known) {
+        $given([1 => $dc(1, 'example1', [$known => $one], ['userNamAttr' => $attribute]), 2 => $pair[2]]);
+        $check("two characters and the domain, $attribute", 'jd@example1' === $signIn('jd@example1') && 'jd@example1' === $signIn('jd@example1') && [[1, $one, 10]] === $links());
+    }
+    $given([1 => $dc(1, 'example1', ['jd' => '']), 2 => $pair[2]]);
+    $check('two characters and the domain, no ID: refused', 'refused' === $signIn('jd@example1') && [] === TableUser::$rows && $log('not a valid FOG username'));
     $long = str_repeat('k', 41);
     $given([1 => $dc(1, 'example1', [$long => $one]), 2 => $pair[2]]);
     $check('50 characters are enough', $long === $signIn($long . '@example1'));
     $given([1 => $dc(1, 'example1', ['kim@x' => $one]), 2 => $pair[2]]);
-    $check('two @: the last one has the domain', 'kim@x' === $signIn('kim@x@example1') && ['dc1'] === $asked());
+    $check('two @: the last one has the domain', 'kim@x' === $signIn('kim@x@example1') && ['dc1'] === $told());
     $check('no domain after the last @: every server is asked for that name', 'refused' === $signIn('kim@example1@x') && ['dc1', 'dc2'] === $asked());
+
+    /*
+     * The names that a server is asked for.
+     */
+    $bound = static function ($number) {
+        $dns = [];
+        foreach ($GLOBALS['calls'] as $call) {
+            if ("dc$number" === $call[0] && 'bind' === $call[1] && 0 === strpos($call[2][0] ?? '', 'uid=')) {
+                $dns[] = strstr($call[2][0], ',', true);
+            }
+        }
+        return array_values(array_unique($dns));
+    };
+    // Without a bind account the server does not say which name it has.
+    $noBind = static function (array $people) use ($dc) {
+        return ['anonymous' => 50] + $dc(1, 'example1', $people, ['bindDN' => '', 'bindPwd' => '']);
+    };
+    $alone = [1 => $noBind(['kim' => $one])];
+    $given($alone);
+    $check('no bind account: the short name is first', 'kim' === $signIn('kim@example1') && ['uid=kim'] === $bound(1));
+    $given([1 => $noBind(['kim@example1' => $one])]);
+    $check('and then the whole name', 'refused' !== $signIn('kim@example1') && ['uid=kim', 'uid=kim@example1'] === $bound(1));
+    $check('an account with the whole name: that is first', 'refused' !== $signIn('kim@example1') && 'uid=kim@example1' === $bound(1)[0]);
+    $given($alone, ['kim@example1' => 'ldap']);
+    $signIn('kim@example1');
+    $check('also without a link', 'uid=kim@example1' === $bound(1)[0]);
+    $given($alone);
+    $servers[1]['row']['useGroupMatch'] = '1';
+    $check('the password is right, but there is no group: no second name', 'refused' === $signIn('kim@example1') && ['uid=kim'] === $bound(1));
+    $given($alone);
+    $servers[1]['passwords'] = [];
+    // The server is busy, which says nothing about the name.
+    $servers[1]['bindCodes'] = array_fill_keys(['uid=kim,dc=x', 'kim@x', 'x\\kim'], 51);
+    $check('the server gives no answer: no second name', 'refused' === $signIn('kim@example1') && ['uid=kim'] === $bound(1));
+
+    // A linked server is asked for the typed name, and then for the other one.
+    $given([1 => $dc(1, 'example1', ['kim' => $one]), 2 => $dc(2, 'example2', ['kim' => $one])], ['kim' => 'ldap'], [1, $one, 3], [2, $one, 3]);
+    $check('a linked copy knows the short name', 'kim' === $signIn('kim@example1') && ['dc1', 'dc2'] === $told());
+    $given([1 => $dc(1, 'example1', ['kim@example2' => $one]), 2 => $pair[2]], ['kim' => 'ldap'], [1, $one, 3], [2, $two, 3]);
+    $check('a linked server knows the typed name', 'refused' !== $signIn('kim@example2') && ['dc2', 'dc1'] === $told());
+    $given([1 => $dc(1, 'example1', ['kim@example2' => $one, 'kim' => $three]), 2 => $pair[2]], ['kim' => 'ldap'], [1, $one, 3], [2, $two, 3]);
+    $check('and then it is not asked for the other one', 'kim' === $signIn('kim@example2') && ['uid=kim@example2'] === $bound(1) && 1 === count(TableUser::$rows));
 
     // Servers without a domain.
     $three3 = $pair + [3 => $dc(3, null, ['kim' => $three, 'lee' => $three], ['name' => 'old one'])];
@@ -314,17 +363,17 @@ namespace {
 
     $given($pair, ['kim@example1' => '']);
     $check('a local account with that whole name stays local', 'local' === $signIn('kim@example1') && [] === $asked());
-    $check('and a chosen domain means the directory', 'kim' === $signIn('kim@example1', 'example1') && ['dc1'] === $asked());
+    $check('and a chosen domain means the directory', 'kim' === $signIn('kim@example1', 'example1') && ['dc1'] === $told());
     $given($pair, ['kim@example1' => 'oidc']);
     $check('also an account of another provider', 'local' === $signIn('kim@example1') && [] === $asked());
 
     $same = [1 => $dc(1, 'example1', ['kim' => $one]), 2 => $dc(2, 'example2', ['kim' => $one])];
     $given($same);
     $check('one ID at two servers: the first person', 'kim' === $signIn('kim@example1'));
-    $check('one ID at two servers: the second person has an own account', 'kim@example2' === $signIn('kim@example2'));
-    $check('one ID at two servers: two links', [[1, $one, 10], [2, $one, 11]] === $links());
+    $check('one ID at two servers is one person: the same account', 'kim' === $signIn('kim@example2'));
+    $check('one ID at two servers: two links', [[1, $one, 10], [2, $one, 10]] === $links());
     $given([1 => $same[1], 2 => $dc(2, 'example2', ['lee' => $one])], ['kim' => 'ldap'], [1, $one, 3]);
-    $check('one ID and another name: a new account', 'lee' === $signIn('lee@example2') && 3 === $links()[0][2]);
+    $check('one ID and another name: the same account', 'kim' === $signIn('lee@example2') && [[1, $one, 3], [2, $one, 3]] === $links());
     $given($same, ['kim' => 'ldap'], [1, $one, 3], [2, $one, 3]);
     $check(
         'a person who is linked to both keeps one account',
@@ -337,15 +386,17 @@ namespace {
     $given($none, ['kim' => 'ldap']);
     $check('an account without a link, and nobody else has the name', 'kim' === $signIn('kim@example1') && [[1, $one, 3]] === $links());
     $check('the other server did not get the password', ['dc1'] === $told());
+    foreach (['the same ID' => $same, 'no kim that the server tells about' => [1 => $pair[1], 2 => $dc(2, 'example2', [], ['bindDN' => '', 'bindPwd' => ''])]] as $label => $dcs) {
+        $given($dcs, ['kim' => 'ldap']);
+        $check("an account without a link, and the other server has $label", 'kim' === $signIn('kim@example1') && [[1, $one, 3]] === $links());
+    }
+    // The name at the server is the whole address, and not the one of kim.
+    $given([1 => $pair[1], 2 => $dc(2, 'example2', ['kim@example2' => $two], ['userNamAttr' => 'mail'])], ['kim' => 'ldap']);
+    $check('an account without a link, and another name at the server', 'kim@example2' === $signIn('kim@example2') && ['kim', 'kim@example2'] === $names());
     foreach (
         [
             'both servers have a kim' => $pair,
-            'both have a kim with the same ID' => $same,
-            'a server without a domain has a kim' => $none + [3 => $dc(3, null, ['kim' => $three])],
-            'the other server does not say it' => [1 => $pair[1], 2 => $dc(2, 'example2', [], ['bindDN' => '', 'bindPwd' => ''])],
-            'the other server has the name with its domain' => [
-                1 => $pair[1], 2 => $dc(2, 'example2', ['kim@example2' => $two], ['userNamAttr' => 'mail'])
-            ]
+            'a server without a domain has a kim' => $none + [3 => $dc(3, null, ['kim' => $three])]
         ] as $label => $dcs
     ) {
         foreach (['kim@example1', 'kim@example2'] as $typed) {
@@ -364,13 +415,13 @@ namespace {
     $servers[1] = $dc(1, 'example1', ['kem' => $one]);
     $check('an account whose name differs by an accent', 'refused' === $signIn('kem@example1') && [] === $links());
     $given([1 => $dc(1, 'example1', ['kim' => $three]), 2 => $pair[2]], ['kim' => 'ldap'], [1, $one, 3]);
-    $check('another entry of the same server has the name', 'refused' === $signIn('kim@example1') && 1 === count($links()));
+    $check('another entry of the same server has the name', 'kim@example1' === $signIn('kim@example1') && [[1, $one, 3], [1, $three, 11]] === $links());
     $given($pair, ['kim' => '', 'kim@example1' => '']);
-    $check('both names are taken', 'refused' === $signIn('kim', 'example1') && 2 === count(TableUser::$rows) && $log('other accounts have'));
+    $check('both names are taken', 'refused' === $signIn('kim', 'example1') && 2 === count(TableUser::$rows) && $log('another account took the name'));
     $given([1 => $dc(1, 'example1', [$long . 'k' => $one]), 2 => $pair[2]], [$long . 'k' => '']);
     $check(
         'the name with the domain has 51 characters',
-        'refused' === $signIn($long . 'k', 'example1') && ['dc1'] === $told() && 1 === count(TableUser::$rows) && $log('not a valid FOG username')
+        'refused' === $signIn($long . 'k', 'example1') && ['dc1'] === $told() && 1 === count(TableUser::$rows) && $log('another account took the name')
     );
 
     // A directory that gives no ID.
@@ -378,7 +429,19 @@ namespace {
     $given($noId);
     $check('no ID, and nobody else has the name', 'kim' === $signIn('kim@example1') && 'kim' === $signIn('kim@example1') && 1 === count(TableUser::$rows));
     $given([2 => $pair[2]] + $noId);
-    $check('no ID, and the other server has a kim', 'refused' === $signIn('kim@example1') && [] === TableUser::$rows);
+    $servers[2]['names']['kim'] = ['uid=kim,dc=y'];
+    $check('no ID, and the other server has another kim', 'refused' === $signIn('kim@example1') && [] === TableUser::$rows);
+    $check('the other server did not get the password', ['dc1'] === $told());
+    $given([2 => $pair[2]] + $noId, ['kim' => 'ldap']);
+    $check('no ID, and that can be the account of the other kim', 'refused' === $signIn('kim@example1') && ['kim'] === $names() && $log("another person's, at server2"));
+    $given([2 => ['codes' => ['kim' => 1]] + $noId[2]] + $noId, ['kim' => 'ldap']);
+    $check('no ID, and the other server does not say it', 'refused' === $signIn('kim@example1') && ['dc1'] === $told());
+    $given([1 => $dc(1, 'example1', ['kim@example1' => ''], ['userNamAttr' => 'mail']), 2 => $dc(2, 'example2', ['kim@example1' => $two])], ['kim@example1' => 'ldap']);
+    $servers[2]['passwords']['uid=kim@example1,dc=x'] = 'other';
+    $check('no ID, and the whole name can be another person too', 'refused' === $signIn('kim', 'example1') && ['kim@example1'] === $names());
+    $given([1 => $noId[1], 2 => $dc(2, 'example2', ['kim' => $two])], ['kim' => 'ldap'], [1, $one, 3]);
+    $servers[2]['passwords']['uid=kim,dc=x'] = 'other';
+    $check('no ID, and the account has a link: refused as with the bare name', 'refused' === $signIn('kim@example1') && 'refused' === $signIn('kim'));
     foreach (['a local account' => [['kim' => '']], 'an account of the other server' => [['kim' => 'ldap'], [2, $two, 3]]] as $label => $have) {
         $given($noId, ...$have);
         $check("no ID, and $label has the name", 'refused' === $signIn('kim@example1') && ['kim'] === $names());
@@ -435,18 +498,18 @@ namespace {
     foreach (['userPrincipalName', 'mail'] as $attribute) {
         $upn = ['userNamAttr' => $attribute];
         $given([1 => $dc(1, 'company.com', ['kim@company.com' => $one], $upn), 2 => $pair[2]]);
-        $check("$attribute: the domain of the server is typed", 'kim' === $signIn('kim@company.com') && ['dc1'] === $asked());
-        $check("$attribute: the bare name after that", 'kim' === $signIn('kim') && ['dc1'] === $asked());
-        $check("$attribute: the bare name and the chosen domain", 'kim' === $signIn('kim', 'company.com') && ['dc1'] === $asked());
+        $check("$attribute: the domain of the server is typed", 'kim' === $signIn('kim@company.com') && ['dc1'] === $told());
+        $check("$attribute: the bare name after that", 'kim' === $signIn('kim') && 'dc1' === $told()[0]);
+        $check("$attribute: the bare name and the chosen domain", 'kim' === $signIn('kim', 'company.com') && 'dc1' === $told()[0]);
         $given([1 => $dc(1, 'example1', ['kim@company.com' => $one], $upn), 2 => $pair[2]]);
         $check("$attribute: company.com is no domain, so every server is asked", 'kim@company.com' === $signIn('kim@company.com') && ['dc1', 'dc2'] === $asked());
         $given([1 => $dc(1, 'example1', ['kim@company.com' => $one], $upn), 2 => $pair[2]]);
-        $check("$attribute: the address and the domain", 'kim@company.com' === $signIn('kim@company.com@example1') && ['dc1'] === $asked());
-        $check("$attribute: the address alone after that", 'kim@company.com' === $signIn('kim@company.com') && ['dc1'] === $asked());
+        $check("$attribute: the address and the domain", 'kim@company.com' === $signIn('kim@company.com@example1') && ['dc1'] === $told());
+        $check("$attribute: the address alone after that", 'kim@company.com' === $signIn('kim@company.com') && ['dc1'] === $told());
         $given([1 => $dc(1, 'company.com', ['k@company.com' => $one], $upn), 2 => $pair[2]]);
-        $check("$attribute: a short name that FOG refuses", 'refused' === $signIn('k@company.com') && [] === $asked());
+        $check("$attribute: a name of one character: the whole address", 'k@company.com' === $signIn('k@company.com') && [[1, $one, 10]] === $links());
         $given([1 => $dc(1, 'company.com', ['kim@company.com' => $one], $upn), 2 => $none[2]], ['kim' => 'ldap']);
-        $check("$attribute: an old account that has only the short name", 'refused' === $signIn('kim@company.com') && [] === $links());
+        $check("$attribute: an old account that has only the short name is not taken", 'kim@company.com' === $signIn('kim@company.com') && [[1, $one, 11]] === $links());
 
         // Before there were domains, the account got the whole address.
         $company = [1 => $dc(1, 'company.com', ['kim@company.com' => $one], $upn), 2 => $none[2]];
@@ -467,7 +530,7 @@ namespace {
             $given($company, $whole);
             $down = ['dc2'];
             $got = $signIn(...$typed);
-            $check("$label, and the other server is down: $got", ($isTyped ? 'local' : 'refused') === $got && [] === $links() && 1 === count($names()));
+            $check("$label, and the other server is down: $got", 'refused' === $got && [] === $links() && 1 === count($names()));
             $down = [];
             $given($company, $whole, [2, $two, 3]);
             $got = $signIn(...$typed);
@@ -482,7 +545,7 @@ namespace {
         $given($company, ['kim@company.com' => '']);
         $check("$attribute: a local account with the whole address", 'kim' === $signIn('kim', 'company.com') && [[1, $one, 11]] === $links());
         $given([1 => $dc(1, 'company.com', ['kem@company.com' => $one], $upn), 2 => $none[2]], ["k\u{E9}m@company.com" => 'ldap']);
-        $check("$attribute: a whole address that differs by an accent", 'kem' === $signIn('kem', 'company.com') && [[1, $one, 11]] === $links());
+        $check("$attribute: a whole address that differs by an accent", 'refused' === $signIn('kem', 'company.com') && [] === $links());
     }
 
     // The same person twice at once, and two persons with one name.
@@ -503,11 +566,11 @@ namespace {
     $GLOBALS['before'] = ['START TRANSACTION' => static function () use ($one) {
         TableDb::link(1, $one, 3);
     }];
-    $check('another person with the same ID claims the account at the same time', 'refused' === $signIn('kim@example2') && [[1, $one, 3]] === $links());
+    $check('the same ID gets the account at the same time', 'kim' === $signIn('kim@example2') && [[1, $one, 3], [2, $one, 3]] === $links());
     $GLOBALS['before'] = [];
 
     /*
-     * The rights come from the server of the domain, and end there only.
+     * The rights end only when no server can have the person.
      */
     $grouped = static function ($number, $domain, $external) use ($dc) {
         return $dc($number, $domain, ['kim' => $external], [
@@ -519,16 +582,17 @@ namespace {
     foreach (
         [
             'the only link' => [true, [1, $one, 3]],
+            'the only link, and server 2 has a kim' => [false, [1, $one, 3]],
             'a link to the other server too' => [false, [1, $one, 3], [2, $two, 3]],
             'a link to the other server only' => [false, [2, $one, 3]],
             'no link' => [false]
         ] as $label => $rows
     ) {
         $ends = array_shift($rows);
-        $given([1 => $grouped(1, 'example1', $one), 2 => $grouped(2, 'example2', $two)], ['kim' => 'ldap'], ...$rows);
+        $given([1 => $grouped(1, 'example1', $one), 2 => $ends ? $dc(2, 'example2', []) : $grouped(2, 'example2', $two)], ['kim' => 'ldap'], ...$rows);
         TableUser::$rows[3] += ['roles' => ['1', '5'], 'usergroups' => [], 'api' => '0'];
         TableDb::$grants = [3 => [['role', '1']]];
-        $check("in no mapped group, $label: refused", 'refused' === $signIn('kim@example1') && ['dc1'] === $asked());
+        $check("in no mapped group, $label: refused", 'refused' === $signIn('kim@example1') && ['dc1'] === $told());
         $check(
             "in no mapped group, $label: the rights " . ($ends ? 'end' : 'stay'),
             ($ends ? ['5'] : ['1', '5']) === TableUser::$rows[3]['roles']
@@ -548,7 +612,7 @@ namespace {
      */
     $corp = 'CORP.EXAMPLE';
     list($got, $have, $made) = $kerberos([1 => ['example1', $corp], 2 => ['example2', 'OTHER']], ['kim' => '']);
-    $check('Kerberos: one domain has the realm', ['dc1'] === $got && ['kim', 'kim@example1'] === $have && 1 === count($made));
+    $check('Kerberos: one domain has the realm', 'dc1' === $got[0] && ['kim', 'kim@example1'] === $have && 1 === count($made));
     list($got, $have, $made) = $kerberos([1 => ['example1', $corp, false], 2 => ['example2', $corp], 3 => ['example3', 'OTHER', false]]);
     $check('Kerberos: two domains have the realm, so both are asked', ['dc1', 'dc2'] === array_slice($got, 0, 2) && ['kim'] === $have && [2] === array_column($made, 0));
     list($got) = $kerberos([1 => ['example1', $corp], 2 => ['example2', $corp]], ['kim' => 'ldap'], [[1, $one, 3]]);
@@ -560,7 +624,7 @@ namespace {
     list(, $have, $made) = $kerberos([1 => ['example1', 'OTHER', false], 2 => ['example2', 'OTHER', false], 3 => [null, $corp]]);
     $check('Kerberos: only a server without a domain has the realm', ['kim'] === $have && [3] === array_column($made, 0));
     list($got, $have) = $kerberos([1 => ['example1', $corp], 2 => ['example2', 'OTHER'], 3 => [null, $corp]]);
-    $check('Kerberos: a server without a domain has it too', ['dc1'] === $got && ['kim'] === $have);
+    $check('Kerberos: a server without a domain has it too', 'dc1' === $got[0] && ['kim'] === $have);
     list($got) = $kerberos([1 => ['example1', $corp], 2 => [null, $corp]]);
     $check('Kerberos: one domain in all is as before', ['dc1', 'dc2'] === $got);
 
@@ -590,51 +654,9 @@ namespace {
     $given($solo);
     $check('one domain, typed: a new account', 'kim' === $signIn('kim@example1') && ['dc1'] === $told() && [[1, $one, 10]] === $links());
     $given([1 => $solo[1], 2 => $dc(2, null, ['kim' => $two])]);
-    $check('one domain, typed: another person at the other server', 'refused' === $signIn('kim@example1') && [] === TableUser::$rows);
+    $check('one domain, typed: another person at the other server', 'kim' === $signIn('kim@example1') && [[1, $one, 10]] === $links());
     $given($solo, ['kim' => '']);
-    $check('one domain, typed: a local account has the name', 'refused' === $signIn('kim@example1') && [] === $told());
-
-    /*
-     * Nobody is locked out by new domains. Account 3 is of LDAP, 4 is local.
-     * tests/ldap-derived-domain.test.php has the saves that ask this.
-     */
-    $people = ['kim' => 'ldap', 'loc' => ''];
-    $first = [1 => $dc(1, 'example1', []), 2 => $dc(2, null, []), 3 => $dc(3, null, [])];
-    $both = [2 => $dc(2, 'example2', [])] + $first;
-    $all = [3 => $dc(3, 'example3', [])] + $both;
-    list($you, $noAdmin) = ['you could not sign in', 'no administrator could sign in'];
-    foreach (
-        [
-            'a local administrator saves' => [$first, [4], 4, [], 2, 'example2', 'example2'],
-            'the only administrator is of LDAP, at a server without a domain' => [$first, [3], 4, [[3, $three, 3]], 2, 'example2', $noAdmin],
-            'the only administrator is of LDAP and has no link' => [$first, [3], 4, [], 2, 'example2', $noAdmin],
-            'the only administrator is of LDAP, at a server with a domain' => [$first, [3], 4, [[1, $one, 3]], 2, 'example2', 'example2'],
-            'the server of the person gets its domain now' => [$first, [3], 3, [[2, $two, 3]], 2, 'example2', 'example2'],
-            'the server of the person has no domain' => [$first, [4], 3, [[3, $three, 3]], 2, 'example2', $you],
-            'the person has no link' => [$first, [4], 3, [], 2, 'example2', $you],
-            'the first domain locks nobody out' => [[1 => $dc(1, null, [])] + $first, [3], 3, [], 1, 'example1', 'example1'],
-            'another domain for the same server' => [$both, [3], 3, [[2, $two, 3]], 2, 'other', 'other'],
-            'the domain of the person goes, and two stay' => [$all, [4], 3, [[2, $two, 3]], 2, '', $you],
-            'the domain of the only administrator goes, and two stay' => [$all, [3], 4, [[2, $two, 3]], 2, '', $noAdmin],
-            'the domain of the person goes, and one stays' => [$both, [3], 3, [[2, $two, 3]], 2, '', null],
-            'nobody is signed in, and no administrator can sign in' => [$first, [3], 0, [], 2, 'example2', $noAdmin]
-        ] as $label => list($dcs, $admins, $saver, $rows, $server, $domain, $wanted)
-    ) {
-        $given($dcs, $people, ...$rows);
-        FOG\Base\FOGBase::$FOGUser = new TableUser($saver);
-        $code = 0;
-        $got = $domain ?: null;
-        try {
-            LDAPIdentity::assertDomainsLetIn(array_filter([$server => $domain] + LDAP::domains(), 'strlen'));
-        } catch (Exception $e) {
-            $got = $e->getMessage();
-            $code = $e->getCode();
-        }
-        $refused = in_array($wanted, [$you, $noAdmin], true);
-        $check("$label: $got", $refused ? false !== strpos((string)$got, $wanted) : $wanted === $got);
-        $check("$label: the code", ($refused ? 409 : 0) === $code);
-    }
-    FOG\Base\FOGBase::$FOGUser = null;
+    $check('one domain, typed: a local account has the name', 'kim@example1' === $signIn('kim@example1') && ['dc1'] === $told());
 
     exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);
     $check('the same on FOG 1.6: ' . implode("\n", $out), 0 === $status);

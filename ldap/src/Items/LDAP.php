@@ -667,8 +667,8 @@ class LDAP extends \FOG\Base\FOGController
             return parent::save();
         }
         $saved = $moved ? parent::save() : $this->_saveWithoutDomain();
-        if ($saved) {
-            $this->_fillDomains(!$row);
+        if ($saved && !$row) {
+            $this->_fillDomains();
         }
         return $saved;
     }
@@ -731,6 +731,21 @@ class LDAP extends \FOG\Base\FOGController
     public static function domains($lock = false)
     {
         return self::_withDomain(self::_domainRows($lock));
+    }
+    /**
+     * The domains for the Directory sign-in page. It sets the missing ones.
+     *
+     * @throws \Exception when it cannot
+     * @return array the domains, or none until every server has one
+     */
+    public static function listedDomains()
+    {
+        if (self::_missingDomains(self::_domainRows())) {
+            self::setDomains();
+        }
+        $rows = self::_domainRows();
+        $domains = self::_withDomain($rows);
+        return count($domains) === count($rows) ? array_values($domains) : [];
     }
     /**
      * Whether "Set the domains" has something to do. Only a FOG without the
@@ -854,25 +869,29 @@ class LDAP extends \FOG\Base\FOGController
         }
     }
     /**
-     * Sets the domains that are missing, after a save. The server is stored
-     * already, so a failure only leaves them for the next save.
+     * Whether a new server gets its domain at once: on a FOG with the
+     * Directory sign-in page, or when two or more servers have one.
      *
-     * A FOG without the Directory sign-in page sets one for a new server only,
-     * when two or more others have one.
-     *
-     * @param bool $isNew whether this server is new
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    public static function setsNewDomain()
+    {
+        return self::keepsAccount() && (self::hasSignInList() || count(self::domains()) > 1);
+    }
+    /**
+     * Sets the domain of a new server, after its save. The server is stored
+     * already, so a failure only leaves it without one.
      *
      * @return void
      */
-    private function _fillDomains($isNew)
+    private function _fillDomains()
     {
         $id = (int)$this->get('id');
         $notes = self::$_domainNotes;
         try {
-            $rows = self::keepsAccount() ? self::_domainRows() : [];
-            $all = self::hasSignInList();
-            if (self::_missingDomains($rows) && ($all || ($isNew && count(self::_withDomain($rows)) > 1))) {
-                self::setDomains($all ? 0 : $id);
+            if (self::setsNewDomain()) {
+                self::setDomains(self::hasSignInList() ? 0 : $id);
                 $this->set('domain', self::domains()[$id] ?? null);
                 self::$_domainNotes = array_merge($notes, self::$_domainNotes);
             }
@@ -904,8 +923,6 @@ class LDAP extends \FOG\Base\FOGController
             $set = self::_missingDomains($rows);
             $set = $only ? array_intersect_key($set, [$only => true]) : $set;
             if ($set) {
-                // For one more server nothing changes for the others.
-                $only || LDAPIdentity::assertDomainsLetIn(self::_withDomain($rows) + $set);
                 self::_storeDomains($set, array_column($rows, 'name', 'id'));
             }
         });
@@ -969,8 +986,7 @@ class LDAP extends \FOG\Base\FOGController
      *
      * @param array $row the stored row of _domainRows()
      *
-     * @throws \Exception when the change would lock out the administrators or
-     *                    the person who saves
+     * @throws \Exception when the database cannot answer
      * @return bool whether the domain changed
      */
     private function _moveDomain(array $row)
@@ -991,7 +1007,6 @@ class LDAP extends \FOG\Base\FOGController
         $row = ['base' => $base, 'name' => (string)$this->get('name')] + $row;
         $domain = self::_freeDomain($row, array_column($others, 'domain'));
         $set = array_filter([$id => $domain], 'strlen');
-        LDAPIdentity::assertDomainsLetIn($set + array_column($others, 'domain', 'id'));
         $this->set('domain', $domain ?: null);
         self::_noteDomains($set, [$id => $row['name']]);
         return true;
@@ -1786,11 +1801,7 @@ class LDAP extends \FOG\Base\FOGController
          * Test the username for funky characters and return
          * immediately if found.
          */
-        $test = preg_match(
-            \FOG\Items\User::PATTERN,
-            $user
-        );
-        if (!$test) {
+        if (!self::_isUsername($user)) {
             return false;
         }
         /**
@@ -2086,6 +2097,21 @@ class LDAP extends \FOG\Base\FOGController
         });
     }
     /**
+     * Whether a server can be asked for a username.
+     *
+     * The name of a FOG account has three or more characters. The username
+     * jd of jd@example.com has two.
+     *
+     * @param string $user the username
+     *
+     * @return bool
+     */
+    private static function _isUsername($user)
+    {
+        return 1 === preg_match(\FOG\Items\User::PATTERN, $user)
+            || 1 === preg_match('/^\w{1,2}$/D', $user);
+    }
+    /**
      * Authenticates the user at the address that _walk() connected to.
      *
      * @param string $method the name of the caller, for the log
@@ -2102,11 +2128,7 @@ class LDAP extends \FOG\Base\FOGController
          * Test the username for funky characters and return
          * immediately if found.
          */
-        $test = preg_match(
-            \FOG\Items\User::PATTERN,
-            $user
-        );
-        if (!$test) {
+        if (!self::_isUsername($user)) {
             return false;
         }
         /**

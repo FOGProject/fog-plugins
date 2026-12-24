@@ -2,44 +2,27 @@
 /**
  * FOG sets the domain of an LDAP server, and nobody types it.
  *
- * Runs the real LDAP, LDAPIdentity and LDAPManager on the stand-ins of
+ * Runs the real LDAP on the stand-ins of
  * tests/stubs/ldap-sign-in.php, as FOG 1.8 and as FOG 1.9, which has the list
- * of domains on the sign-in form:
+ * of domains on the Directory sign-in page:
  *
  *   - the domain comes from the search base, and every server gets another one;
  *   - a domain that a caller sends is ignored;
  *   - a new server is stored whatever happens to its domain, except when the
  *     domains cannot be read;
- *   - on FOG 1.9 the update of the plugin and every save set all missing
- *     domains, and nothing holds one back;
- *   - on FOG 1.8 "Set the domains" sets them, unless that would lock out the
- *     administrators or the person who asks. A new server gets one only when
+ *   - on FOG 1.9 a new server and the sign-in page set all missing domains;
+ *   - on FOG 1.8 "Set the domains" sets them. A new server gets one only when
  *     two or more others have one;
+ *   - no administrator is needed who has a link, because a domain shuts out
+ *     nobody;
  *   - another search base gives another domain only when it names one.
  *
- * tests/ldap-domains.test.php has the guard itself and FOG 1.6, and
- * tests/ldap-domain-page.test.php has the pages.
+ * tests/ldap-domains.test.php has FOG 1.6, tests/ldap-domain-page.test.php has
+ * the pages, and tests/ldap-login-list.test.php has the sign-in page.
  *
  * Usage: php tests/ldap-derived-domain.test.php
  * Exit status 0 = pass, 1 = fail.
  */
-
-namespace FOG\Base {
-    class FOGManagerController
-    {
-        public function createTableSql(...$args)
-        {
-            return '';
-        }
-    }
-}
-
-namespace FOG\Plugins\LDAP\Managers {
-    function error_log($line)
-    {
-        $GLOBALS['errorLog'][] = $line;
-    }
-}
 
 namespace {
     // One process holds one core, so FOG 1.9 runs in a child.
@@ -48,11 +31,9 @@ namespace {
         define('FOG_STUB_LIST', true);
     }
     require __DIR__ . '/stubs/ldap-sign-in.php';
-    require dirname(__DIR__) . '/ldap/src/Managers/LDAPManager.php';
 
     use FOG\Audit\Audit;
     use FOG\Plugins\LDAP\Items\LDAP;
-    use FOG\Plugins\LDAP\Managers\LDAPManager;
 
     $fails = 0;
     $n = 0;
@@ -204,8 +185,8 @@ namespace {
         foreach ([2, 3] as $id) {
             $server = (new LDAP($id))->set('domain', $value)->set('address', 'dc7');
             $why = run([$server, 'save']);
-            $check("server $id changed with the domain $label: $why", [1 => 'a', 2 => 'typed', 3 => $list ? 'c' : null] === $domains() && '' === $why);
-            $check("server $id changed with the domain $label: the object", (2 === $id ? 'typed' : ($list ? 'c' : '')) === $server->get('domain') && 'dc7' === $GLOBALS['servers'][$id]['row']['address']);
+            $check("server $id changed with the domain $label: $why", [1 => 'a', 2 => 'typed', 3 => null] === $domains() && '' === $why);
+            $check("server $id changed with the domain $label: the object", (2 === $id ? 'typed' : '') === (string)$server->get('domain') && 'dc7' === $GLOBALS['servers'][$id]['row']['address']);
         }
     }
     // A user who may change only the name and the description still can.
@@ -213,8 +194,8 @@ namespace {
         $given([1 => ['dc=a', 'typed'], 2 => ['dc=b']]);
         $notFull = true;
         $why = run([(new LDAP($id))->set('name', 'other')->set('description', 'z')->set('domain', 'mine'), 'save']);
-        $check("without full access server $id gets another name: $why", '' === $why && 'other' === $servers[$id]['row']['name'] && [1 => 'typed', 2 => $list ? 'b' : null] === $domains());
-        $check("without full access server $id gets no other base", '' !== run([(new LDAP($id))->set('searchDN', 'dc=z'), 'save']) && [1 => 'typed', 2 => $list ? 'b' : null] === $domains());
+        $check("without full access server $id gets another name: $why", '' === $why && 'other' === $servers[$id]['row']['name'] && [1 => 'typed', 2 => null] === $domains());
+        $check("without full access server $id gets no other base", '' !== run([(new LDAP($id))->set('searchDN', 'dc=z'), 'save']) && [1 => 'typed', 2 => null] === $domains());
     }
     $given([1 => ['dc=a', 'Typed']]);
     $notFull = true;
@@ -258,17 +239,15 @@ namespace {
     $check("beside two domains and a blank server: $why", '' === $why && [1 => 'a', 2 => 'b', 3 => $list ? 'c' : null, 4 => 'd'] === $domains());
     // An edit, by a person who changes neither the base nor the domain.
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b'], 3 => ['dc=c', 'c']]);
-    $check('an edit sets the missing ones on FOG 1.9', '' === run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [1 => 'a', 2 => $list ? 'b' : null, 3 => 'c'] === $domains());
+    $check('an edit sets no missing one', '' === run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [1 => 'a', 2 => null, 3 => 'c'] === $domains());
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
     $why = run([(new LDAP(1))->set('searchDN', 'dc=z'), 'save']);
-    $check('an edit that moves a domain and sets another one says both', '' === $why && [1 => 'z', 2 => $list ? 'b' : null] === $domains()
-        && false !== strpos($notes(), 'server1 (z)') && $list === (false !== strpos($notes(), 'server2 (b)')));
+    $check('an edit that moves a domain says so', '' === $why && [1 => 'z', 2 => null] === $domains() && 'FOG set the domain of these LDAP servers: server1 (z).' === $notes());
 
     /*
-     * Nothing holds a domain back in a save: the administrators need a link
-     * or a name, and both work as before.
+     * Nothing holds a domain back: the administrators need a link or a name,
+     * and both work as before.
      */
-    $noAdmin = 'no administrator could sign in';
     foreach (['no administrator with a link' => 0, 'the person who saves has none' => 3] as $label => $saver) {
         $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b']]);
         $admins = $saver ? [99] : [3];
@@ -278,11 +257,11 @@ namespace {
     }
     $given($two);
     $admins = [3];
-    $check('a save on FOG 1.9 has no guard', '' === $add('dc=c') && ($list ? [1 => 'a', 2 => 'b', 3 => 'c'] : [1 => null, 2 => null, 3 => null]) === $domains());
+    $check('a create beside servers without a domain', '' === $add('dc=c') && ($list ? [1 => 'a', 2 => 'b', 3 => 'c'] : [1 => null, 2 => null, 3 => null]) === $domains());
 
     /*
-     * Two requests at once, and errors. The server is stored, and the next
-     * save sets its domain.
+     * Two requests at once, and errors. The server is stored without its
+     * domain, and the sign-in page or the button sets it.
      */
     $pair = [1 => ['dc=a', 'a'], 2 => ['dc=c', 'c']];
     $late = 'FOG could not set the domain of every LDAP server now.';
@@ -320,8 +299,7 @@ namespace {
         $updateFails = false;
         $servers[1]['row']['domain'] = 'a';
         $held->setValue(null, false);
-        run([(new LDAP(1))->set('address', 'dc7'), 'save']);
-        $check("$label: the next save sets it on FOG 1.9", ($list ? 'b' : null) === $domains()[3]);
+        $check("$label: the next time it works", '' === $set() && 'b' === $domains()[3]);
     }
     $given($pair);
     $domainsFail = true;
@@ -329,7 +307,7 @@ namespace {
     $check('and so does a change', '' !== run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [] === $savedRows);
 
     /*
-     * "Set the domains", the button of FOG 1.8, and the update of FOG 1.9.
+     * "Set the domains", the button of FOG 1.8, and the sign-in page of FOG 1.9.
      */
     $given([1 => ['dc=a'], 2 => ['dc=b', 'typed'], 3 => ['dc=a']]);
     $check('only FOG 1.8 has a button', !$list === LDAP::canSetDomains());
@@ -347,9 +325,7 @@ namespace {
     $given($two);
     $admins = [3];
     $why = $set();
-    $check('no administrator could sign in: refused on FOG 1.8', $list
-        ? '' === $why && [1 => 'a', 2 => 'b'] === $domains()
-        : false !== strpos($why, $noAdmin) && [1 => null, 2 => null] === $domains());
+    $check('no administrator has a link: they are set', '' === $why && [1 => 'a', 2 => 'b'] === $domains());
     $given($two);
     $before = ['UPDATE `LDAPServers`' => static function () use ($dc) {
         $GLOBALS['servers'][3] = $dc(3, 'b', [], ['id' => 3, 'searchDN' => 'dc=b']);
@@ -359,8 +335,7 @@ namespace {
     $onLock = static function () {
         unset($GLOBALS['servers'][2]);
     };
-    $admins = [3];
-    $check('another server is deleted before the lock: one domain locks nobody out', '' === $set() && [1 => 'a'] === $domains());
+    $check('another server is deleted before the lock', '' === $set() && [1 => 'a'] === $domains());
     $given($two);
     $noDomains = true;
     $check('before the step that adds the column', '' === $set() && !LDAP::canSetDomains() && [1 => null, 2 => null] === $domains());
@@ -381,7 +356,7 @@ namespace {
             'a typed domain, the base names the same one' => ['ou=x,dc=a', 'typed', 'ou=y,DC=A', 'typed'],
             'a typed domain, the base names another one' => ['ou=x,dc=a', 'typed', 'dc=c', 'c'],
             'the new domain is taken' => ['ou=x,dc=a', 'a', 'ou=y,dc=b', 'y.b'],
-            'a server without a domain gets one on FOG 1.9' => ['ou=x,dc=a', null, 'dc=c', $list ? 'c' : null]
+            'a server without a domain still has none' => ['ou=x,dc=a', null, 'dc=c', null]
         ] as $label => list($old, $domain, $new, $wanted)
     ) {
         $given([1 => [$old, $domain], 2 => ['dc=b', 'b']]);
@@ -392,34 +367,10 @@ namespace {
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b']]);
     $admins = [3];
     $why = $change(1, 'dc=c');
-    $check('a change of the base that would lock out is refused on FOG 1.8', $list
-        ? '' === $why && [1 => 'c', 2 => 'b'] === $domains()
-        : false !== strpos($why, $noAdmin) && [] === $savedRows && [1 => 'a', 2 => 'b'] === $domains());
-    $check('a change without another domain is not', '' === $change(1, 'ou=z,dc=a') && 'ou=z,dc=a' === $servers[1]['row']['searchDN']);
+    $check('another base while no administrator has a link', '' === $why && [1 => 'c', 2 => 'b'] === $domains());
+    $check('and one more', '' === $change(1, 'ou=z,dc=a') && 'ou=z,dc=a' === $servers[1]['row']['searchDN']);
 
-    /*
-     * The update of the plugin.
-     */
-    $step = static function () {
-        return (new LDAPManager())->schema()[38]();
-    };
-    $given([1 => ['dc=a'], 2 => ['dc=b', 'typed']]);
-    $check('the update sets the domains with the list only', true === $step() && [1 => $list ? 'a' : null, 2 => 'typed'] === $domains() && [] === $errorLog);
-    $given([1 => ['dc=a']]);
-    $check('the update with one server', true === $step() && [1 => $list ? 'a' : null] === $domains());
-    if ($list) {
-        $given($two);
-        $admins = [3];
-        $check('no administrator with a link: the update sets them', true === $step() && [1 => 'a', 2 => 'b'] === $domains());
-        $given($two);
-        $onLock = static function () {
-            throw new Exception('Another change runs', 409);
-        };
-        $check('a busy lock runs the step again later', 'Another change runs' === $step() && [1 => null, 2 => null] === $domains());
-        $given($two);
-        $updateFails = true;
-        $check('an error of the database runs the step again later', is_string($step()) && [1 => null, 2 => null] === $domains());
-    } else {
+    if (!$list) {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' list-core 2>&1', $out, $status);
         $check('the same on FOG 1.9: ' . implode("\n", $out), 0 === $status);
     }

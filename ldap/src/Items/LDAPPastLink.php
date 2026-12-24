@@ -168,8 +168,8 @@ class LDAPPastLink extends \FOG\Base\FOGController
      * link can be removed.
      *
      * @param int  $userId     the FOG account
-     * @param bool $withDomain only those that have a domain. The others count
-     *                         only while two or more servers have one
+     * @param bool $withDomain only those that have a domain. A sign-in reads no
+     *                         others
      *
      * @throws \Exception when the database cannot answer
      * @return array rows of id, name, external, domain and createdTime
