@@ -435,6 +435,86 @@ namespace {
             }
         }
     }
+    // boss is the account of kim, by a past link only. Core gives an account
+    // that is not valid when it cannot read the row.
+    foreach (['0', '1'] as $disabled) {
+        foreach (['example1', ''] as $chosen) {
+            foreach (['* FROM `users` WHERE `uId`', '`uName` FROM `users` WHERE `uId`'] as $read) {
+                $given([1 => $dc(1, 'example1', ['kim' => $one])], ['boss' => 'ldap']);
+                TableUser::$rows[3]['disabled'] = $disabled;
+                TableDb::past(3, $one, 'example1');
+                $unread = '/^SELECT ' . preg_quote($read, '/') . '/';
+                $result = $signIn('kim', $chosen);
+                $unread = null;
+                $check(
+                    "boss is kim's by a past link, disabled $disabled, chosen '$chosen', $read fails: refused",
+                    'refused' === $result && ['boss'] === $names() && 1 === count(TableDb::$pasts) && $log('database error')
+                );
+                // Core refuses the disabled account itself.
+                $check('and the next sign-in gets boss', 'boss' === $signIn('kim', $chosen) && ['boss'] === $names());
+            }
+        }
+    }
+    // Each read fails in turn: never an account that a working database would
+    // not make, and never another account.
+    $tried = 0;
+    foreach (['0', '1'] as $disabled) {
+        foreach (['link' => [[1, $one, 3]], 'link at server 2' => [[2, $two, 3]], 'past link' => [], 'nothing' => []] as $has => $rows) {
+            foreach (['boss', 'kim'] as $name) {
+                foreach ([['kim', 'example1'], ['kim', ''], ['kim@example1', '']] as list($typed, $chosen)) {
+                    foreach ([$one => 'example1', $two => 'example2'] as $external => $domain) {
+                        if ('past link' !== $has && $external === $two) {
+                            continue;
+                        }
+                        $prepare = static function () use ($given, $plain, $name, $rows, $has, $disabled, $external, $domain) {
+                            $given($plain, [$name => 'ldap', 'loc' => ''], ...$rows);
+                            TableUser::$rows[3]['disabled'] = $disabled;
+                            if ('past link' === $has) {
+                                TableDb::past(3, $external, $domain);
+                            }
+                        };
+                        $prepare();
+                        $wanted = $signIn($typed, $chosen);
+                        $most = count($names());
+                        $wrong = [];
+                        for ($at = 0; $at < 200; $at++) {
+                            $prepare();
+                            $failAfter = $at;
+                            $result = $signIn($typed, $chosen);
+                            $isHit = $failAfter < 0;
+                            $failAfter = null;
+                            if (!$isHit) {
+                                break;
+                            }
+                            $tried++;
+                            if (!in_array($result, [$wanted, 'refused', 'local'], true) || count($names()) > ('refused' === $wanted || 'local' === $wanted ? 2 : $most)) {
+                                $wrong[] = "$at: $result";
+                            }
+                        }
+                        $check("$name with $has, disabled $disabled, '$typed' at '$chosen', each read fails in turn: " . implode(', ', $wrong), !$wrong && $at < 200);
+                    }
+                }
+            }
+        }
+    }
+    $check('the reads of core were among them', $tried > 1000);
+    // The fallback role, for a server without group matching.
+    foreach ([false, true] as $isUnread) {
+        $given([1 => $dc(1, 'example1', ['kim' => $one])], ['kim' => 'ldap'], [1, $one, 3]);
+        TableUser::$rows[3]['roles'] = ['1', '5'];
+        TableDb::$grants = [3 => [['role', '1']]];
+        $settings['FOG_PLUGIN_LDAP_NOMATCH_ROLE'] = $isUnread ? '1' : '';
+        $unread = $isUnread ? '/`globalSettings`/' : null;
+        $result = $signIn('kim');
+        $unread = null;
+        $check(
+            $isUnread ? 'FOG cannot read the fallback role: refused, and the role stays' : 'a blank fallback role is no role',
+            $isUnread ? 'refused' === $result && ['1', '5'] === TableUser::$rows[3]['roles'] && [['role', '1']] === TableDb::$grants[3] && $log('fallback role')
+                : 'kim' === $result && ['5'] === TableUser::$rows[3]['roles']
+        );
+    }
+    unset($settings['FOG_PLUGIN_LDAP_NOMATCH_ROLE']);
+    TableDb::$grants = [];
     // Past links to the entry of server 1 itself. Another account has the name
     // in the second round.
     foreach ([[], ['kim' => '']] as $local) {

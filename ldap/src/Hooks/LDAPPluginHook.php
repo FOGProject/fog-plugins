@@ -274,7 +274,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
          *
          * A person who chose a domain does not mean the local account.
          */
-        $tmpUser = self::_byName($user);
+        try {
+            $tmpUser = self::_byName($user);
+        } catch (\Exception $e) {
+            self::_logRefusal($e->getMessage());
+            return null;
+        }
         if ('' === $domain && $tmpUser->isValid() && !self::_isOwned($tmpUser)) {
             $foreign = true;
             return null;
@@ -582,7 +587,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param array           $answers the servers that count
      *
      * @return \FOG\Items\User|null the saved account, or null when the group
-     *                              mappings cannot be read
+     *                              mappings or the fallback role cannot be
+     *                              read
      */
     private static function _syncAccount($tmpUser, array $answers)
     {
@@ -607,9 +613,19 @@ class LDAPPluginHook extends \FOG\Base\Hook
         foreach ($answers as $answer) {
             $LDAP = $answer['server'];
             if (!$LDAP->get('useGroupMatch')) {
-                $nomatch = trim(
-                    (string)self::getSetting('FOG_PLUGIN_LDAP_NOMATCH_ROLE')
-                );
+                try {
+                    // getSetting() gives nothing for a failed read too, and
+                    // that would take the role away.
+                    $rows = LDAPDatabase::readRows(
+                        'SELECT `settingValue` AS `value` FROM `globalSettings` '
+                        . "WHERE `settingKey` = 'FOG_PLUGIN_LDAP_NOMATCH_ROLE'",
+                        []
+                    );
+                } catch (\Exception $e) {
+                    self::_logRefusal('could not read the fallback role: ' . $e->getMessage());
+                    return null;
+                }
+                $nomatch = trim((string)($rows[0]['value'] ?? ''));
                 if ('' !== $nomatch) {
                     $roleIds[] = $nomatch;
                 }
@@ -1037,7 +1053,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         // By the link, because the account can have any name.
         self::_assertEnabled(array_map(static function ($link) {
-            return new \FOG\Items\User($link['user']);
+            return self::_byId($link['user']);
         }, LDAPIdentity::related(0, array_filter($ids, 'strlen'))));
         self::_assertEnabled($pasts + $theirs);
         if ($theirs) {
@@ -1143,7 +1159,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $users = [];
         foreach ('' === $domain ? [] : $ids as $external) {
             foreach (LDAPPastLink::owners($domain, $external) as $userId) {
-                $user = new \FOG\Items\User($userId);
+                $user = self::_byId($userId);
                 if ($user->isValid() && self::_isOwned($user)) {
                     $users[$userId] = $user;
                 }
@@ -1285,7 +1301,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $found = [];
         // A link always has an ID, so nothing is found without one.
         foreach (LDAPPastLink::owners($domain, $external) as $userId) {
-            $user = new \FOG\Items\User($userId);
+            $user = self::_byId($userId);
             if ($user->isValid() && self::_isOwned($user) && !LDAPIdentity::related($userId, [])) {
                 $found[] = $user;
             }
@@ -1300,13 +1316,53 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * @param string $name the name
      *
+     * @throws \Exception when the database cannot answer
      * @return \FOG\Items\User not valid when there is none
      */
     private static function _byName($name)
     {
-        return (new \FOG\Items\User())
-            ->set('name', $name)
-            ->load('name');
+        return self::_loaded('uName', $name, static function () use ($name) {
+            return (new \FOG\Items\User())->set('name', $name)->load('name');
+        });
+    }
+    /**
+     * The account that has an id.
+     *
+     * @param int $userId the id, or 0
+     *
+     * @throws \Exception when the database cannot answer
+     * @return \FOG\Items\User not valid when there is none
+     */
+    private static function _byId($userId)
+    {
+        return self::_loaded('uId', (int)$userId, static function () use ($userId) {
+            return new \FOG\Items\User((int)$userId);
+        });
+    }
+    /**
+     * Loads an account, and refuses when core could not read it.
+     *
+     * Core gives an account that is not valid for a failed read too. Then the
+     * person would look new, so FOG first asks whether there is a row.
+     *
+     * @param string     $column the column that finds the account
+     * @param int|string $value  its value
+     * @param callable   $load   returns the account
+     *
+     * @throws \Exception when the database cannot answer
+     * @return \FOG\Items\User not valid when there is none
+     */
+    private static function _loaded($column, $value, callable $load)
+    {
+        $rows = !$value ? [] : LDAPDatabase::readRows(
+            'SELECT `uName` FROM `users` WHERE `' . $column . '` = :value',
+            ['value' => $value]
+        );
+        $user = $load();
+        if ($rows && !$user->isValid()) {
+            throw new \Exception('database error');
+        }
+        return $user;
     }
     /**
      * Whether this plugin owns an account.
@@ -1560,7 +1616,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 self::NOT_THEIRS
             );
         }
-        $user = new \FOG\Items\User((int)array_shift($owners));
+        $user = self::_byId(array_shift($owners));
         if ($user->isValid() && !self::_isOwned($user)) {
             throw new \Exception(
                 'the directory entry is linked to FOG account ' . $user->get('id') . ', which LDAP does not own',
@@ -2196,7 +2252,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if (!$locked) {
                 throw new \Exception('the account changed during this sign-in');
             }
-            $user = new \FOG\Items\User($userId);
+            $user = self::_byId($userId);
             $prior = self::_priorGrants($userId);
             $left = $keep = $done = [];
             foreach (['roles', 'usergroups'] as $kind) {
@@ -2281,7 +2337,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         LDAPIdentity::audit(
             'ldap.signin.refused',
-            self::_byName($name),
+            // Only for the audit row, so a failed read does not matter.
+            (new \FOG\Items\User())->set('name', $name)->load('name'),
             ['name' => $name, 'servers' => $servers, 'reason' => $reason],
             $name
         );

@@ -716,10 +716,19 @@ class OIDCFlow extends \FOG\Base\FOGBase
         $username = self::_claimedName($provider, $claims, $subject);
 
         $linkedId = OIDCIdentity::userIdFor($provider->get('id'), $subject);
+        // Core gives an account that is not valid for a failed read too, so
+        // FOG first asks whether there is a row.
+        $rows = !OIDCIdentity::isStorable($username) ? [] : OIDCDatabase::readRows(
+            'SELECT `uId` FROM `users` WHERE `uName` = :name',
+            ['name' => $username]
+        );
         $byName = (new \FOG\Items\User())
             ->set('name', $username)
             ->load('name');
         $namedId = $byName->isValid() ? (int)$byName->get('id') : 0;
+        if ($rows && $namedId < 1) {
+            throw new \Exception(_('The database could not be read'));
+        }
 
         if ($linkedId > 0) {
             /*

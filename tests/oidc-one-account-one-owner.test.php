@@ -177,6 +177,15 @@ namespace {
         public function __construct($id = 0)
         {
             $this->data = self::$rows[(int)$id] ?? [];
+            if ($id && self::isUnread('uId')) {
+                $this->data = ['id' => $id];
+            }
+        }
+        /** Core swallows a failed read, and gives an account that is not valid. */
+        private static function isUnread($column)
+        {
+            $part = FOGBase::$DB->unread ?? '';
+            return '' !== $part && 1 === preg_match($part, "SELECT * FROM `users` WHERE `$column`");
         }
         /** Whether utf8_general_ci has the two for one name. */
         public static function same($one, $two)
@@ -192,7 +201,7 @@ namespace {
         }
         public function load($key = 'id')
         {
-            foreach (self::$rows as $row) {
+            foreach (self::isUnread('uName') ? [] : self::$rows as $row) {
                 if (self::same($row[$key], $this->data[$key])) {
                     $this->data = $row;
                 }
@@ -444,6 +453,12 @@ namespace {
                 } catch (ProofDuplicate $e) {
                     $this->errorCode = 1062;
                     throw new \PDOException('duplicate');
+                }
+            } elseif ('SELECT `uId` FROM `users` WHERE `uName` = :name' === $sql) {
+                foreach (ProofUser::$rows as $id => $row) {
+                    if (ProofUser::same($row['name'], $bind['name'])) {
+                        $this->_rows[] = ['uId' => $id];
+                    }
                 }
             } elseif ($has('SELECT `uName`')) {
                 $this->_rows[] = ['name' => ProofUser::$rows[$bind['id']]['name']];
@@ -1391,6 +1406,19 @@ namespace {
             );
         }
         ProofDb::$throwOnQueryError = false;
+    }
+    // The username is the name of bob, and the identity is linked to new.
+    foreach (['* FROM `users` WHERE `uName`', '`uId` FROM `users` WHERE `uName`', '* FROM `users` WHERE `uId`'] as $read) {
+        foreach (['sub-new', 'sub-other'] as $sub) {
+            $given([], []);
+            FOGController::$stored[OIDC::class][1]['jitProvision'] = '1';
+            FOGBase::$DB->unread = '/^SELECT ' . preg_quote($read, '/') . '/';
+            $rows = ProofUser::$rows;
+            $check(
+                "$sub, FOG cannot read $read: refused, and no new account",
+                $login === $callback($sub, 'bob') && $rows === ProofUser::$rows && ['sub-new=7'] === $links() && [] === ProofUser::$sessions
+            );
+        }
     }
     // Eve has the link, and the provider gives a new username.
     $reset(['jitProvision' => '1']);
