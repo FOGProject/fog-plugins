@@ -35,4 +35,16 @@
     toggleDisplayNameAttr();
     displayNameOn.on('change', toggleDisplayNameAttr);
     $('#createnewModal').on('shown.bs.modal', toggleDisplayNameAttr);
+
+    // The answer says which domains FOG set. The messages above the list are
+    // then out of date.
+    $('#ldap-set-domains').on('click', function() {
+        var button = $(this).prop('disabled', true);
+        $.apiCall('post', '../management/index.php?node=ldap&sub=setDomains', {}, function(err) {
+            button.prop('disabled', false);
+            if (!err) {
+                $('#ldap-domains').remove();
+            }
+        });
+    });
 })(jQuery);

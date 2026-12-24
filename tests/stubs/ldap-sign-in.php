@@ -98,7 +98,15 @@ namespace FOG\Base {
         }
         public function save()
         {
-            $GLOBALS['savedRows'][] = array_intersect_key($this->_row, $this->databaseFields);
+            $row = array_intersect_key($this->_row, $this->databaseFields);
+            $GLOBALS['savedRows'][] = $row;
+            if ('LDAPServers' === ($this->databaseTable ?? '')) {
+                // A new row gets an id. A field that the model leaves out
+                // keeps what the table has.
+                $id = (int)$this->get('id') ?: 1 + max(array_merge([0], array_keys($GLOBALS['servers'])));
+                $GLOBALS['servers'][$id]['row'] = ['id' => $id] + $row + ($GLOBALS['servers'][$id]['row'] ?? []);
+                $this->set('id', $id);
+            }
             return true;
         }
         /** Only a server is destroyed like this, on an older core. */
@@ -600,7 +608,12 @@ namespace {
     class_alias('TableToken', 'FOG\Items\APIToken');
     class_alias('TableClient', 'FOG\Items\OAuthClient');
     class_alias('TableCredential', 'FOG\Items\UserAuth');
-    class_alias($old ? 'TableUser' : 'TableNewUser', 'FOG\Items\User');
+    /** FOG 1.9: the sign-in form has the list. For a test that defines FOG_STUB_LIST. */
+    class TableListUser extends TableNewUser
+    {
+        const SIGN_IN_LOCAL = ':local';
+    }
+    class_alias($old ? 'TableUser' : (defined('FOG_STUB_LIST') ? 'TableListUser' : 'TableNewUser'), 'FOG\Items\User');
 
     /**
      * The users, ldapIdentity and ldapPastLink tables, and nothing else.
@@ -655,7 +668,7 @@ namespace {
             if ('START TRANSACTION' === $sql) {
                 $this->_saved = self::_tables();
             } elseif ('ROLLBACK' === $sql) {
-                list(TableUser::$rows, self::$links, self::$grants, self::$credentials, self::$pasts) = $this->_saved;
+                list(TableUser::$rows, self::$links, self::$grants, self::$credentials, self::$pasts, $GLOBALS['servers']) = $this->_saved;
                 $this->_saved = null;
             } elseif ('COMMIT' === $sql) {
                 $this->_saved = null;
@@ -818,10 +831,35 @@ namespace {
                     throw new \Exception('the server rows are not locked');
                 }
                 foreach ($GLOBALS['servers'] as $id => $one) {
-                    $this->_rows[] = ['id' => (string)$id, 'name' => $one['row']['name'] ?? '', 'domain' => $one['row']['domain'] ?? null];
+                    $this->_rows[] = [
+                        'id' => (string)$id, 'name' => $one['row']['name'] ?? '',
+                        'base' => $one['row']['searchDN'] ?? '', 'domain' => $one['row']['domain'] ?? null
+                    ];
                 }
-            } elseif (0 === strpos($sql, 'UPDATE `LDAPServers`')) {
-                $GLOBALS['updates'][] = [$sql, $bind];
+            } elseif (preg_match('/^UPDATE `LDAPServers` SET `lsDomain` = CASE `lsID`((?: WHEN \d+ THEN :d\d+)+) END WHERE `lsID` IN \(([\d,]+)\)$/', $sql, $part)) {
+                if (null === $this->_saved) {
+                    throw new \Exception('the domains outside a transaction');
+                }
+                if (!empty($GLOBALS['updateFails'])) {
+                    return $this->_fail('gone away', 2006);
+                }
+                preg_match_all('/ WHEN (\d+) THEN :(d\d+)/', $part[1], $when, PREG_SET_ORDER);
+                $new = [];
+                foreach ($when as list(, $id, $key)) {
+                    $new[$id] = $bind[$key];
+                }
+                // A server that no WHEN names gets NULL.
+                $new += array_fill_keys(explode(',', $part[2]), null);
+                $all = $new + array_map(static function ($one) {
+                    return $one['row']['domain'] ?? null;
+                }, $GLOBALS['servers']);
+                $all = array_map('strtolower', array_filter($all, 'is_string'));
+                if ($all !== array_unique($all)) {
+                    return $this->_fail('duplicate', 1062);
+                }
+                foreach ($new as $id => $domain) {
+                    $GLOBALS['servers'][$id]['row']['domain'] = $domain;
+                }
             } elseif (0 === strpos($sql, 'SELECT COUNT(*) AS `n` FROM `users`')) {
                 $not = array_column(self::$links, 'user');
                 if (false !== strpos($sql, 'NOT IN (SELECT `plUserID` FROM `ldapPastLink`')) {
@@ -887,7 +925,7 @@ namespace {
         }
         private static function _tables()
         {
-            return [TableUser::$rows, self::$links, self::$grants, self::$credentials, self::$pasts];
+            return [TableUser::$rows, self::$links, self::$grants, self::$credentials, self::$pasts, $GLOBALS['servers']];
         }
         private function _fail($error, $code)
         {

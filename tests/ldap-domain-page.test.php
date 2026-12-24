@@ -2,15 +2,18 @@
 /**
  * What the LDAP pages say about domains, and the tables behind them.
  *
- *   - the forms have the field when the table has the column, and only then;
- *   - the form says before the save what a domain on this server will do;
+ *   - the forms show the domain as text when the table has the column, and
+ *     only then, and a posted domain is ignored;
+ *   - a form without a domain says what the domains will do;
  *   - the form and the list name the servers that nobody can use;
- *   - the answer of the save that gives a second server a domain says so, with
- *     those names and the number of accounts without a link;
+ *   - the list has the button "Set the domains" for a user with full access,
+ *     and its request refuses everybody else;
+ *   - the answer of a save says which domains FOG set, and what changes for
+ *     the people when sign-in with a domain starts;
  *   - no other save says it;
- *   - the update of the plugin adds the column and the table of past links;
- *   - it adds the setting of the list on the sign-in form, and keeps the value
- *     that is there.
+ *   - the update of the plugin adds the column and the table of past links.
+ *
+ * It runs as FOG 1.8 and as FOG 1.9, which has the list of domains.
  *
  * Usage: php tests/ldap-domain-page.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -26,10 +29,28 @@ namespace FOG\Base {
 }
 
 namespace FOG\Items {
-    /** Core's mark that a server can have a domain. */
-    class User
+    // One process holds one core, so FOG 1.9 runs in a child.
+    if ('list-core' === ($argv[1] ?? '')) {
+        class User
+        {
+            const SIGN_IN_KEEPS_ACCOUNT = true;
+            const SIGN_IN_LOCAL = ':local';
+        }
+    } else {
+        /** Core's mark that a server can have a domain. */
+        class User
+        {
+            const SIGN_IN_KEEPS_ACCOUNT = true;
+        }
+    }
+}
+
+namespace FOG\Audit {
+    class Audit
     {
-        const SIGN_IN_KEEPS_ACCOUNT = true;
+        public static function record(array $row)
+        {
+        }
     }
 }
 
@@ -78,10 +99,12 @@ namespace FOG\Plugins\LDAP\Pages {
 }
 
 namespace {
+    $list = 'list-core' === ($argv[1] ?? '');
     $root = dirname(__DIR__);
     require $root . '/tests/stubs/fog-stubs.php';
     require $root . '/tests/stubs/page-stubs.php';
 
+    use FOG\Auth\Authorization as PageAuthorization;
     use FOG\Base\FOGController;
     use FOG\Base\FOGManagerController;
     use FOG\Db\SchemaReconciler;
@@ -91,15 +114,21 @@ namespace {
     use FOG\Plugins\LDAP\Managers\LDAPManager;
     use FOG\Plugins\LDAP\Pages\LDAPManagement;
 
-    /** The LDAPServers rows as id => [name, domain], and the accounts. */
+    /** The LDAPServers rows as id => [name, domain, search base], and the accounts. */
     class DomainPageDb
     {
         public static $column = true;
         public static $rows = [];
         public static $unlinked = 0;
         public static $broken = false;
+        public static $refuse = false;
         public $error = false;
+        public $errorCode = 0;
         private $_rows = [];
+        public function transaction(callable $work)
+        {
+            $work();
+        }
         public function query($sql, $data = [], $bind = [])
         {
             $this->_rows = [];
@@ -110,12 +139,20 @@ namespace {
                 $this->_rows = [['n' => self::$column ? 1 : 0]];
             } elseif (false !== strpos($sql, '`lsDomain` AS `domain`')) {
                 $rows = self::$rows;
-                // What the page saved. A new server gets the id 9.
+                // The new server that the page saved, see NewServer.
                 foreach (FOGController::$saved as list($class, $row)) {
-                    $rows[$row['id'] ?? 9] = [$row['name'], $row['domain'] ?? null];
+                    $rows += [$row['id'] => [$row['name'], null, $row['searchDN'] ?? '']];
                 }
-                foreach ($rows as $id => list($name, $domain)) {
-                    $this->_rows[] = ['id' => $id, 'name' => $name, 'domain' => $domain];
+                foreach ($rows as $id => $row) {
+                    $this->_rows[] = ['id' => $id, 'name' => $row[0], 'base' => $row[2] ?? '', 'domain' => $row[1]];
+                }
+            } elseif (0 === strpos($sql, 'UPDATE `LDAPServers`')) {
+                if (self::$refuse) {
+                    throw new \PDOException('SQLSTATE and a query');
+                }
+                foreach ($bind as $key => $domain) {
+                    $id = (int)substr($key, 1);
+                    self::$rows[$id] = [self::$rows[$id][0] ?? 'new', $domain];
                 }
             } elseif (false !== strpos($sql, 'information_schema')) {
                 $this->_rows = [['n' => 1]];
@@ -172,6 +209,7 @@ namespace {
     };
     FOGController::$DB = FOGManagerController::$DB = \FOG\Base\FOGBase::$DB = new DomainPageDb();
     PageStubBase::$HookManager = new DomainPageHooks();
+    PageStubBase::$buttons = true;
     FOGController::$settings = ['FOG_PLUGIN_LDAP_PORTS' => '389,636'];
     $page = (new ReflectionClass(LDAPManagement::class))->newInstanceWithoutConstructor();
     // What a form or the list shows.
@@ -191,10 +229,17 @@ namespace {
         foreach ($forms as $form => $id) {
             $page->obj = new LDAP($id);
             $html = $shown($form);
-            $check("$form " . ($has ? 'has' : 'has not') . ' the field', $has === (false !== strpos($html, 'name="domain"')));
-            $check("$form shows the stored domain", ($has && $id) === (false !== strpos($html, 'value="example.org"')));
+            $check("$form " . ($has ? 'has' : 'has not') . ' the domain', $has === (false !== strpos($html, 'id="domain"')));
+            $check("$form has no input for it", false === strpos($html, 'name="domain"'));
+            $says = $id ? 'example.org' : 'FOG sets the domain from the search base when you save.';
+            $check("$form shows the stored domain, or who sets it", $has === (false !== strpos($html, 'id="domain">' . $says . '</p>')));
         }
     }
+    FOGController::$stored[LDAP::class][1]['domain'] = '<b>';
+    DomainPageDb::$column = true;
+    $reset();
+    $page->obj = new LDAP(1);
+    $check('the domain is escaped', false !== strpos($shown('ldapGeneral'), 'id="domain">&lt;b&gt;</p>'));
     DomainPageDb::$column = true;
     $reset();
     $text = 'Nobody can sign in through these LDAP servers, because they have no domain and other servers do: old &lt;one&gt;, new.';
@@ -218,79 +263,129 @@ namespace {
     foreach (['an AJAX request' => [true, true], 'a request that wants no HTML' => [false, false]] as $label => list($ajax, $wants)) {
         PageStubBase::$ajax = $ajax;
         PageStubBase::$showhtml = $wants;
-        $check("the list: $label gets no warning", 'the list' === $shown('index'));
+        $check("the list: $label gets no warning and no button", 'the list' === $shown('index'));
     }
     PageStubBase::$ajax = false;
     PageStubBase::$showhtml = true;
 
     /*
-     * Before the save. Server 1 is the one on the form.
+     * What the domains will do, on the form of server 1, of a new server and
+     * on the list.
      */
     $people = 'LDAP accounts that are not linked to a directory entry yet: 4. These people must sign in with the '
         . 'domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.';
-    $effect = 'Another LDAP server has a domain. With a domain here too, people sign in with their name and the domain, for example kim@example.com.';
+    $effect = $list
+        ? 'When an LDAP server has a domain, people choose their domain on the Directory sign-in page.'
+        : 'When two or more LDAP servers have a domain, people sign in with their name and the domain, for example kim@example.com.';
+    $hint = '"Set the domains" on the list of LDAP servers sets it.';
     DomainPageDb::$unlinked = 4;
     foreach (
         [
-            'another server has a domain' => [
-                [1 => ['a', null], 2 => ['b', 'example2'], 3 => ['old <one>', null]],
-                ['ldapGeneral' => 'old &lt;one&gt;', '_addFields' => 'a, old &lt;one&gt;']
-            ],
-            'no server has a domain' => [[1 => ['a', null], 2 => ['b', null]], []],
-            'only this server has a domain' => [[1 => ['a', 'example1'], 2 => ['b', null]], ['_addFields' => 'b']],
-            'every other server has a domain' => [[1 => ['a', null], 2 => ['b', 'example2']], ['ldapGeneral' => '', '_addFields' => 'a']]
-        ] as $label => list(DomainPageDb::$rows, $says)
+            'two servers, this one has no domain' => [[1 => ['a', null], 2 => ['b', 'example2']], true, true],
+            'two servers, this one has a domain' => [[1 => ['a', 'example1'], 2 => ['b', null]], false, true],
+            'every server has a domain' => [[1 => ['a', 'example1'], 2 => ['b', 'example2']], false, false],
+            'the only server has no domain' => [[1 => ['a', null]], true, $list],
+            'no server' => [[], null, false]
+        ] as $label => list(DomainPageDb::$rows, $none, $button)
     ) {
-        foreach ($forms as $form => $id) {
-            $page->obj = new LDAP($id);
-            $html = $shown($form);
-            $names = empty($says[$form]) ? '' : " Nobody can then sign in through these LDAP servers, because they have no domain: $says[$form].";
-            $check("before the save, $label: $form", isset($says[$form])
-                ? false !== strpos($html, ">$effect$names $people</div>")
-                : false === strpos($html, 'With a domain here'));
+        $page->obj = new LDAP(0);
+        $check("$label: the form of a new server", false !== strpos($shown('_addFields'), ">$effect $people</div>"));
+        if (null !== $none) {
+            FOGController::$stored[LDAP::class] = [1 => ['id' => 1, 'name' => 'a', 'domain' => DomainPageDb::$rows[1][1]]];
+            $page->obj = new LDAP(1);
+            $html = html_entity_decode($shown('ldapGeneral'));
+            $check("$label: the form", $none === (false !== strpos($html, 'id="domain">None yet.')) && $none === (false !== strpos($html, ">$effect $people</div>")));
+            $check("$label: the form names the button", ($none && $button) === (false !== strpos($html, $hint)));
         }
+        $html = $shown('index');
+        $check("$label: the button of the list", $button === (false !== strpos($html, 'id="ldap-set-domains"')) && $button === (false !== strpos($html, "$effect $people<button")));
+        PageAuthorization::$full = false;
+        $check("$label: no button without full access", false === strpos($shown('index'), 'ldap-set-domains'));
+        PageAuthorization::$full = true;
     }
     DomainPageDb::$rows = [1 => ['a', null], 2 => ['b', 'example2']];
     DomainPageDb::$unlinked = 0;
     $page->obj = new LDAP(0);
-    $check('before the save: no number when each account has a link', false !== strpos($shown('_addFields'), ': a.</div>'));
+    $check('no number when each account has a link', false !== strpos($shown('_addFields'), ">$effect</div>"));
+    $script = file_get_contents("$root/ldap/js/fog.ldap.list.js");
+    $check('the script posts the button', false !== strpos($script, "$('#ldap-set-domains')") && false !== strpos($script, "'post', '../management/index.php?node=ldap&sub=setDomains'"));
 
     /*
      * The answer of a save.
      */
-    $save = static function ($id, $domain, array $rows, $unlinked) use ($page) {
+    // $base is the posted search base. The posted domain is always 'posted'.
+    $save = static function ($id, $base, array $rows, $unlinked) use ($page) {
         DomainPageDb::$rows = $rows;
         DomainPageDb::$unlinked = $unlinked;
         PageStubBase::$HookManager->listeners = FOGController::$saved = [];
-        FOGController::$stored[LDAP::class] = [$id => ['id' => $id, 'name' => $rows[$id][0] ?? '', 'domain' => $rows[$id][1] ?? null]];
+        FOGController::$stored[LDAP::class] = [$id => ['id' => $id, 'name' => $rows[$id][0] ?? '', 'domain' => $rows[$id][1] ?? null, 'searchDN' => $rows[$id][2] ?? '']];
         $page->obj = new LDAP($id);
         $GLOBALS['tab'] = 'ldap-general';
-        $_POST = ['ldap' => $rows[$id][0] ?? 'new', 'address' => 'dc', 'port' => '389'];
-        if (null !== $domain) {
-            $_POST['domain'] = $domain;
-        }
+        $_POST = ['ldap' => $rows[$id][0] ?? 'new', 'address' => 'dc', 'port' => '389', 'searchDN' => $base, 'domain' => 'posted'];
         $id ? $page->editPost() : $page->addPost();
         return $page->answer;
     };
-    $first = [1 => ['a', 'example1'], 2 => ['b', null], 3 => ['old', null]];
-    $second = [2 => ['b', 'example2']] + $first;
-    $now = ' Two or more servers now have a domain, so people sign in with their name and the domain, for example kim@example.com. '
-        . 'Nobody can sign in through these LDAP servers, because they have no domain and other servers do: ';
-    $check('the second domain: the whole message', [
-        'msg' => "LDAP Server updated!{$now}old. $people",
-        'title' => 'LDAP Server Update Success'
-    ] === $save(2, 'example2', $first, 4));
-    $check('the page stores the posted domain', 'example2' === (FOGController::$saved[0][1]['domain'] ?? null));
-    $added = $save(0, 'example9', $first, 4);
-    $check('a new server with the second domain', false !== strpos($added['msg'] ?? '', "{$now}b, old. $people"));
-    $check('the page stores the domain of a new server', 'example9' === (FOGController::$saved[0][1]['domain'] ?? null));
-    $check('no account without a link: no number', false === strpos($save(2, 'example2', $first, 0)['msg'], 'LDAP accounts'));
+    FOGController::$newId = 9;
+    $stored = static function () {
+        return array_column(DomainPageDb::$rows, 1, 0);
+    };
+    $none = [1 => ['a', null, 'dc=a'], 2 => ['b', null, 'dc=b']];
+    $first = [1 => ['a', 'example1', 'dc=a']] + $none;
+    $second = [1 => $first[1], 2 => ['b', 'example2', 'dc=b']];
+    $did = ' FOG set the domain of these LDAP servers: ';
+    // The list needs one domain, and typed domains need two.
+    $two = $list ? '' : ' Two or more servers now have a domain, so people sign in with their name and the domain, for example kim@example.com.';
+    $one = $list ? ' People choose their domain on the Directory sign-in page.' : '';
+    $answer = $save(0, 'dc=new', $first, 4);
+    $check('a new server beside a domain', 0 < strpos($answer['msg'] ?? '', "!{$did}b (b), new (new).$two $people"));
+    $check('the page stores no posted domain', ['a' => 'example1', 'b' => 'b', 'new' => 'new'] === $stored() && !isset(FOGController::$saved[0][1]['domain']));
+    $answer = $save(0, 'dc=new', $none, 4);
+    $check('a new server beside two without a domain', 0 < strpos($answer['msg'] ?? '', $list ? "!{$did}a (a), b (b), new (new).$one $people" : "!{$did}new (new)."));
+    $check('and no other text while people sign in as before', $list || false === strpos($answer['msg'], 'Two or more'));
+    $answer = $save(0, 'dc=new', [], 4);
+    $check('the first server', "{$did}new (new).$one" === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
+    $answer = $save(0, 'dc=new', $second, 4);
+    $check('a third domain says only itself', "{$did}new (new)." === substr($answer['msg'], strpos($answer['msg'], '!') + 1));
+    $check('no account without a link: no number', false === strpos($save(0, 'dc=new', $first, 0)['msg'], 'LDAP accounts'));
     $plain = 'LDAP Server updated!';
-    $check('the first domain says nothing', $plain === $save(1, 'example1', [1 => ['a', null]], 4)['msg']);
-    $check('a third domain says nothing', $plain === $save(3, 'example3', $second, 4)['msg']);
-    $check('a form without the field keeps the domain', $plain === $save(1, null, $first, 4)['msg'] && 'example1' === FOGController::$saved[0][1]['domain']);
-    $failed = $save(2, 'example1', $first, 4);
-    $check('a save that failed says only why', false !== strpos($failed['error'] ?? '', 'Another LDAP server has this domain') && !isset($failed['msg']));
+    $check('an edit without another domain says nothing', $plain === $save(1, 'ou=x,dc=a', $second, 4)['msg'] && 'example1' === FOGController::$saved[0][1]['domain']);
+    $check('an edit with another domain says so', "$plain{$did}a (c)." === $save(1, 'dc=c', $second, 4)['msg'] && 'c' === FOGController::$saved[0][1]['domain']);
+    DomainPageDb::$refuse = true;
+    $failed = $save(0, 'dc=new', $first, 4);
+    DomainPageDb::$refuse = false;
+    $check('a save that failed says only why, without the query', 'The database did not store the change. Try again.' === ($failed['error'] ?? '') && !isset($failed['msg']));
+
+    /*
+     * The button.
+     */
+    $press = static function (array $rows) use ($page) {
+        DomainPageDb::$rows = $rows;
+        DomainPageDb::$unlinked = 4;
+        PageStubBase::$HookManager->listeners = FOGController::$saved = [];
+        $page->setDomainsPost();
+        return $page->answer;
+    };
+    $every = 'Every LDAP server has a domain.';
+    $check('the button sets the domains', [
+        'msg' => "$every{$did}a (a), b (b)." . ($list ? $one : $two) . " $people", 'title' => 'Set the Domains Success'
+    ] === $press($none) && ['a' => 'a', 'b' => 'b'] === $stored());
+    $check('a second click changes nothing', $every === $press($second)['msg'] && ['a' => 'example1', 'b' => 'example2'] === $stored());
+    PageAuthorization::$full = false;
+    $failed = $press($none);
+    $check('without full access: 403', isset($failed['error']) && [403, false] === $page->failure && ['a' => null, 'b' => null] === $stored());
+    PageAuthorization::$full = true;
+    DomainPageDb::$refuse = true;
+    $failed = $press($none);
+    DomainPageDb::$refuse = false;
+    $check('an error of the database is a server fault', 'The database did not store the change. Try again.' === $failed['error'] && [0, true] === $page->failure);
+    PageAuthorization::$admin = false;
+    $failed = $press($none);
+    PageAuthorization::$admin = true;
+    $check('a refusal says why', false !== strpos($failed['error'] ?? '', 'no administrator could sign in') && [409, false] === $page->failure && ['a' => null, 'b' => null] === $stored());
+    // Core sends a GET of sub=setDomains to the list, because only this
+    // method exists.
+    $check('a GET has no method', !method_exists(LDAPManagement::class, 'setDomains'));
+    FOGController::$newId = 0;
 
     // No test here can run the script. Core puts the headers in the order of
     // the fields, and the domain must be the one that slice() leaves out.
@@ -317,15 +412,24 @@ namespace {
     DomainPageDb::$broken = false;
     SchemaReconciler::$orphans = 'refused';
     $check('the step of the foreign key reports an error', 'refused' === $steps[37]());
-    $key = 'FOG_PLUGIN_LDAP_LOGIN_LIST';
-    $check('the step of the setting', true === $steps[38]() && '1' === (SettingManager::$rows[$key]['value'] ?? null));
+    // tests/ldap-derived-domain.test.php runs the last step.
+    $check('the last step', 38 === array_key_last($steps));
+    $key = 'FOG_PLUGIN_LDAP_KERBEROS_REDIRECT';
+    (new LDAPManager())->seedSettings();
+    $check('a setting is seeded', '0' === (SettingManager::$rows[$key]['value'] ?? null));
+    $check('no setting hides the list of domains', !isset(SettingManager::$rows['FOG_PLUGIN_LDAP_LOGIN_LIST']));
     // The uninstall removes the settings of this category.
     $check('the category of the setting', 'Plugin: LDAP' === SettingManager::$rows[$key]['category']);
-    SettingManager::$rows[$key]['value'] = '0';
-    $steps[38]();
-    $check('the step keeps the value that is there', '0' === SettingManager::$rows[$key]['value']);
+    SettingManager::$rows[$key]['value'] = '1';
+    (new LDAPManager())->seedSettings();
+    $check('the seed keeps the value that is there', '1' === SettingManager::$rows[$key]['value']);
     (new LDAPManager())->uninstall();
     $check('the uninstall drops the table', in_array('ldapPastLink', FOGManagerController::$uninstalled, true));
+
+    if (!$list) {
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' list-core 2>&1', $out, $status);
+        $check('the same on FOG 1.9: ' . implode("\n", $out), 0 === $status);
+    }
 
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);

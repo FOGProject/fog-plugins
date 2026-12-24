@@ -46,11 +46,25 @@ namespace {
         public static $showhtml = true;
 
         /**
+         * Whether makeButton() writes one. The forms are compared without.
+         *
+         * @var bool
+         */
+        public static $buttons = false;
+
+        /**
          * What the last save answered.
          *
          * @var array
          */
         public $answer = [];
+
+        /**
+         * The code of the last refusal, and whether it is a server fault.
+         *
+         * @var array
+         */
+        public $failure = [];
 
         public function index(...$args)
         {
@@ -83,6 +97,8 @@ namespace {
                 $hook .= '_FAIL';
                 $msg = json_encode(['error' => $e->getMessage(), 'title' => $failed]);
             }
+            // Core's failureCode() reads both.
+            $this->failure = isset($e) ? [$e->getCode(), $fault] : [];
             self::$HookManager->processEvent($hook, ['msg' => &$msg]);
             $this->answer = json_decode($msg, true);
         }
@@ -164,7 +180,9 @@ namespace {
 
         public static function makeButton($id, $text, $class, $props = '')
         {
-            return '';
+            return self::$buttons
+                ? '<button id="' . $id . '" class="' . $class . '" ' . $props . '>' . $text . '</button>'
+                : '';
         }
 
         public static function makeModal($id, $header, $body, $footer, $addClass = '', $type = '')
@@ -227,18 +245,35 @@ namespace FOG\Base {
 namespace FOG\Auth {
     class Authorization
     {
+        /**
+         * Whether the caller holds everything.
+         *
+         * @var bool
+         */
+        public static $full = true;
+
         public static function can($perm)
         {
-            return true;
+            return self::$full;
         }
 
         public static function assertPermission($perm, $message = '')
         {
+            if (!self::$full) {
+                throw new \Exception($message, 403);
+            }
         }
+
+        /**
+         * Whether an administrator is left.
+         *
+         * @var bool
+         */
+        public static $admin = true;
 
         public static function adminExistsGiven(array $changes)
         {
-            return true;
+            return self::$admin;
         }
     }
 }

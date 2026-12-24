@@ -28,12 +28,6 @@ use FOG\Plugins\LDAP\Util\LDAPKerberos;
 class AddLDAPLoginList extends \FOG\Base\Hook
 {
     /**
-     * The setting that shows the list.
-     *
-     * @var string
-     */
-    const LIST_SETTING = 'FOG_PLUGIN_LDAP_LOGIN_LIST';
-    /**
      * The name of this hook.
      *
      * @var string
@@ -72,7 +66,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         ]);
     }
     /**
-     * FOG Settings shows the plugin's on/off settings as a switch.
+     * FOG Settings shows the plugin's on/off setting as a switch.
      *
      * @param mixed $arguments the settings to add to
      *
@@ -80,14 +74,12 @@ class AddLDAPLoginList extends \FOG\Base\Hook
      */
     public function addCheckbox($arguments)
     {
-        $arguments['needstobecheckbox'][self::LIST_SETTING] = true;
         $arguments['needstobecheckbox'][LDAPKerberos::REDIRECT_SETTING] = true;
     }
     /**
-     * Adds the domains when a person has two or more to choose from.
+     * Adds the stored domains. One is enough for a list.
      *
-     * Everybody who can open the sign-in page sees them, so the setting must
-     * be there and on: before the update of the plugin there is no list.
+     * Everybody who can open the sign-in page sees them.
      *
      * @param mixed $arguments the domains to add to
      *
@@ -96,15 +88,9 @@ class AddLDAPLoginList extends \FOG\Base\Hook
     public function loginDomains($arguments)
     {
         try {
-            if ('1' !== trim((string)self::getSetting(self::LIST_SETTING))) {
-                return;
-            }
             $domains = LDAP::domains();
         } catch (\Exception $e) {
             error_log('FOG LDAP: no list of domains on the sign-in form: ' . $e->getMessage());
-            return;
-        }
-        if (count($domains) < 2) {
             return;
         }
         foreach ($domains as $domain) {

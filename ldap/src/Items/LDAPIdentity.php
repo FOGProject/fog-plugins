@@ -455,13 +455,13 @@ class LDAPIdentity extends \FOG\Base\FOGController
         $out = array_values(array_diff(self::_ldapAccounts(), self::_usersLetIn($rows, $domains)));
         if (self::$FOGUser && in_array((int)self::$FOGUser->get('id'), array_map('intval', $out), true)) {
             throw new \Exception(
-                _('With this change you could not sign in to FOG any more, because two or more LDAP servers would have a domain. Sign out and in again, so that FOG links your account to your LDAP server. Then give that server a domain first. If FOG still refuses, use a local administrator account.'),
+                _('With this change you could not sign in to FOG any more, because two or more LDAP servers would have a domain. Sign out and in again, so that FOG links your account to your LDAP server. Then use "Set the domains" on the list of LDAP servers. If FOG still refuses, use a local administrator account.'),
                 409
             );
         }
         if (!self::_adminRemains($out)) {
             throw new \Exception(
-                _('With this change no administrator could sign in to FOG any more, because two or more LDAP servers would have a domain. First create a local administrator, or give a domain to the server that an administrator signs in with.'),
+                _('With this change no administrator could sign in to FOG any more, because two or more LDAP servers would have a domain. First create a local administrator, or let an administrator of LDAP sign in once, so that FOG links that account to its LDAP server.'),
                 409
             );
         }

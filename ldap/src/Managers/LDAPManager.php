@@ -303,17 +303,6 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 . 'Default: 0 (off)',
                 '0',
                 $category
-            ],
-            [
-                'FOG_PLUGIN_LDAP_LOGIN_LIST',
-                'Show the list of domains on the sign-in form when two or '
-                . 'more LDAP servers have a domain. The list shows the domain '
-                . 'names to everybody who can open the sign-in page. When it '
-                . 'is off, people type the domain, for example '
-                . 'kim@example1. The list needs FOG 1.9 or later. '
-                . 'Default: on',
-                '1',
-                $category
             ]
         ];
         $SettingManager = new \FOG\Managers\SettingManager();
@@ -1102,12 +1091,34 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
             },
-            // 38 - seedSettings() again, so an existing install picks up
-            // FOG_PLUGIN_LDAP_LOGIN_LIST. It only inserts what is missing.
+            // 38 - the domains of the servers that have none, for the list
+            // on the Directory sign-in page. A FOG without that page changes
+            // nothing here: people would have to type the domain.
             function () {
-                return $this->seedSettings();
+                return \FOG\Plugins\LDAP\Items\LDAP::hasSignInList() ? $this->_setDomains() : true;
             },
         ];
+    }
+    /**
+     * Sets the domains in the update of the plugin.
+     *
+     * A refusal, because an administrator could not sign in any more, does
+     * not stop the update. "Set the domains" on the list of servers does the
+     * same later. After an error of the database the step runs again.
+     *
+     * @return bool|string true, or the error
+     */
+    private function _setDomains()
+    {
+        try {
+            \FOG\Plugins\LDAP\Items\LDAP::setDomains();
+        } catch (\Exception $e) {
+            if (409 !== $e->getCode()) {
+                return $e->getMessage() ?: 'database error';
+            }
+            error_log('FOG LDAP: the update set no domains: ' . $e->getMessage());
+        }
+        return true;
     }
     /**
      * Adds the LDAPServers columns that a table created by 1.5 lacks, and
