@@ -264,7 +264,8 @@ class LDAPIdentity extends \FOG\Base\FOGController
      *
      * @param int $userId the FOG account
      *
-     * @return array rows of id, server, address, name, external, createdTime
+     * @return array rows of id, serverID, server, address, name, external and
+     *               createdTime
      */
     public static function forUser($userId)
     {
@@ -272,7 +273,7 @@ class LDAPIdentity extends \FOG\Base\FOGController
             return [];
         }
         return LDAPDatabase::readRows(
-            'SELECT `liID` AS `id`, `lsName` AS `server`, '
+            'SELECT `liID` AS `id`, `lsID` AS `serverID`, `lsName` AS `server`, '
             . '`lsAddress` AS `address`, `liName` AS `name`, '
             . '`liExternalID` AS `external`, `liCreatedTime` AS `createdTime` '
             . 'FROM `ldapIdentity` '
@@ -285,8 +286,8 @@ class LDAPIdentity extends \FOG\Base\FOGController
      * Deletes the link, on the word of an administrator.
      *
      * With no link left, the next sign-in with the FOG name makes a new one.
-     * That can be nobody: the person can have another username by now. With
-     * two or more domains only the same entry can, see LDAPPastLink.
+     * That can be nobody: the person can have another username by now. When
+     * the server has a domain, only the same entry can, see LDAPPastLink.
      *
      * @throws \Exception with the reason when it is refused
      * @return void
@@ -369,8 +370,12 @@ class LDAPIdentity extends \FOG\Base\FOGController
             }
         }
         $ldap = self::_ldapAccounts();
-        // The accounts whose links are no way in already.
-        $out = array_diff(array_column($rows, 'user'), self::_usersLetIn($rows, $domains));
+        // The accounts whose links are no way in already. A past link that
+        // counts is none either, because the name does not let the person in.
+        $out = array_diff(
+            array_merge(array_column($rows, 'user'), LDAPPastLink::users(count($domains) < 2)),
+            self::_usersLetIn($rows, $domains)
+        );
         if ('liServerID' === $column) {
             $left = array_diff_key($domains, array_flip($ids));
             $users = array_diff($ldap, self::_usersLetIn($keep, $left));

@@ -9,7 +9,9 @@
  *   - the same entry of the same domain gets it back;
  *   - each way to remove a link keeps it as a past link, or is refused;
  *   - an account that is deleted leaves no past link;
- *   - with fewer than two domains a sign-in works as before;
+ *   - the same holds when one domain is left, or none;
+ *   - a past link without a domain changes nothing while fewer than two
+ *     servers have one;
  *   - a link counts for the last administrator only when it lets them in.
  *
  * Usage: php tests/ldap-past-links.test.php
@@ -100,7 +102,7 @@ namespace {
         }
         return '';
     };
-    $before = [];
+    $before = $groupCodes = [];
 
     // Nobody at server 3 has the name, so it is no reason to refuse.
     $dcs = [1 => $dc(1, 'example1', ['kim' => $one]), 2 => $dc(2, 'example2', ['kim' => $two]), 3 => $dc(3, 'example3', [])];
@@ -275,17 +277,187 @@ namespace {
     $check('an account that has a link again does not count', 3 === $signIn('kim@example1'));
 
     /*
-     * Fewer than two domains.
+     * Fewer than two domains. A past link without a domain does not count.
      */
-    foreach (['no domain' => null, 'one domain' => 'example1'] as $label => $domain) {
-        $given([1 => $dc(1, $domain, ['kim' => $one]), 2 => $dc(2, null, ['kim' => $two])], $kim);
+    $lost = 'the account belongs to another person, whose link was removed. An administrator can release it';
+    $says = static function ($reason) {
+        return 1 === count($GLOBALS['errorLog']) && false !== strpos($GLOBALS['errorLog'][0], $reason);
+    };
+    $plain = [1 => $dc(1, null, ['kim' => $one]), 2 => $dc(2, null, ['kim' => $two])];
+    $given($plain, $kim);
+    $goes();
+    $check('no domain: the past link has none', [[3, $one, null]] === $pasts());
+    $check('no domain: the name decides, as before', 3 === $signIn('kim') && [[2, $two, 3]] === $links() && [] === $pasts());
+    $given($plain, $kim);
+    $goes();
+    $servers = [2 => $dcs[2]];
+    $check('no domain, and one later: the name decides', 3 === $signIn('kim@example2'));
+    $given($plain, $kim);
+    $goes();
+    $servers = [2 => $dcs[2], 3 => $dcs[3]];
+    $check('no domain, and two later: kim of another domain', 'kim@example2' === $named($signIn('kim@example2')));
+
+    // Two domains, and then one.
+    $mine = [[3, $one, 'example1']];
+    $two2 = [1 => $dcs[1], 2 => $dcs[2]];
+    foreach (['kim', 'kim@example2'] as $typed) {
+        $given($two2, $kim);
         $goes();
-        $check("$label: the past link", [[3, $one, $domain]] === $pasts());
-        $check("$label: the name decides, as before", 3 === $signIn('kim') && [[2, $two, 3]] === $links() && [] === $pasts());
-        $given([1 => $dc(1, $domain, ['kim' => $one]), 2 => $dc(2, null, ['kim' => $two])], $kim);
+        $account = $signIn($typed);
+        $check("one domain stays, $typed: an own account", 'kim@example2' === $named($account) && [[2, $two, $account]] === $links());
+        $check("one domain stays, $typed: the old account keeps its past link", $mine === $pasts() && ['1'] === TableUser::$rows[3]['roles']);
+        $check("one domain stays, $typed: the same account the next time", $account === $signIn('kim') && $account === $signIn('kim@example2') && $mine === $pasts());
+    }
+    // Server 3 has no domain, and accepts the same name and password.
+    $given($two2 + [3 => $dc(3, null, ['kim' => $three])], $kim);
+    $goes();
+    $account = $signIn('kim');
+    $check('only the server with the domain counts', 'kim@example2' === $named($account) && [[2, $two, $account]] === $links() && $mine === $pasts());
+    $given($two2, $kim);
+    $goes();
+    $servers[2] = $dc(2, 'example2', ['kim' => '']);
+    $check('one domain stays, and gives no ID: refused', 0 === $signIn('kim') && $says('another account has the name') && 1 === count(TableUser::$rows));
+    $given($two2, $kim);
+    $goes();
+    TableUser::$rows[4] = ['id' => 4, 'name' => 'kim@example2', 'authsource' => ''] + TableUser::$rows[3];
+    $check('one domain stays, and both names are taken: refused', 0 === $signIn('kim') && $says('other accounts have the name') && $mine === $pasts());
+    $given($two2, $kim);
+    $goes();
+    $GLOBALS['before'] = ['START TRANSACTION' => static function () use ($two) {
+        TableUser::$rows[11] = ['id' => 11, 'name' => 'kim@example2'] + TableUser::$rows[3];
+        TableDb::link(2, $two, 11);
+    }];
+    $check('one domain stays, and the person signs in twice at once', 11 === $signIn('kim') && 2 === count(TableUser::$rows) && $mine === $pasts());
+    $GLOBALS['before'] = [];
+
+    // No domain is left.
+    $none = [2 => $dc(2, null, ['kim' => $two]), 3 => $dc(3, null, ['kim' => $three])];
+    foreach (['one server' => [2 => $none[2]], 'two servers' => $none] as $label => $left) {
+        $given($two2, $kim);
         $goes();
-        $servers = [2 => $dcs[2], 3 => $dcs[3]];
-        $check("$label, and two later: kim of another domain", 'kim@example2' === $named($signIn('kim@example2')));
+        $servers = $left;
+        $check("no domain stays, $label: refused, and the log says why", 0 === $signIn('kim') && $says($lost));
+        $check("no domain stays, $label: nothing changes", [] === $links() && $mine === $pasts() && 1 === count(TableUser::$rows));
+    }
+    $given([2 => $none[2]]);
+    $loses = ['START TRANSACTION' => static function () use ($one) {
+        TableDb::past(3, $one, 'example1');
+    }];
+    $GLOBALS['before'] = $loses;
+    $check('the link is lost during the sign-in: refused', 0 === $signIn('kim') && $says($lost) && [] === $links() && $mine === $pasts());
+    $given([5 => $dc(5, 'example1', ['kim' => $new])]);
+    $GLOBALS['before'] = $loses;
+    $check('the link is lost during the sign-in, same domain, another ID: refused', 0 === $signIn('kim') && $says($lost) && [] === $links() && $mine === $pasts());
+    $GLOBALS['before'] = [];
+    // Another server has the name with another password.
+    $given($none);
+    $servers[3]['passwords']['uid=kim,dc=x'] = 'other';
+    TableDb::past(3, $one, 'example1');
+    $check('no domain stays, and another server has a kim: the log says why', 0 === $signIn('kim') && $says($lost));
+    // Account 4 can be the one of the person at server 3, who signs in too.
+    $given([2 => $dcs[2], 3 => $dc(3, null, ['kim' => $three, 'kim@example2' => $three])]);
+    $servers[2]['row']['userNamAttr'] = 'mail';
+    TableUser::$rows[4] = ['id' => 4, 'name' => 'kim@example2'] + TableUser::$rows[3];
+    TableDb::past(3, $one, 'example1');
+    $check('an old account with the whole address, and two servers have it: refused', 0 === $signIn('kim') && $says('has a person with it too') && [] === $links());
+    // A half-done update of the plugin.
+    $given([1 => $dcs[1]]);
+    $noPasts = true;
+    $check('one domain, and no table for past links yet', 3 === $signIn('kim'));
+    $noPasts = false;
+
+    // example1 comes back.
+    foreach (
+        [
+            'the only domain' => [],
+            'with a server without a domain' => [2 => $dc(2, null, [])],
+            'with one other domain' => [2 => $dcs[2]]
+        ] as $label => $more
+    ) {
+        foreach (['kim', 'kim@example1'] as $typed) {
+            // With two domains only a link says what a bare name means.
+            $asks = 'kim' !== $typed || 'with one other domain' !== $label;
+            $given($two2, $kim);
+            $servers = [5 => $dc(5, 'example1', ['kim' => $one])] + $more;
+            TableDb::$links = [];
+            TableDb::past(3, $one, 'example1');
+            $check("example1 is back, $label, $typed: the account is back", ($asks ? 3 : 0) === $signIn($typed));
+            $check("example1 is back, $label, $typed: the links", $asks ? [[5, $one, 3]] === $links() && [] === $pasts() : $mine === $pasts());
+            $given([5 => $dc(5, 'example1', ['kim' => $new])] + $more);
+            TableDb::past(3, $one, 'example1');
+            $check(
+                "example1 is back, $label, $typed: another ID does not get it",
+                ($asks ? 'kim@example1' : null) === $named($signIn($typed)) && $mine === $pasts() && !in_array(3, array_column($links(), 2), true)
+            );
+        }
+    }
+    $given([5 => $dc(5, 'example1', ['kimberly' => $one])]);
+    TableDb::past(3, $one, 'example1');
+    $check('example1 is back, and the person has another name', 3 === $signIn('kimberly') && 'kim' === TableUser::$rows[3]['name'] && [] === $pasts());
+    $given([5 => $dc(5, null, ['kim' => $one])]);
+    TableDb::past(3, $one, 'example1');
+    $check('the server is back without its domain: refused', 0 === $signIn('kim') && $says($lost));
+
+    // A person whom the groups of the server refuse ends no rights of others.
+    foreach (['a past link' => true, 'no past link' => false] as $label => $isPast) {
+        $grouped = $dc(2, 'example2', ['kim' => $two]);
+        $grouped['row'] = ['useGroupMatch' => '1', 'grpSearchDN' => 'dc=x', 'grpNamAttr' => 'cn', 'grpMemberAttr' => 'member', 'nestedGroups' => 'off'] + $grouped['row'];
+        $grouped['groups'] = ['cn=staff,dc=x' => ['cn' => ['staff'], 'member' => ['uid=lee,dc=x']]];
+        $given([2 => $grouped]);
+        $mapped = [2 => ['staff']];
+        TableDb::$grants = [3 => [['role', '1']]];
+        $isPast && TableDb::past(3, $one, 'example1');
+        $check("in no mapped group, and the name has $label", 0 === $signIn('kim') && ($isPast ? ['1'] : []) === TableUser::$rows[3]['roles']);
+        TableDb::$grants = $mapped = [];
+    }
+
+    // Kerberos proves a name, and no password.
+    $kerberos = static function ($name, $chosen = '') {
+        $GLOBALS['errorLog'] = [];
+        $foreign = false;
+        $user = LDAPPluginHook::provisionFromDirectory($name, static function ($LDAP, $sent) {
+            return [
+                'matched' => $LDAP->kerberosLookup($sent),
+                'display' => static function () {
+                    return 'Kim';
+                },
+                'refusal' => [$LDAP, 'otherNameRefusal'],
+                'lists' => [$LDAP, 'listsController']
+            ];
+        }, $foreign, $chosen);
+        return $user ? (int)$user->get('id') : 0;
+    };
+    $given($two2, $kim);
+    $goes();
+    $account = $kerberos('kim');
+    $check('Kerberos, one domain stays: an own account', 'kim@example2' === $named($account) && $account === $kerberos('kim') && $mine === $pasts());
+    $given([2 => $none[2]]);
+    TableDb::past(3, $one, 'example1');
+    $check('Kerberos, no domain stays: refused', 0 === $kerberos('kim') && $says($lost) && $mine === $pasts());
+    $given([5 => $dc(5, 'example1', ['kim' => $one])]);
+    TableDb::past(3, $one, 'example1');
+    $check('Kerberos, example1 is back: the account is back', 3 === $kerberos('kim') && [] === $pasts());
+    $given([5 => $dc(5, 'example1', ['kim' => $new])]);
+    TableDb::past(3, $one, 'example1');
+    $check('Kerberos, example1 is back: another ID', 'kim@example1' === $named($kerberos('kim')) && $mine === $pasts());
+    $given([5 => $dc(5, 'example1', ['kim' => $one]), 2 => $dcs[2]]);
+    TableDb::past(3, $one, 'example1');
+    $check('Kerberos, example1 is back with another domain', 3 === $kerberos('kim', 'example1') && 'kim@example2' === $named($kerberos('kim', 'example2')));
+    $given([5 => $dc(5, 'example1', ['kim' => $one]), 2 => $none[2]]);
+    TableDb::past(3, $one, 'example1');
+    $check('Kerberos, and another server has another kim: refused', 0 === $kerberos('kim') && $mine === $pasts());
+
+    // A whole address, as for userPrincipalName and mail.
+    $mail = static function ($external) use ($dc) {
+        $of = $dc(5, 'example1', ['kim@example1' => $external]);
+        $of['row']['userNamAttr'] = 'mail';
+        return [5 => $of];
+    };
+    foreach (['the same ID' => [$one, 3, []], 'another ID' => [$new, 11, $mine]] as $label => list($external, $wanted, $left)) {
+        $given($mail($external));
+        TableUser::$rows = [3 => ['name' => 'kim@example1'] + TableUser::$rows[3]];
+        TableDb::past(3, $one, 'example1');
+        $check("a whole address and $label", $wanted === $signIn('kim@example1') && $left === $pasts() && ['kim@example1', 'kim'][$wanted > 3] === $named($wanted));
     }
 
     /*
@@ -318,6 +490,36 @@ namespace {
         });
         $check("the last administrator: $label: $text", $refuses === (false !== strpos($text, 'no administrator who can sign in')) && $refuses === ('' !== $text));
     }
+
+    // kim has only a past link, and the link of lee goes.
+    foreach (
+        [
+            'one domain, and a past link with a domain' => [[2 => $dcs[2]], 'example1', true],
+            'two domains, and a past link with a domain' => [[2 => $dcs[2], 3 => $dcs[3]], 'example1', true],
+            'two domains, and a past link without one' => [[2 => $dcs[2], 3 => $dcs[3]], null, true],
+            'one domain, and a past link without one' => [[2 => $dcs[2]], null, false]
+        ] as $label => list($left, $domain, $refuses)
+    ) {
+        $given($left, [2, $two, 4]);
+        TableUser::$rows += [4 => ['id' => 4, 'name' => 'lee'] + TableUser::$rows[3], 9 => ['id' => 9, 'name' => 'loc', 'authsource' => ''] + TableUser::$rows[3]];
+        TableDb::past(3, $one, $domain);
+        $admins = [3, 4];
+        FOG\Base\FOGBase::$FOGUser = new TableUser(9);
+        $judged->setValue(null, []);
+        $text = $refusal(static function () {
+            Route::deletemass('ldapidentity', ['id' => TableDb::$links[0]['id']]);
+        });
+        $check("the last administrator: $label: $text", $refuses === (false !== strpos($text, 'no administrator who can sign in')) && $refuses === ('' !== $text));
+    }
+
+    // Server 3 has no links, so there is nothing to keep.
+    $given([2 => $dcs[2], 3 => $dcs[3]], [2, $two, 4]);
+    $noPasts = true;
+    $judged->setValue(null, []);
+    $check('before the update of the plugin a server without links can go', '' === $refusal(static function () {
+        Route::deletemass('ldap', ['id' => 3]);
+    }));
+    $noPasts = false;
 
     echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
     exit($fails ? 1 : 0);

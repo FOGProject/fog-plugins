@@ -13,7 +13,9 @@
 
 namespace FOG\Plugins\LDAP\Hooks;
 
+use FOG\Plugins\LDAP\Items\LDAP;
 use FOG\Plugins\LDAP\Items\LDAPIdentity;
+use FOG\Plugins\LDAP\Items\LDAPPastLink;
 
 /**
  * Shows and removes the directory links of an account on the user edit page.
@@ -73,7 +75,7 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         ]);
     }
     /**
-     * Adds the tab when the account has a link.
+     * Adds the tab when the account has a link, or had one.
      *
      * @param mixed $arguments The arguments to change.
      *
@@ -87,31 +89,81 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         }
         $user = $arguments['obj'];
         $links = LDAPIdentity::forUser($user->get('id'));
-        if (count($links) < 1) {
+        $pasts = LDAPPastLink::forUser($user->get('id'));
+        if (!$links && !$pasts) {
             return;
         }
         $arguments['pluginsTabData'][] = [
             'name' => _('Directory Links'),
             'id' => self::TAB,
-            'generator' => function () use ($user, $links) {
-                $this->renderTab($user, $links);
+            'generator' => function () use ($user, $links, $pasts) {
+                $this->renderTab($user, $links, $pasts);
             }
         ];
     }
     /**
-     * Renders the links.
+     * What the dialog says, by what happens after the removal.
      *
-     * @param User  $user       the user being edited
-     * @param array $links rows from LDAPIdentity::forUser()
+     * @return array HTML
+     */
+    private static function _dialogTexts()
+    {
+        $other = '<p>' . _('If the account has a link to another LDAP server, that server must accept the same sign-in. To let a new directory entry use the account, remove every link that belongs to the old one.') . '</p>';
+        $owner = '<p class="mb-0">' . _('Remove a link only when the username still belongs to the person who owns this account. If somebody else has the username now, delete the account.') . '</p>';
+        $release = '<p class="mb-0">' . _('To release the account, also remove the past link that this table shows after that.') . '</p>';
+        return [
+            'reserved' => '<p>' . _('The account stays reserved for the person of this link. Only the same directory entry, at an LDAP server with the same domain, can sign in and get the link back. The account keeps its roles and its API tokens.') . '</p>' . $release,
+            'closed' => '<p>' . _('The account stays reserved, and nobody can get this link back, because this LDAP server has no domain and other servers do. The account keeps its roles and its API tokens.') . '</p>' . $release,
+            'open' => '<p>' . _('The next person who signs in with this username at this LDAP server gets this account, with its roles. The API tokens of the account stay valid.') . '</p>' . $other . $owner,
+            'past' => '<p>' . _('This releases the account. After that, the next person who signs in with this username can get this account, with its roles. The API tokens of the account stay valid.') . '</p>'
+                . '<p>' . _('If this table shows other links, remove them too.') . '</p>' . $owner
+        ];
+    }
+    /**
+     * One row of the table.
+     *
+     * @param array  $row   a link or a past link
+     * @param string $where HTML: the server, or what is left of it
+     * @param string $key   the POST key: linkid or pastid
+     * @param string $text  a key of _dialogTexts()
      *
      * @return void
      */
-    public function renderTab($user, array $links)
+    private static function _renderRow(array $row, $where, $key, $text)
     {
+        $id = (int)$row['id'];
+        echo '<tr><td class="text-break">' . $where . '</td>';
+        foreach (['name', 'external', 'createdTime'] as $column) {
+            echo '<td class="text-break">' . \Initiator::e($row[$column]) . '</td>';
+        }
+        echo '<td>' . \FOG\Base\FOGPage::makeButton(
+            self::TAB . '-remove-' . $key . '-' . $id,
+            _('Remove'),
+            'btn btn-danger float-start ldap-link-remove',
+            'type="button" data-key="' . $key . '" data-id="' . $id . '" data-text="' . $text . '"'
+        ) . '</td></tr>';
+    }
+    /**
+     * Renders the links and the past links.
+     *
+     * @param User  $user  the user being edited
+     * @param array $links rows from LDAPIdentity::forUser()
+     * @param array $pasts rows from LDAPPastLink::forUser()
+     *
+     * @return void
+     */
+    public function renderTab($user, array $links, array $pasts)
+    {
+        $domains = $links ? LDAP::domains() : [];
         echo '<div class="card card-primary card-outline">';
         echo '<div class="card-header">';
         echo '<h4 class="card-title">' . _('Linked Directory Entries') . '</h4>';
-        echo '<p class="form-text">' . _('Only these directory entries can sign in to this FOG account, also when another entry gets the username.') . '</p>';
+        if ($links) {
+            echo '<p class="form-text">' . _('Only these directory entries can sign in to this FOG account, also when another entry gets the username.') . '</p>';
+        }
+        if ($pasts) {
+            echo '<p class="form-text">' . _('A past link is a link that was removed, alone or with its LDAP server. When it has a domain, the account stays reserved for that person until you remove the past link.') . '</p>';
+        }
         echo '</div>';
         echo '<div class="card-body">';
         echo '<table id="' . self::TAB . '-table" class="table table-bordered table-striped">';
@@ -121,7 +173,7 @@ class AddLDAPUserTab extends \FOG\Base\Hook
                 _('LDAP Server'),
                 _('Username'),
                 _('External ID'),
-                _('Linked On'),
+                $links ? ($pasts ? _('Linked or Removed On') : _('Linked On')) : _('Removed On'),
                 _('Action')
             ] as $heading
         ) {
@@ -129,28 +181,29 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         }
         echo '</tr></thead><tbody>';
         foreach ($links as $row) {
-            $id = (int)$row['id'];
-            echo '<tr><td>' . \Initiator::e($row['server'])
-                . '<br><small class="text-body-secondary text-break">'
-                . \Initiator::e($row['address']) . '</small></td>';
-            foreach (['name', 'external', 'createdTime'] as $column) {
-                echo '<td class="text-break">' . \Initiator::e($row[$column]) . '</td>';
-            }
-            echo '<td>' . \FOG\Base\FOGPage::makeButton(
-                self::TAB . '-remove-' . $id,
-                _('Remove'),
-                'btn btn-danger float-start ldap-link-remove',
-                'type="button" data-linkid="' . $id . '"'
-            ) . '</td></tr>';
+            $where = \Initiator::e($row['server'])
+                . '<br><small class="text-body-secondary text-break">' . \Initiator::e($row['address']) . '</small>';
+            $text = isset($domains[(int)$row['serverID']]) ? 'reserved' : (count($domains) > 1 ? 'closed' : 'open');
+            self::_renderRow($row, $where, 'linkid', $text);
+        }
+        foreach ($pasts as $row) {
+            $where = '' === (string)$row['domain']
+                ? _('Past link, no domain')
+                /* translators: %s is a domain, such as example.com */
+                : sprintf(_('Past link, domain %s'), \Initiator::e($row['domain']));
+            $where .= '<br><small class="text-body-secondary">' . _('The LDAP server or the link was removed.') . '</small>';
+            self::_renderRow($row, $where, 'pastid', 'past');
         }
         echo '</tbody></table>';
+        $texts = '';
+        foreach (self::_dialogTexts() as $key => $html) {
+            $texts .= '<div class="ldap-link-text d-none" data-text="' . $key . '">' . $html . '</div>';
+        }
         echo '</div>';
         echo '<div class="card-footer">' . \FOG\Base\FOGPage::makeModal(
             'ldapLinkRemoveModal',
             '<h4 class="modal-title">' . _('Remove Directory Link') . '</h4>',
-            '<p>' . _('The next person who signs in with this username at this LDAP server gets this account, with its roles. The API tokens of the account stay valid.') . '</p>'
-            . '<p>' . _('If the account has a link to another LDAP server, that server must accept the same sign-in. To let a new directory entry use the account, remove every link that belongs to the old one.') . '</p>'
-            . '<p class="mb-0">' . _('Remove a link only when the username still belongs to the person who owns this account. If somebody else has the username now, delete the account.') . '</p>',
+            $texts,
             \FOG\Base\FOGPage::makeButton(
                 'ldapLinkRemoveCancel',
                 _('Cancel'),
@@ -168,7 +221,7 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         echo '</div>';
     }
     /**
-     * Removes a link that was posted from the tab.
+     * Removes a link or a past link that was posted from the tab.
      *
      * @param mixed $arguments The arguments to change.
      *
@@ -187,16 +240,21 @@ class AddLDAPUserTab extends \FOG\Base\Hook
             if (!isset($_POST['removelink'])) {
                 throw new \Exception(_('Nothing was selected'));
             }
-            $link = new LDAPIdentity(
-                (int)filter_input(INPUT_POST, 'linkid', FILTER_VALIDATE_INT)
-            );
-            // The page of one account must not answer for another.
-            if (!$link->isValid()
-                || (int)$link->get('userID') !== (int)$arguments['User']->get('id')
-            ) {
-                throw new \Exception(_('The link no longer exists. Load the page again.'));
+            $pastId = (int)filter_input(INPUT_POST, 'pastid', FILTER_VALIDATE_INT);
+            if ($pastId > 0) {
+                LDAPPastLink::release($arguments['User'], $pastId);
+            } else {
+                $link = new LDAPIdentity(
+                    (int)filter_input(INPUT_POST, 'linkid', FILTER_VALIDATE_INT)
+                );
+                // The page of one account must not answer for another.
+                if (!$link->isValid()
+                    || (int)$link->get('userID') !== (int)$arguments['User']->get('id')
+                ) {
+                    throw new \Exception(_('The link no longer exists. Load the page again.'));
+                }
+                $link->removeLink();
             }
-            $link->removeLink();
             $arguments['msg'] = json_encode(
                 [
                     'msg' => _('The link is removed.'),

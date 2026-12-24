@@ -673,7 +673,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             throw new \Exception('the account is linked to another entry of this server', self::NOT_THEIRS);
         }
         if ($user->isValid()
-            && (!self::_isOwned($user) || $servers || LDAPPastLink::has($user->get('id')))
+            && (!self::_isOwned($user) || $servers || LDAPPastLink::forUser($user->get('id')))
         ) {
             // Somebody else has the short name.
             if ('' === $answer['external']) {
@@ -760,7 +760,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             || !self::_isOwned($user)
             || !self::_isSameName($user->get('name'), $pick['name'])
             || LDAPIdentity::related($user->get('id'), [])
-            || LDAPPastLink::has($user->get('id'))
+            || LDAPPastLink::forUser($user->get('id'))
         ) {
             return null;
         }
@@ -833,6 +833,68 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return self::AUTH_SOURCE === trim((string)$user->get('authsource'));
     }
     /**
+     * The answer of the one server that has a domain, when a past link
+     * decides about the sign-in.
+     *
+     * @param array $answers    the servers that accepted the person
+     * @param bool  $isReserved whether a past link keeps the account that has
+     *                          the name
+     *
+     * @throws \Exception when the database cannot answer, or it is not clear
+     * @return array|null null when only the usual rules decide
+     */
+    private static function _answerWithDomain(array $answers, $isReserved)
+    {
+        $domains = LDAPPastLink::isInstalled() ? LDAP::domains() : [];
+        foreach ($answers as $answer) {
+            $domain = $domains[(int)$answer['server']->get('id')] ?? '';
+            if ('' !== $domain && ($isReserved || self::_accountOfPastLink($domain, $answer['external']))) {
+                return $answer + ['domain' => $domain];
+            }
+        }
+        return null;
+    }
+    /**
+     * Finds, or creates, the account when a past link decides and only one
+     * server has a domain. The rules are those for two or more domains, and
+     * only that server counts.
+     *
+     * @param string          $name    the username
+     * @param \FOG\Items\User $named   the account that has the name
+     * @param array           $answer  the result of _answerWithDomain()
+     * @param array           $answers the servers that accepted the person
+     * @param array           $others  the other servers
+     * @param int             $tries   how often to try
+     *
+     * @throws \Exception with the reason for the log when it is refused
+     * @return array the account, and the answers that count
+     */
+    private static function _accountAfterPastLink($name, $named, array $answer, array $answers, array $others, $tries)
+    {
+        // Kerberos proves a name, so all entries must be the same one.
+        self::_assertOnePerson($name, $named, $answers, []);
+        foreach ($answers as $each) {
+            if ($each['server'] !== $answer['server']) {
+                $others[] = $each['server'];
+            }
+        }
+        $end = '@' . $answer['domain'];
+        $short = strtolower(substr($name, -strlen($end))) === $end ? substr($name, 0, -strlen($end)) : $name;
+        return self::_accountInDomain(
+            [
+                'server' => (int)$answer['server']->get('id'),
+                'domain' => $answer['domain'],
+                'short' => $short,
+                'name' => $answer['server']->nameInDomain($short, $answer['domain']),
+                'account' => 0,
+                'several' => false
+            ],
+            $answer,
+            $others,
+            $tries
+        );
+    }
+    /**
      * Finds, or creates, the account of the person whom the servers accepted.
      *
      * The external ID of the directory entry decides (LDAPIdentity). The name
@@ -880,6 +942,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 throw new \Exception('another account took the name');
             }
             $hasLink = in_array((int)$user->get('id'), array_filter(array_column($links, 'user')), true);
+            $isReserved = !$hasLink && $user->isValid() && LDAPPastLink::forUser($user->get('id'), true);
+            $answer = null === $others ? null : self::_answerWithDomain($answers, $isReserved);
+            if ($answer) {
+                return self::_accountAfterPastLink($name, $named, $answer, $answers, $others, $tries);
+            }
             self::_assertSameKind($answers, $hasLink);
             /**
              * The column compares names without accents and in a loose way,
@@ -897,7 +964,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 }
             }
             // An account that has a link belongs to somebody else.
-            if (null !== $others && !$hasLink) {
+            // So does a reserved one, and _linkAnswers() says why.
+            if (null !== $others && !$hasLink && !$isReserved) {
                 self::_assertOnePerson($name, $user, $answers, $others);
             }
         }
@@ -1220,6 +1288,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
         foreach (self::_isProved($answers) ? $answers : [] as $answer) {
             $confirmed = $confirmed || self::_isOwnLink($own, $answer);
         }
+        // Read under the lock, because the link below makes FOG forget them.
+        $past = [];
+        foreach ($own || $userId < 1 ? [] : LDAPPastLink::forUser($userId, !$server) as $row) {
+            $past[] = [(string)$row['domain'], (string)$row['external']];
+        }
+        $domains = $past ? LDAP::domains() : [];
         $accepted = [];
         $new = [];
         $refused = [];
@@ -1227,7 +1301,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
             $external = $answer['external'];
             $reason = '';
             $isNew = '' !== $external && !self::_isOwnLink($own, $answer);
-            if ('' === $external) {
+            if ($past && !in_array([$domains[(int)$answer['server']->get('id')] ?? '', $external], $past, true)) {
+                $reason = 'the account belongs to another person, whose link was removed. '
+                    . 'An administrator can release it on the page of the account';
+            } elseif ('' === $external) {
                 if ($own && !$confirmed) {
                     $reason = 'the server gives no external ID, and the account has a link';
                 }
@@ -1483,6 +1560,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if (!$named->isValid()
             || in_array((int)$named->get('id'), array_column($links, 'user'), true)
             || !self::_isSameName($named->get('name'), $name)
+            || LDAPPastLink::forUser($named->get('id'), true)
         ) {
             // The account of somebody else.
             return new \FOG\Items\User(0);

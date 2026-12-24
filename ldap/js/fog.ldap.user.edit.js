@@ -6,11 +6,16 @@
     var confirmButton = $('#ldapLinkRemoveConfirm');
 
     $('.ldap-link-remove').on('click', function() {
-        confirmButton.data('linkid', $(this).data('linkid'));
+        var button = $(this);
+        // The key is linkid, or pastid for a past link.
+        confirmButton.data({key: button.data('key'), id: button.data('id')});
+        modal.find('.ldap-link-text').addClass('d-none')
+            .filter('[data-text="' + button.data('text') + '"]').removeClass('d-none');
         modal.modal('show');
     });
     confirmButton.on('click', function() {
-        var data = {linkid: confirmButton.data('linkid'), removelink: 1};
+        var data = {removelink: 1};
+        data[confirmButton.data('key')] = confirmButton.data('id');
         confirmButton.prop('disabled', true);
         $.apiCall(confirmButton.attr('method'), confirmButton.attr('action'), data, function(err) {
             confirmButton.prop('disabled', false);

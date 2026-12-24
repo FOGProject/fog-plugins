@@ -24,6 +24,9 @@ namespace FOG\Base {
         public function __construct()
         {
         }
+        public static function checkAuthAndCSRF()
+        {
+        }
         public static function getToken($length)
         {
             return 'random';
@@ -56,10 +59,21 @@ namespace FOG\Base {
         }
         public function load()
         {
-            foreach ($GLOBALS['servers'][$this->get('id')]['row'] ?? [] as $key => $value) {
+            if ('ldapIdentity' === ($this->databaseTable ?? '')) {
+                $rows = array_column(\TableDb::$links, null, 'id');
+                $row = $rows[$this->get('id')] ?? ['id' => 0, 'server' => 0, 'external' => '', 'user' => 0, 'name' => ''];
+                $row = ['id' => $row['id'], 'serverID' => $row['server'], 'externalID' => $row['external'], 'userID' => $row['user'], 'name' => $row['name']];
+            } else {
+                $row = $GLOBALS['servers'][$this->get('id')]['row'] ?? [];
+            }
+            foreach ($row as $key => $value) {
                 $this->set($key, $value);
             }
             return $this;
+        }
+        public function isValid()
+        {
+            return (int)$this->get('id') > 0;
         }
         public function key($key)
         {
@@ -195,6 +209,10 @@ namespace FOG\Auth {
         public static function lockAdminGuard()
         {
             isset($GLOBALS['onLock']) && $GLOBALS['onLock']();
+        }
+        public static function can($permission)
+        {
+            return empty($GLOBALS['notFull']);
         }
         public static function unlockAdminGuard()
         {
@@ -585,7 +603,7 @@ namespace {
     {
         /** ldapIdentity: rows of id, server, external, user and name. */
         public static $links = [];
-        /** ldapPastLink: rows of id, user, external and domain. */
+        /** ldapPastLink: rows of id, user, external, domain and name. */
         public static $pasts = [];
         /** ldapUserGrant: account => rows of type and id. */
         public static $grants = [];
@@ -694,13 +712,32 @@ namespace {
                         && !in_array((string)$row['user'], explode(',', $part[2] ?? ''), true)
                     ) {
                         $domain = strtolower(trim($GLOBALS['servers'][$row['server']]['row']['domain'] ?? ''));
-                        self::past($row['user'], $row['external'], '' === $domain ? null : $domain);
+                        self::past($row['user'], $row['external'], '' === $domain ? null : $domain, $row['name']);
                     }
                 }
-            } elseif (0 === strpos($sql, 'SELECT `plID` FROM `ldapPastLink`')) {
+            } elseif (0 === strpos($sql, 'SELECT `plID` AS `id`')) {
                 foreach (self::$pasts as $row) {
-                    if ($row['user'] === $bind['user']) {
-                        $this->_rows[] = ['plID' => $row['id']];
+                    if ($row['user'] === $bind['user']
+                        && (null !== $row['domain'] || false === strpos($sql, '`plDomain` IS NOT NULL'))
+                    ) {
+                        $this->_rows[] = $row + ['createdTime' => '2026-12-24 10:00:00'];
+                    }
+                }
+            } elseif (0 === strpos($sql, 'SELECT `plUserID` AS `user` FROM `ldapPastLink`')) {
+                foreach (self::$pasts as $row) {
+                    if (null !== $row['domain'] || false === strpos($sql, '`plDomain` IS NOT NULL')) {
+                        $this->_rows[] = ['user' => $row['user']];
+                    }
+                }
+            } elseif (0 === strpos($sql, 'DELETE FROM `ldapPastLink` WHERE `plID` = :id')) {
+                self::$pasts = array_values(array_filter(self::$pasts, static function ($row) use ($bind) {
+                    return $row['id'] !== $bind['id'];
+                }));
+            } elseif (0 === strpos($sql, 'SELECT `liID` AS `id`, `lsID` AS `serverID`')) {
+                foreach (self::$links as $row) {
+                    if ($row['user'] === $bind['user'] && isset($GLOBALS['servers'][$row['server']])) {
+                        $of = $GLOBALS['servers'][$row['server']]['row'];
+                        $this->_rows[] = ['serverID' => $row['server'], 'server' => $of['name'], 'address' => $of['address'], 'createdTime' => '2026-12-01 09:00:00'] + $row;
                     }
                 }
             } elseif (0 === strpos($sql, 'SELECT DISTINCT `plUserID` AS `user`')) {
@@ -797,11 +834,11 @@ namespace {
             self::$links[] = compact('id', 'server', 'external', 'user', 'name');
         }
         /** Adds a row to ldapPastLink. */
-        public static function past($user, $external, $domain)
+        public static function past($user, $external, $domain, $name = 'seen')
         {
             static $id = 0;
             $id++;
-            self::$pasts[] = compact('id', 'user', 'external', 'domain');
+            self::$pasts[] = compact('id', 'user', 'external', 'domain', 'name');
         }
         private static function _tables()
         {

@@ -19,8 +19,8 @@ use FOG\Plugins\LDAP\Util\LDAPDatabase;
  * A link between a FOG account and a directory entry that was removed.
  *
  * An account that lost its link still belongs to one person. Without this
- * row it looks like an account that never had one, and with two or more
- * domains the next person with the name would get it.
+ * row it looks like an account that never had one, and the next person with
+ * the name would get it.
  *
  * LDAPDeleteMassItems and LDAPIdentity::removeLink() keep a link here, and
  * LDAPIdentity::link() forgets the past links of an account that has a link
@@ -131,18 +131,74 @@ class LDAPPastLink extends \FOG\Base\FOGController
         }
     }
     /**
-     * Whether an account had a link that was removed.
+     * The past links of one account.
      *
-     * @param int $userId the FOG account
+     * Before the update of the plugin there are none, because until then no
+     * link can be removed.
+     *
+     * @param int  $userId     the FOG account
+     * @param bool $withDomain only those that have a domain. The others count
+     *                         only while two or more servers have one
      *
      * @throws \Exception when the database cannot answer
-     * @return bool
+     * @return array rows of id, name, external, domain and createdTime
      */
-    public static function has($userId)
+    public static function forUser($userId, $withDomain = false)
     {
-        return [] !== LDAPDatabase::readRows(
-            'SELECT `plID` FROM `ldapPastLink` WHERE `plUserID` = :user LIMIT 1',
+        return !self::isInstalled() ? [] : LDAPDatabase::readRows(
+            'SELECT `plID` AS `id`, `plName` AS `name`, `plExternalID` AS `external`, '
+            . '`plDomain` AS `domain`, `plCreatedTime` AS `createdTime` '
+            . 'FROM `ldapPastLink` WHERE `plUserID` = :user'
+            . ($withDomain ? ' AND `plDomain` IS NOT NULL' : '') . ' ORDER BY `plID`',
             ['user' => (int)$userId]
+        );
+    }
+    /**
+     * The accounts that have a past link.
+     *
+     * @param bool $withDomain as for forUser()
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array ids
+     */
+    public static function users($withDomain)
+    {
+        return array_column(!self::isInstalled() ? [] : LDAPDatabase::readRows(
+            'SELECT `plUserID` AS `user` FROM `ldapPastLink`'
+            . ($withDomain ? ' WHERE `plDomain` IS NOT NULL' : ''),
+            []
+        ), 'user');
+    }
+    /**
+     * Removes a past link, on the word of an administrator. Without any, the
+     * account is for the next person who signs in with its name.
+     *
+     * @param \FOG\Items\User $user the FOG account
+     * @param int             $id   the past link
+     *
+     * @throws \Exception with the reason when it is refused
+     * @return void
+     */
+    public static function release($user, $id)
+    {
+        LDAPIdentity::assertFullAccess();
+        $rows = array_column(self::forUser($user->get('id')), null, 'id');
+        // The page of one account must not answer for another.
+        if (!isset($rows[$id])) {
+            throw new \Exception(_('The link no longer exists. Load the page again.'));
+        }
+        self::$DB->query('DELETE FROM `ldapPastLink` WHERE `plID` = :id', [], ['id' => (int)$id]);
+        if (self::$DB->error) {
+            throw new \Exception(_('The link could not be removed. Load the page again.'));
+        }
+        LDAPIdentity::audit(
+            'ldap.pastlink.removed',
+            $user,
+            [
+                'domain' => (string)$rows[$id]['domain'],
+                'name' => (string)$rows[$id]['name'],
+                'id' => (string)$rows[$id]['external']
+            ]
         );
     }
     /**
