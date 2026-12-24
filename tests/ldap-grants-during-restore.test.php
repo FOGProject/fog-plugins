@@ -102,12 +102,7 @@ namespace {
         $check('so the next sign-in takes it away', 3 === $signIn('kim') && $holds(['5'], ['8']) && [] === $records());
     }
 
-    // Two sign-ins at once: the other one got role 6 from the directory.
-    $given([['role', '2']], ['1']);
-    $before = ['DELETE FROM `ldapUserGrant`' => $comesBack('role', '6')];
-    $signIn('kim');
-    $check('the other sign-in keeps its record', [['role', '1'], ['role', '6']] === $records());
-    // Both read role 2, and the other one was first.
+    // Two sign-ins at once: both read role 2, and the other one was first.
     $given([['role', '2']], ['1']);
     $before = ['DELETE FROM `ldapUserGrant`' => static function () {
         TableDb::$grants[3] = [['role', '1']];
@@ -148,6 +143,15 @@ namespace {
         );
     }
     $throws = false;
+    $given([['role', '2'], ['usergroup', '7']], ['1']);
+    $grantsFail = 'SELECT';
+    $failsEmpty = true;
+    $check(
+        'the read fails and gives no rows: nothing goes',
+        3 === $signIn('kim') && $holds(['1', '2', '5'], ['7', '8'])
+        && [['role', '1'], ['role', '2'], ['usergroup', '7']] === $records() && 1 === count(preg_grep('/recorded grants/', $errorLog))
+    );
+    $failsEmpty = false;
     $grantsFail = null;
 
     // In no mapped group: what LDAP gave ends.

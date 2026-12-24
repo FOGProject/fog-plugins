@@ -1235,9 +1235,10 @@ class OIDCFlow extends \FOG\Base\FOGBase
                 )
                 ->fetch('', 'fetch_all')
                 ->get();
-            // PDODB reports a failed query as false rather than throwing
-            // (throwOnQueryError is off).
-            if (!is_array($rows)) {
+            // PDODB reports a failed query as false, or as no rows and an
+            // error, rather than throwing (throwOnQueryError is off). Each
+            // query resets the error.
+            if (!is_array($rows) || self::$DB->error) {
                 throw new \Exception('database error');
             }
         } catch (\Exception $e) {
@@ -1273,7 +1274,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * role restored from Recently Deleted, stays: the next sign-in takes that
      * role away when the provider does not give it. So does the record of a
      * role that the account has again, because another sign-in at the same
-     * time gave it.
+     * time gave it. An administrator can also give the role by hand between
+     * the save and this DELETE. The database cannot tell the two apart, so
+     * that role keeps its record too, and the next sign-in takes it away.
      *
      * @param User       $user    the user that was just saved
      * @param array      $roleIds  the roles this sign-in granted

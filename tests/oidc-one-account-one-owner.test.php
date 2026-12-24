@@ -363,6 +363,8 @@ namespace {
         public $gives = [];
         /** The first word of a query of oidcUserGrant that fails. */
         public $grantsFail = 'none';
+        /** Core gives [] and not false for a query that fails in execute(). */
+        public $failsEmpty = false;
         /** What another request does before a query that starts with the key. */
         public $meanwhile = [];
         private $_rows = [];
@@ -383,7 +385,7 @@ namespace {
             $grant = [$bind['user'] ?? 0, $bind['type'] ?? '', (string)($bind['target'] ?? '')];
             if ($has('`oidcUserGrant`') && 0 === strpos($sql, $this->grantsFail)) {
                 $this->error = 'gone away';
-                $this->_rows = false;
+                $this->_rows = $this->failsEmpty ? [] : false;
                 if (self::$throwOnQueryError) {
                     throw new \PDOException('gone away');
                 }
@@ -1354,6 +1356,14 @@ namespace {
         $check("a record cannot be written: the one from before stays$how", $enters() && [['role', '1']] === $records() && 1 === count(preg_grep('/granted targets/', $GLOBALS['errorLog'])));
     }
     ProofDb::$throwOnQueryError = false;
+    $given([['role', '2'], ['usergroup', '6']], ['1']);
+    FOGBase::$DB->grantsFail = 'SELECT';
+    FOGBase::$DB->failsEmpty = true;
+    $check(
+        'the read fails and gives no rows: nothing goes',
+        $enters() && $holds(['1', '2', '5'], ['6', '8']) && [['role', '1'], ['role', '2'], ['usergroup', '6']] === $records()
+        && 1 === count(preg_grep('/recorded grants/', $GLOBALS['errorLog']))
+    );
 
     if (!$old) {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);

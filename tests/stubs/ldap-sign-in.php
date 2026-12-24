@@ -618,7 +618,8 @@ namespace {
      *
      * With 'noPasts' the step that makes ldapPastLink did not run. With
      * 'pastsFail' it holds the first word of a query of it that fails, and with
-     * 'grantsFail' that of a query of ldapUserGrant.
+     * 'grantsFail' that of a query of ldapUserGrant. With 'failsEmpty' the last
+     * one gives no rows and not false.
      */
     class TableDb
     {
@@ -665,7 +666,10 @@ namespace {
                 return $this->_fail('gone away', 2006);
             }
             if (false !== strpos($sql, '`ldapUserGrant`') && 0 === strpos($sql, $GLOBALS['grantsFail'] ?? 'none')) {
-                return $this->_fail('gone away', 2006);
+                $this->_fail('gone away', 2006);
+                // Core gives [] for a query that fails in execute().
+                $this->_rows = empty($GLOBALS['failsEmpty']) ? false : [];
+                return $this;
             }
             if ('START TRANSACTION' === $sql) {
                 $this->_saved = self::_tables();

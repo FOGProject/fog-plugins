@@ -6,11 +6,12 @@
  * links. Every person signs in twice from the same start: while no server has
  * a domain (the reference), and after FOG set the domains.
  *
- *   1. Who got in without a choice still gets in, to the same account. The one
- *      exception: a new account beside a disabled one that has a past link,
- *      with a domain, to an entry that accepted the sign-in. With a chosen
- *      domain the rule holds when its server accepts the typed name, and
- *      counted for the account in the reference.
+ *   1. Who got in without a choice still gets in, to the same account, with two
+ *      exceptions. A new account beside a disabled one that has a past link,
+ *      with a domain, to an entry that accepted the sign-in. And two accounts
+ *      that have a past link to one entry, so FOG cannot say whose it is. With
+ *      a chosen domain the rule holds when its server accepts the typed name,
+ *      and counted for the account in the reference.
  *   2. Who gets in has the account that they had, or a new one. Nobody gets
  *      the account of another person, unless the reference gives it too. A
  *      new account in place of a refusal never stands beside a disabled one
@@ -370,7 +371,7 @@ namespace {
     };
 
     $fails = [];
-    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'refused beside a past link' => 0, 'no choice, refused beside a disabled one' => 0,'as recorded' => 0];
+    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'refused beside a past link' => 0, 'no choice, refused beside a disabled one' => 0, 'as recorded' => 0];
     $n = 0;
     $fixture = __DIR__ . '/fixtures/ldap-domains-reference.txt';
     $expected = [];

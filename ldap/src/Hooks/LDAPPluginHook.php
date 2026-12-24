@@ -1437,8 +1437,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         } elseif (!$byLink) {
             $user = $named;
             self::_assertNameDecides($name, $user, $links, $answers, $others);
-            // A link of one of these entries was found above, also of a
-            // disabled account. A past link counts only without a link.
+            // _byPastLink() skips an account that has a link elsewhere. A
+            // disabled one must still refuse.
             foreach ($user->isValid() ? [] : $answers as $answer) {
                 self::_assertEnabled(self::_pastUsers($answer['server'], [$answer['external']]));
             }
@@ -2418,9 +2418,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 )
                 ->fetch('', 'fetch_all')
                 ->get();
-            // PDODB reports a failed query as false rather than throwing
-            // (throwOnQueryError is off).
-            if (!is_array($rows)) {
+            // PDODB reports a failed query as false, or as no rows and an
+            // error, rather than throwing (throwOnQueryError is off). Each
+            // query resets the error.
+            if (!is_array($rows) || self::$DB->error) {
                 throw new \Exception('database error');
             }
         } catch (\Exception $e) {
@@ -2460,7 +2461,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * goes. A record that appeared since then, such as one of a role restored
      * from Recently Deleted, stays: the next login takes that role away when
      * the directory does not give it. So does the record of a role that the
-     * account has again, because another login at the same time gave it.
+     * account has again, because another login at the same time gave it. An
+     * administrator can also give the role by hand between the save and this
+     * DELETE. The database cannot tell the two apart, so that role keeps its
+     * record too, and the next login takes it away.
      *
      * @param User       $userObj  the user that was just saved
      * @param array      $roleIds  the roles this login granted
