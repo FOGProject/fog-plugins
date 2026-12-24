@@ -116,10 +116,10 @@ namespace {
     // The Kerberos rule. '' is a save that went through.
     $save = static function (array $stored, array $set) {
         $ldap = 'FOG\Plugins\LDAP\Items\LDAP';
-        \FOG\Base\FOGController::$stored[$ldap] = $stored ? [1 => ['id' => 1, 'name' => 'a'] + $stored] : [];
+        \FOG\Base\FOGController::$stored[$ldap] = $stored ? [1 => ['id' => 1, 'name' => 'a', 'address' => 'dc1'] + $stored] : [];
         \FOG\Base\FOGController::$saved = [];
         $server = new $ldap($stored ? 1 : 0);
-        foreach ($set as $key => $value) {
+        foreach ($set + ['address' => 'dc1'] as $key => $value) {
             $server->set($key, $value);
         }
         try {

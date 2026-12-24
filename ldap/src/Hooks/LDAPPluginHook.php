@@ -775,12 +775,31 @@ class LDAPPluginHook extends \FOG\Base\Hook
         foreach ($answers as $answer) {
             if ($LDAP->findsSamePerson($answer['server'])
                 && (LDAPIdentity::shareEntry($LDAP->get('id'), $answer['server']->get('id'))
-                || $answer['lists']($LDAP->get('address')))
+                || self::_listsEach($answer['lists'], $LDAP))
             ) {
                 return true;
             }
         }
         return false;
+    }
+    /**
+     * Whether a directory lists every address of a server. An address that it
+     * does not list can be another directory.
+     *
+     * @param callable                      $lists says it for one address
+     * @param \FOG\Plugins\LDAP\Items\LDAP $LDAP  the server
+     *
+     * @return bool
+     */
+    private static function _listsEach(callable $lists, $LDAP)
+    {
+        $addresses = $LDAP::addresses($LDAP->get('address'));
+        foreach ($addresses as $address) {
+            if (!$lists($address)) {
+                return false;
+            }
+        }
+        return [] !== $addresses;
     }
     /**
      * Decides about each server, creates the account when there is none, and

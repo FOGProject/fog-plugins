@@ -96,7 +96,7 @@ namespace {
 
     $save = static function (array $stored, array $set) {
         $ldap = 'FOG\Plugins\LDAP\Items\LDAP';
-        \FOG\Base\FOGController::$stored[$ldap][1] = ['id' => 1, 'name' => 'a', 'address' => 'dc1'] + $stored;
+        \FOG\Base\FOGController::$stored[$ldap][1] = $stored + ['id' => 1, 'name' => 'a', 'address' => 'dc1'];
         try {
             $server = new $ldap(1);
             foreach ($set as $key => $value) {
@@ -112,6 +112,23 @@ namespace {
     $page = ['tlsVerify' => 'inherit', 'nestedGroups' => 'off', 'kerberosRealms' => 'A.EXAMPLE,B.EXAMPLE'];
     $check('LDAP: the spelling the page posts is not a change', 0 === $save($blank, $page));
     $check('LDAP: another realm is a change', 403 === $save($blank, ['kerberosRealms' => 'C.EXAMPLE'] + $page));
+
+    // A blank strategy is off, also when the save does not name it.
+    foreach (['', ' '] as $strategy) {
+        $row = ['nestedGroups' => $strategy] + $page;
+        $check("LDAP: a row with the strategy '$strategy' can be renamed", 0 === $save($row, ['name' => 'z']));
+        $check("LDAP: '$strategy' to off is not a change", 0 === $save($row, ['nestedGroups' => 'off']));
+        foreach (['expand', 'chain'] as $set) {
+            $check("LDAP: '$strategy' to $set is a change", 403 === $save($row, ['nestedGroups' => $set]));
+            $check("LDAP: $set to '$strategy' is a change", 403 === $save(['nestedGroups' => $set] + $page, ['nestedGroups' => $strategy]));
+        }
+        $check("LDAP: '$strategy' and another address is a change", 403 === $save($row, ['address' => 'dc2']));
+    }
+
+    $list = ['address' => 'dc1, dc2,, DC1,'] + $page;
+    $check('LDAP: the clean list of the same addresses is not a change', 0 === $save($list, ['name' => 'z']));
+    $check('LDAP: another order of the addresses is a change', 403 === $save($list, ['address' => 'dc2,dc1']));
+    $check('LDAP: one address more is a change', 403 === $save($list, ['address' => 'dc1,dc2,dc3']));
 
     $check('LDAP: a space inside a realm is a change', 403 === $save($blank, ['kerberosRealms' => 'A. EXAMPLE,B.EXAMPLE'] + $page));
     $check(
