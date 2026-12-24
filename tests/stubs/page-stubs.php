@@ -85,8 +85,8 @@ namespace {
             foreach ($items as $id => $item) {
                 $value = $useidsel ? $id : $item;
                 $html .= '<option value="' . \Initiator::e($value) . '"'
-                    // As text: on PHP 7.4, 0 == '' would select the first option.
-                    . ((string)$value === (string)$selected ? ' selected' : '') . '>'
+                    // PHP 7.4 says 0 == '', and PHP 8 does not.
+                    . ('' !== $selected && $value == $selected ? ' selected' : '') . '>'
                     . \Initiator::e($item) . '</option>';
             }
             return $html . '</select>';
