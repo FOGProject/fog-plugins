@@ -4,7 +4,7 @@
 #
 # Same convention and same runner shape as fogproject's tests/run-all.sh:
 # standalone scripts, exit 0 for pass and non-zero for fail, no framework and
-# no database. Kept as a separate copy rather than shared because this
+# no database needed. Kept as a separate copy rather than shared because this
 # repository is fetched on its own (bin/fetch-plugins.sh) and cannot assume a
 # fogproject checkout is anywhere nearby.
 #
@@ -12,8 +12,9 @@
 #
 # The tests run up to $FOG_TEST_JOBS at once (default: nproc), each in its own
 # php process, through a self-call (`--one`) under xargs -P -- the same
-# mechanism as fogproject's runner. No fog-plugins test uses a database, so
-# there is no database chain here.
+# mechanism as fogproject's runner. A test that uses a database does so only
+# with FOG_TEST_DSN set, and names its database per run, so there is no
+# database chain here.
 #
 # Unlike fogproject's runner, a worker prints nothing. Each one writes its
 # test's output and exit status to the results directory, and the parent

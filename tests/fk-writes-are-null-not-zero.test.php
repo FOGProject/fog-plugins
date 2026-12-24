@@ -6,13 +6,10 @@
  * Image field as clearing to `0`. `hosts`.`hostImage` has a foreign key to
  * `images`.`imageID`, and 0 is not exempt from a constraint just because it
  * reads as an absence -- no image has id 0, so "Clear on all" on Image was
- * refused by the database outright. The schema half of that has been gated
- * for a while: foreign-keys-applied-per-plugin.test.php already requires
- * `location`.`lStorageNodeID` to be nullable and its legacy 0s swept. What
- * nothing gated was the WRITE half -- the column can be perfectly nullable
- * and the code can still put a 0 in it.
+ * refused by the database outright. A nullable column is only half of the
+ * answer: the code can still put a 0 in it.
  *
- * It found one. LocationDeleteMassItems::deletemassitems() cleaned up after
+ * It found one. The location plugin (removed for FOG 1.9) cleaned up after
  * a deleted storage node with
  *
  *     ->update(['storagenodeID' => $ids], '', 0)
@@ -26,7 +23,7 @@
  * commons/schema-constraints.php constrains. Their field names come from
  * each plugin's own $databaseFields. Example:
  *
- *     location.lStorageNodeID -> Location::storagenodeID
+ *     directoryOUs.doDomainID -> DirectoryGroups::domainID
  *
  * (subnetgroup.sgGroupID is classified `poly` and takes no constraint.)
  *
@@ -72,14 +69,7 @@ $failures = [];
 // column), so no constraint is expressible and there is nothing to comply
 // with.
 $constrained = [
-    // config -- a real reference that can be absent
-    'lStorageGroupID' => ['location', 'Location', 'storagegroupID'],
-    'lStorageNodeID' => ['location', 'Location', 'storagenodeID'],
     // junction -- one row per association
-    'laLocationID' => ['location', 'LocationAssociation', 'locationID'],
-    'laHostID' => ['location', 'LocationAssociation', 'hostID'],
-    'oaOUID' => ['ou', 'OUAssociation', 'ouID'],
-    'oaHostID' => ['ou', 'OUAssociation', 'hostID'],
     'doaOUID' => ['directorygroups', 'DirectoryGroupsAssociation', 'directorygroupsID'],
     'doaHostID' => ['directorygroups', 'DirectoryGroupsAssociation', 'hostID'],
     'doDomainID' => ['directorygroups', 'DirectoryGroups', 'domainID'],

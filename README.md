@@ -3,7 +3,7 @@
 The plugins that ship with [FOG Project](https://github.com/FOGProject/fogproject).
 One repository, one release, per-plugin versions in each manifest.
 
-This is the source of truth for the 14 bundled plugins. The FOG build pins a
+This is the source of truth for the 12 bundled plugins. The FOG build pins a
 revision of this repository and lays its contents into
 `packages/web/lib/plugins/` in the tarball.
 
@@ -89,10 +89,8 @@ the rest.
 | `directorygroups` | 1.6.0 | Group hosts by Active Directory OU, across one or more domains |
 | `helloworld` | 1.6.0 | Skeleton example: config, model, manager, page, hooks, JS |
 | `ldap` | 1.6.0 | Authenticate FOG users against an LDAP or AD directory |
-| `location` | 1.6.0 | Serve images from the storage node nearest a host — multi-site installs |
 | `ntfy` | 1.6.0 | Notifications via ntfy.sh or a self-hosted ntfy server |
 | `oidc` | 1.6.0 | Sign in through an OpenID Connect provider; the reference for a plugin that adds a route rather than a resource |
-| `ou` | 1.6.0 | Predefine Active Directory OUs and associate them with hosts |
 | `pushbullet` | 1.6.0 | Pushbullet notifications |
 | `slack` | 1.6.0 | Slack API integration |
 | `subnetgroup` | 1.6.0 | Assign hosts to groups automatically by IP subnet |
@@ -111,6 +109,11 @@ half-failed upgrade could remove, the wrong home for it. Site moved into
 `capone` is gone too. FOG 1.9 replaces it with **Deploy by Hardware Model** in core
 ([fogproject#3584](https://github.com/FOGProject/fogproject/issues/3584)), and its upgrade
 converts the rules of an active Capone. FOG 1.8 pins a release that still has it: v1.6.49 or older.
+
+`location` and `ou` are gone too ([fogproject#3688](https://github.com/FOGProject/fogproject/issues/3688)).
+FOG 1.9 replaces `location` with sites. It replaces `ou` with the Organizational Unit field of the
+host, or with Directory Groups. The upgrade converts the data of an active plugin. FOG 1.8 pins a
+release that still has them: v1.6.49 or older.
 
 ## Writing a plugin
 
@@ -132,7 +135,7 @@ Filtered out of `FOGProject/fogproject` with `git-filter-repo`, keeping both
 `packages/web/lib/plugins/` and the `packages/web/management/plugins/` path it
 was moved from on 2014-05-20. The tip tree is byte-for-byte identical to the
 source subdirectory it was taken from, and per-file history crosses that move —
-`git log --follow location/config/plugin.config.php` reaches back to 2014.
+`git log --follow ldap/config/plugin.config.php` reaches back to 2014.
 
 `git subtree split` does not work on the FOG history: the repository has two
 root commits, and subtree cannot map parents across the second one, so it

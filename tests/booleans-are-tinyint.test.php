@@ -120,7 +120,6 @@ btCheck('plugin managers were found', count($managers) > 0, $failures, $checks);
 $converters = [
     'ldap/src/Managers/LDAPManager.php',
     'oidc/src/Managers/OIDCManager.php',
-    'location/src/Managers/LocationManager.php',
 ];
 
 foreach ($managers as $file) {
