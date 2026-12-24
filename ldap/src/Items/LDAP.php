@@ -15,6 +15,8 @@
 
 namespace FOG\Plugins\LDAP\Items;
 
+use FOG\Plugins\LDAP\Util\LDAPDatabase;
+
 /**
  * LDAP Authentication plugin
  *
@@ -134,8 +136,21 @@ class LDAP extends \FOG\Base\FOGController
         // (comma-separated, stored upper case). A realm no server lists
         // signs nobody in.
         'kerberos' => 'lsKerberos',
-        'kerberosRealms' => 'lsKerberosRealms'
+        'kerberosRealms' => 'lsKerberosRealms',
+        // The constructor takes it out while the column is missing.
+        'domain' => 'lsDomain'
     ];
+    /**
+     * The longest domain. FOG usernames have 50 characters at most, so this
+     * leaves room for a username, the @ and the domain.
+     */
+    const DOMAIN_LENGTH = 29;
+    /**
+     * Whether the column of the domain exists, once it was asked.
+     *
+     * @var bool|null
+     */
+    private static $_hasDomains = null;
     /**
      * The display name the last kerberosLookup() read, if it read one.
      *
@@ -579,6 +594,12 @@ class LDAP extends \FOG\Base\FOGController
         if (self::addresses($this->get('address')) === self::addresses($stored->get('address'))) {
             $stored->set('address', $this->get('address'));
         }
+        // And the domain in lower case.
+        if (isset($this->databaseFields['domain'])
+            && self::_cleanDomain($this->get('domain')) === self::_cleanDomain($stored->get('domain'))
+        ) {
+            $stored->set('domain', $this->get('domain'));
+        }
         $changed = $id < 1;
         foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description']) as $key) {
             // Off is stored as '0', '' or null.
@@ -634,11 +655,217 @@ class LDAP extends \FOG\Base\FOGController
         $this->set('tlsCaCert', trim((string)$this->get('tlsCaCert')));
         self::assertValidCaCertPath($this->get('tlsCaCert'));
         $this->_assertAddressesValid();
+        $this->_assertDomainValid();
         // Before the probe below, which connects to the new address.
         $this->assertAssignable();
+        $this->_assertDomainsLetIn();
         $this->_assertKerberosUsable();
         $this->_assertChainSupported();
+        if (isset($this->databaseFields['domain']) && !self::keepsAccount()) {
+            // Only a blank domain comes here. An older FOG stores '' for it,
+            // and the key allows that once: the next save would then update
+            // the row of another server.
+            unset($this->databaseFields['domain']);
+            self::$DB->query(
+                'UPDATE `LDAPServers` SET `lsDomain` = NULL WHERE `lsID` = :id',
+                [],
+                ['id' => (int)$this->get('id')]
+            );
+        }
         return parent::save();
+    }
+    /**
+     * Takes the domain out of the fields while its column is missing.
+     *
+     * The files of a new release arrive before an administrator runs the
+     * update of the plugin. Core names every field when it reads a row, and
+     * that administrator must be able to sign in. A list of core leaves out
+     * a missing column itself.
+     *
+     * @param mixed $data the id or the values
+     */
+    public function __construct($data = '')
+    {
+        try {
+            $has = self::hasDomains();
+        } catch (\Throwable $e) {
+            // Without an answer there is no domain here. A sign-in asks
+            // domains(), and that one throws.
+            $has = false;
+        }
+        if (!$has) {
+            unset($this->databaseFields['domain']);
+        }
+        parent::__construct($data);
+    }
+    /**
+     * Whether the column of the domain exists.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    public static function hasDomains()
+    {
+        if (null === self::$_hasDomains) {
+            $rows = LDAPDatabase::readRows(
+                'SELECT COUNT(*) AS `n` FROM `information_schema`.`COLUMNS` '
+                . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+                . "AND LOWER(`TABLE_NAME`) = 'ldapservers' "
+                . "AND LOWER(`COLUMN_NAME`) = 'lsdomain'",
+                []
+            );
+            self::$_hasDomains = (int)($rows[0]['n'] ?? 0) > 0;
+        }
+        return self::$_hasDomains;
+    }
+    /**
+     * The domains, by server. Servers without one are not in the list.
+     *
+     * With two or more, a person signs in at the server of one domain only.
+     *
+     * @param bool $lock whether to lock the rows, which also reads what
+     *                   another request stored since this transaction began
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array domain in lower case, by server id
+     */
+    public static function domains($lock = false)
+    {
+        return array_filter(array_column(self::_domainRows($lock), 'domain', 'id'), 'strlen');
+    }
+    /**
+     * The names of the servers that no person can use to sign in, because
+     * two or more others have a domain.
+     *
+     * @param int|null $with a server to take as one that has a domain, 0 for
+     *                       a new one. null for the servers as they are
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array
+     */
+    public static function leftOut($with = null)
+    {
+        $rows = self::_domainRows();
+        $domains = array_filter(array_column($rows, 'domain', 'id'), 'strlen');
+        if (null !== $with) {
+            $domains[(int)$with] = 'any';
+        }
+        return count($domains) < 2 ? [] : array_values(array_diff_key(array_column($rows, 'name', 'id'), $domains));
+    }
+    /**
+     * Every server with its domain.
+     *
+     * @param bool $lock as for domains()
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array rows of id, name and domain, which is '' for none
+     */
+    private static function _domainRows($lock = false)
+    {
+        $rows = !self::hasDomains() ? [] : LDAPDatabase::readRows(
+            'SELECT `lsID` AS `id`, `lsName` AS `name`, `lsDomain` AS `domain` FROM `LDAPServers` ORDER BY `lsID`'
+            . ($lock ? ' LOCK IN SHARE MODE' : ''),
+            []
+        );
+        return array_map(static function ($row) {
+            return ['id' => (int)$row['id'], 'name' => $row['name'], 'domain' => self::_cleanDomain($row['domain'])];
+        }, $rows);
+    }
+    /**
+     * Whether core keeps the account that a sign-in found. An older FOG
+     * looks for the account by the typed name again, and renames it.
+     *
+     * @return bool
+     */
+    public static function keepsAccount()
+    {
+        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_ACCOUNT');
+    }
+    /**
+     * The one spelling of a domain.
+     *
+     * @param mixed $domain the domain
+     *
+     * @return string '' for none
+     */
+    private static function _cleanDomain($domain)
+    {
+        return strtolower(trim((string)$domain));
+    }
+    /**
+     * The name that this server knows a person by.
+     *
+     * userPrincipalName and mail hold a whole address. A name that has an @
+     * is one already.
+     *
+     * @param string $name   the username without the domain of the server
+     * @param string $domain the domain of the server
+     *
+     * @return string
+     */
+    public function nameInDomain($name, $domain)
+    {
+        return false === strpos($name, '@')
+            && in_array(strtolower((string)$this->get('userNamAttr')), ['userprincipalname', 'mail'], true)
+            ? $name . '@' . $domain
+            : $name;
+    }
+    /**
+     * Stores the domain in its one spelling, and refuses one that cannot
+     * work or that another server has.
+     *
+     * @throws \Exception
+     * @return void
+     */
+    private function _assertDomainValid()
+    {
+        if (!isset($this->databaseFields['domain'])) {
+            return;
+        }
+        $domain = self::_cleanDomain($this->get('domain'));
+        if ('' === $domain) {
+            // NULL, because the unique key allows only one blank text.
+            $this->set('domain', null);
+            return;
+        }
+        if (strlen($domain) > self::DOMAIN_LENGTH
+            || 1 !== preg_match('/^[a-z0-9]+(?:[.-][a-z0-9]+)*$/D', $domain)
+        ) {
+            throw new \Exception(
+                sprintf(
+                    _('A domain has letters, digits, and single dots or hyphens between them, and at most %d characters'),
+                    self::DOMAIN_LENGTH
+                )
+            );
+        }
+        if (!self::keepsAccount()) {
+            throw new \Exception(_('This version of FOG cannot use a domain. Update FOG first, or clear the domain'));
+        }
+        $this->set('domain', $domain);
+        foreach (self::domains() as $id => $other) {
+            if ($other === $domain && $id !== (int)$this->get('id')) {
+                throw new \Exception(_('Another LDAP server has this domain already'));
+            }
+        }
+    }
+    /**
+     * Refuses a change of the domain that would lock out the administrators
+     * or the person who saves.
+     *
+     * @throws \Exception
+     * @return void
+     */
+    private function _assertDomainsLetIn()
+    {
+        $id = (int)$this->get('id');
+        $domain = (string)$this->get('domain');
+        if (!isset($this->databaseFields['domain']) || $domain === (self::domains()[$id] ?? '')) {
+            return;
+        }
+        // Another request can give a domain to another server. So read them
+        // under the lock, which stays until this save is done.
+        LDAPDatabase::holdAdminLock();
+        LDAPIdentity::assertDomainsLetIn(array_filter([$id => $domain] + self::domains(), 'strlen'));
     }
     /**
      * Stores the clean list of addresses, and refuses one that cannot work.
@@ -1582,6 +1809,10 @@ class LDAP extends \FOG\Base\FOGController
             // Before the groups go, because a refusal must change nothing.
             if (LDAPIdentity::isInstalled()) {
                 LDAPIdentity::assertAdminRemains('liServerID', [$id]);
+                // A server that gets the id later must not have these links.
+                // LDAPDeleteMassItems keeps them as past links, or refuses.
+                LDAPPastLink::ofServers([$id]);
+                \FOG\Router\Route::deletemass('ldapidentity', ['serverID' => $id]);
             }
             /**
              * Destroyed one at a time rather than with a mass delete, so
@@ -1595,10 +1826,6 @@ class LDAP extends \FOG\Base\FOGController
             );
             foreach ($groupIds as $groupId) {
                 (new \FOG\Plugins\LDAP\Items\LDAPGroup((int)$groupId))->destroy();
-            }
-            // A server that gets the id later must not have these links.
-            if (LDAPIdentity::isInstalled()) {
-                \FOG\Router\Route::deletemass('ldapidentity', ['serverID' => $id]);
             }
         }
         return parent::destroy($key);

@@ -134,7 +134,7 @@ namespace {
         if ($kerberos) {
             $foreign = false;
             $account = LDAPPluginHook::provisionFromDirectory($name, static function ($LDAP) use ($name) {
-                if ($LDAP->get('noRealm')) {
+                if (!empty($GLOBALS['servers'][$LDAP->get('id')]['row']['noRealm'])) {
                     return null;
                 }
                 return [

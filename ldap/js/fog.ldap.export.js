@@ -1,5 +1,6 @@
 (function($) {
-    $('#ldap-export-table').registerExportTable([
+    var $table = $('#ldap-export-table');
+    $table.registerExportTable([
         {data: 'name'},
         {data: 'description', visible: false},
         {data: 'createdBy', visible: false},
@@ -30,6 +31,9 @@
         {data: 'tlsVerify', visible: false},
         {data: 'tlsCaCert', visible: false},
         {data: 'kerberos', visible: false},
-        {data: 'kerberosRealms', visible: false}
-    ]);
+        {data: 'kerberosRealms', visible: false},
+        // The last one: the page has no header for it before the update of
+        // the plugin adds the column, and slice() then leaves it out.
+        {data: 'domain', visible: false}
+    ].slice(0, $table.find('thead th').length));
 })(jQuery);

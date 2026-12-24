@@ -70,6 +70,24 @@ class LDAPDatabase extends \FOG\Base\FOGBase
         return $rows;
     }
     /**
+     * Whether a table of the plugin exists.
+     *
+     * @param string $table the name in lower case, from the code
+     *
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    public static function hasTable($table)
+    {
+        $rows = self::readRows(
+            'SELECT COUNT(*) AS `n` FROM `information_schema`.`TABLES` '
+            . 'WHERE `TABLE_SCHEMA` = DATABASE() '
+            . "AND LOWER(`TABLE_NAME`) = '" . $table . "'",
+            []
+        );
+        return (int)($rows[0]['n'] ?? 0) > 0;
+    }
+    /**
      * Runs the writes in one transaction.
      *
      * @param callable $work the writes

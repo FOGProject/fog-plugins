@@ -38,9 +38,6 @@ namespace {
             echo "FAIL: $label\n";
         }
     };
-    $id = static function ($digit) {
-        return 'uuid:' . str_repeat($digit, 8) . '-0000-4000-8000-000000000000';
-    };
     list($one, $two, $three) = [$id('1'), $id('2'), $id('3')];
     $text = static function ($name, ...$values) {
         return [strtolower($name) => ['count' => count($values)] + $values];
@@ -87,7 +84,7 @@ namespace {
         $GLOBALS['errorLog'] = Audit::$rows = $GLOBALS['granted'] = [];
         if ($kerberos) {
             $user = LDAPPluginHook::provisionFromDirectory($name, static function ($LDAP) use ($name) {
-                if ($LDAP->get('noRealm')) {
+                if (!empty($GLOBALS['servers'][$LDAP->get('id')]['row']['noRealm'])) {
                     return null;
                 }
                 $matched = $LDAP->kerberosLookup($name);
@@ -891,8 +888,7 @@ namespace {
     /*
      * The link goes with its server and its account. Core runs the entries.
      */
-    require dirname(__DIR__) . '/ldap/src/Hooks/LDAPDeleteMassItems.php';
-    $delete = (new ReflectionClass('FOG\Plugins\LDAP\Hooks\LDAPDeleteMassItems'))->newInstanceWithoutConstructor();
+    $delete = $deleteHook;
     $installed = new ReflectionProperty('FOG\Plugins\LDAP\Items\LDAPIdentity', '_installed');
     $installed->setAccessible(true);
     foreach ([false, true] as $missing) {

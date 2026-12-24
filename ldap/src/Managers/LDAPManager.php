@@ -85,7 +85,10 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 // Kerberos (SPNEGO) sign-in, per server (#3155). See
                 // schema() steps 30-32.
                 'lsKerberos',
-                'lsKerberosRealms'
+                'lsKerberosRealms',
+                // The domain that a person signs in with. See schema()
+                // step 35.
+                'lsDomain'
             ],
             [
                 'INTEGER',
@@ -124,7 +127,8 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 "ENUM('inherit', 'hard', 'never')",
                 'VARCHAR(255)',
                 'TINYINT(1)',
-                'VARCHAR(255)'
+                'VARCHAR(255)',
+                'VARCHAR(29)'
             ],
             [
                 false,
@@ -155,7 +159,9 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 false,
                 false,
                 false,
-                false
+                false,
+                // The domain is NULL when there is none: it is unique.
+                true
             ],
             [
                 false,
@@ -197,11 +203,13 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 '',
                 // Off: Kerberos sign-in is something an admin turns on.
                 '0',
-                ''
+                '',
+                false
             ],
             [
                 'lsID',
-                'lsName'
+                'lsName',
+                'lsDomain'
             ],
             'InnoDB',
             'utf8',
@@ -1063,6 +1071,26 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
             },
+            // 35 - the domain that a person signs in with. NULL, because the
+            // key allows many of those and one blank text only.
+            "ALTER TABLE `LDAPServers` ADD COLUMN `lsDomain` VARCHAR(29) NULL UNIQUE",
+            // 36 - the links that were removed. Only the step names the new
+            // class, as in step 33.
+            function () {
+                self::$DB->query((new LDAPPastLinkManager())->createSql());
+                return self::$DB->error ?: true;
+            },
+            // 37 - and its foreign key, as in step 34:
+            //   ldapPastLink.plUserID -> users.uId
+            // A FOG release that does not list it yet makes none.
+            // LDAPDeleteMassItems deletes the rows of an account there.
+            function () {
+                $res = \FOG\Db\SchemaReconciler::sweepOrphans('ldap');
+                if (is_string($res)) {
+                    return $res;
+                }
+                return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
+            },
         ];
     }
     /**
@@ -1189,6 +1217,7 @@ class LDAPManager extends \FOG\Base\FOGManagerController
         // Associations first, then the groups they point at: dropping the
         // groups first would leave association rows referencing ids that no
         // longer exist if either drop failed part way.
+        (new \FOG\Plugins\LDAP\Managers\LDAPPastLinkManager())->uninstall();
         (new \FOG\Plugins\LDAP\Managers\LDAPIdentityManager())->uninstall();
         (new \FOG\Plugins\LDAP\Managers\LDAPUserGrantManager())->uninstall();
         (new \FOG\Plugins\LDAP\Managers\LDAPGroupRoleAssociationManager())->uninstall();

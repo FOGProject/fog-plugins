@@ -16,6 +16,7 @@
 namespace FOG\Plugins\LDAP\Pages;
 
 use FOG\Plugins\LDAP\Items\LDAP;
+use FOG\Plugins\LDAP\Items\LDAPIdentity;
 use FOG\Plugins\LDAP\Util\LDAPDatabase;
 
 /**
@@ -236,6 +237,198 @@ class LDAPManagement extends \FOG\Base\FOGPage
             (string)filter_input(INPUT_POST, 'kerberosRealms')
         );
         return ['on' => $on, 'realms' => $realms];
+    }
+    /**
+     * The field for the domain, once the table has the column.
+     *
+     * @param string $labelClass the class of the label
+     *
+     * @return array one label and its field, or none
+     */
+    private function _domainField($labelClass)
+    {
+        try {
+            if (!LDAP::hasDomains()) {
+                return [];
+            }
+        } catch (\Throwable $e) {
+            return [];
+        }
+        return [
+            self::makeLabel(
+                $labelClass,
+                'domain',
+                _('Domain')
+            ) => self::makeInput(
+                'form-control ldapdomain-input',
+                'domain',
+                'example.com',
+                'text',
+                'domain',
+                filter_input(INPUT_POST, 'domain') ?? $this->obj->get('domain')
+            )
+            . '<small class="form-text text-muted">'
+            . _(
+                'Optional. People add it to their name to sign in here, for '
+                . 'example kim@example.com. When two or more servers have a '
+                . 'domain, only servers with a domain are used.'
+            )
+            . '</small>'
+            . $this->_domainEffect()
+        ];
+    }
+    /**
+     * What a domain here does, when another server has one and this one not.
+     *
+     * @return string HTML, or ''
+     */
+    private function _domainEffect()
+    {
+        $id = (int)$this->obj->get('id');
+        try {
+            $domains = LDAP::domains();
+            if (!$domains || isset($domains[$id])) {
+                return '';
+            }
+            $names = LDAP::leftOut($id);
+        } catch (\Throwable $e) {
+            // The page works without the message.
+            return '';
+        }
+        $text = [_('Another LDAP server has a domain. With a domain here too, people sign in with their name and the domain, for example kim@example.com.')];
+        if ($names) {
+            $text[] = sprintf(
+                /* translators: %s is a list of server names */
+                _('Nobody can then sign in through these LDAP servers, because they have no domain: %s.'),
+                implode(', ', $names)
+            );
+        }
+        $text[] = self::_withoutLinkText();
+        return '<div class="alert alert-info mt-2 mb-0">' . \Initiator::e(implode(' ', array_filter($text))) . '</div>';
+    }
+    /**
+     * Sets the posted domain. A form without the field changes nothing.
+     *
+     * @param LDAP $server the server
+     *
+     * @return void
+     */
+    private static function _setDomain($server)
+    {
+        $domain = filter_input(INPUT_POST, 'domain');
+        if (null !== $domain) {
+            $server->set('domain', $domain);
+        }
+    }
+    /**
+     * Names the servers that nobody can use, because they have no domain.
+     *
+     * @return string '' when there is none
+     */
+    private static function _leftOutText()
+    {
+        try {
+            $names = LDAP::leftOut();
+        } catch (\Throwable $e) {
+            // The page works without the message.
+            return '';
+        }
+        return $names ? sprintf(
+            /* translators: %s is a list of server names */
+            _('Nobody can sign in through these LDAP servers, because they have no domain and other servers do: %s.'),
+            implode(', ', $names)
+        ) : '';
+    }
+    /**
+     * Shows that text above a form or the list.
+     *
+     * @return void
+     */
+    private static function _showLeftOut()
+    {
+        $text = self::_leftOutText();
+        if ('' !== $text) {
+            echo '<div class="alert alert-warning">' . \Initiator::e($text) . '</div>';
+        }
+    }
+    /**
+     * Saves a server, and says what changes when this save gives a second
+     * server a domain.
+     *
+     * The text goes into the answer of the event, because core takes the
+     * message before the save.
+     *
+     * @param callable $save  stores the server
+     * @param string   $event the event of a save that worked
+     *
+     * @return mixed what $save returns
+     */
+    private static function _saveAndTell(callable $save, $event)
+    {
+        $count = static function () {
+            try {
+                return count(LDAP::domains());
+            } catch (\Throwable $e) {
+                return null;
+            }
+        };
+        $before = $count();
+        $saved = $save();
+        if ($saved && null !== $before && $before < 2 && $count() > 1) {
+            self::$HookManager->register($event, static function ($args) {
+                $body = json_decode((string)$args['msg'], true);
+                if (isset($body['msg'])) {
+                    $body['msg'] .= ' ' . self::_domainsOnText();
+                    $args['msg'] = json_encode($body);
+                }
+            });
+        }
+        return $saved;
+    }
+    /**
+     * What an administrator has to know when sign-in with a domain starts.
+     *
+     * @return string
+     */
+    private static function _domainsOnText()
+    {
+        $text = [_('Two or more servers now have a domain, so people sign in with their name and the domain, for example kim@example.com.')];
+        $text[] = self::_leftOutText();
+        $text[] = self::_withoutLinkText();
+        return implode(' ', array_filter($text));
+    }
+    /**
+     * Says how many LDAP accounts are not linked to a directory entry.
+     *
+     * @return string '' when there is none
+     */
+    private static function _withoutLinkText()
+    {
+        try {
+            $count = LDAPIdentity::withoutLink();
+        } catch (\Throwable $e) {
+            return '';
+        }
+        return $count > 0 ? sprintf(
+            /* translators: %d is a number of accounts */
+            _('LDAP accounts that are not linked to a directory entry yet: %d. These people must sign in with the domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.'),
+            $count
+        ) : '';
+    }
+    /**
+     * Shows the list, with a warning about servers that nobody can use.
+     *
+     * @param mixed ...$args what core passes
+     *
+     * @return void
+     */
+    public function index(...$args)
+    {
+        // As core: an AJAX request gets JSON, and it can want no HTML at all.
+        if (!self::$ajax && false !== self::$showhtml) {
+            self::_showLeftOut();
+        }
+        parent::index(...$args);
     }
     /**
      * The conditional rules of the server form (fogproject#3385), by field.
@@ -861,7 +1054,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 $rules['displayNameAttr']
             )
-        ];
+        ] + $this->_domainField($labelClass);
     }
     /**
      * Create new ldap
@@ -1026,12 +1219,15 @@ class LDAPManagement extends \FOG\Base\FOGPage
                     ->set('kerberos', $kerberos['on'])
                     ->set('kerberosRealms', $kerberos['realms'])
                     ->set('displayNameAttr', $displayNameAttr);
+                self::_setDomain($LDAP);
                 // The name is unique, and a plain save() would overwrite the
                 // server that took it after the check above. An older core
                 // has no other save.
-                $saved = method_exists($this, 'savePlainInsert')
-                    ? self::savePlainInsert($LDAP, _('Add LDAP server failed!'))
-                    : $LDAP->save();
+                $saved = self::_saveAndTell(function () use ($LDAP) {
+                    return method_exists($this, 'savePlainInsert')
+                        ? self::savePlainInsert($LDAP, _('Add LDAP server failed!'))
+                        : $LDAP->save();
+                }, 'LDAP_ADD_SUCCESS');
                 if (!$saved) {
                     $serverFault = true;
                     throw new \Exception(_('Add LDAP server failed!'));
@@ -1566,7 +1762,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 $rules['displayNameAttr']
             )
-        ];
+        ] + $this->_domainField($labelClass);
 
         $buttons = self::makeButton(
             'general-send',
@@ -1618,6 +1814,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
         );
         echo '<div class="card">';
         echo '<div class="card-body">';
+        self::_showLeftOut();
         echo $rendered;
         echo '</div>';
         echo '<div class="card-footer">';
@@ -1732,6 +1929,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             ->set('kerberos', $kerberos['on'])
             ->set('kerberosRealms', $kerberos['realms'])
             ->set('displayNameAttr', $displayNameAttr);
+        self::_setDomain($this->obj);
         // The edit form no longer renders the stored password back into the
         // field, so an empty submission means "leave it as it is" rather
         // than "clear it". Without this an admin editing any other setting
@@ -2401,7 +2599,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
                         $this->ldapGeneralPost();
                         break;
                 }
-                if (!$this->obj->save()) {
+                $saved = self::_saveAndTell(function () {
+                    return $this->obj->save();
+                }, 'LDAP_EDIT_SUCCESS');
+                if (!$saved) {
                     $serverFault = true;
                     throw new \Exception(_('LDAP Server update failed!'));
                 }

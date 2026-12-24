@@ -14,9 +14,27 @@
  * Exit status 0 = pass, 1 = fail.
  */
 
+namespace FOG\Base {
+    /** The parent of LDAPDatabase. */
+    class FOGBase
+    {
+        public static $DB;
+    }
+}
+
+namespace FOG\Items {
+    /** Core's mark that a server can have a domain. */
+    class User
+    {
+        const SIGN_IN_KEEPS_ACCOUNT = true;
+    }
+}
+
 namespace {
     $root = dirname(__DIR__);
     require $root . '/tests/stubs/fog-stubs.php';
+    require $root . '/ldap/src/Util/LDAPDatabase.php';
+    require $root . '/ldap/src/Items/LDAPIdentity.php';
     require $root . '/ldap/src/Items/LDAP.php';
     require $root . '/oidc/src/Items/OIDC.php';
     require $root . '/oidc/src/Items/OIDCIdentity.php';
@@ -40,6 +58,25 @@ namespace {
             return '*' === $perm && DirectoryServerAuthorization::$full;
         }
     }
+    /** Only says that LDAPServers has its domain column. */
+    class DirectoryServerDb
+    {
+        private $_rows = [];
+        public function query($sql)
+        {
+            $this->_rows = false !== strpos($sql, "'lsdomain'") ? [['n' => 1]] : [];
+            return $this;
+        }
+        public function fetch()
+        {
+            return $this;
+        }
+        public function get()
+        {
+            return $this->_rows;
+        }
+    }
+    \FOG\Base\FOGBase::$DB = \FOG\Base\FOGController::$DB = new DirectoryServerDb();
     // One process holds one core, so the old one runs in a child.
     $old = 'old-core' === ($argv[1] ?? '');
     class_alias($old ? 'DirectoryServerOldAuthorization' : 'DirectoryServerAuthorization', 'FOG\Auth\Authorization');
