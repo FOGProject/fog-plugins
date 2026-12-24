@@ -172,6 +172,9 @@ namespace {
             2 === count($savedRows) && [] === array_filter(array_column($savedRows, 'domain')) && 3 === count($servers)
         );
         $check('FOG 1.6: every column of the domain is left alone', !array_key_exists('domain', $savedRows[0]) && !array_key_exists('domain', $savedRows[1]));
+        $given([]);
+        (new LDAP(0))->set('name', 'new')->set('address', 'dc3')->set('searchDN', 'dc=new')->save();
+        $check('FOG 1.6 gives the only server no domain', 1 === count($servers) && [] === LDAP::domains());
         LDAP::setDomains();
         $check('FOG 1.6 sets no domains', [] === LDAP::domains() && !LDAP::canSetDomains());
         echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
@@ -381,6 +384,40 @@ namespace {
     }
     $given([1 => $pair[1], 2 => $pair[2]], ['lee' => 'ldap'], [1, 'ad:' . substr($three, 5), 3]);
     $check('another kind of ID than the stored links: no new account', 'refused' === $signIn('kim@example1') && ['lee'] === $names());
+
+    // The attribute is uid, and it holds the whole address of a person.
+    $whole = [1 => $dc(1, 'company.com', ['kim@company.com' => $one]), 2 => $none[2]];
+    foreach (['two domains' => $whole, 'one domain' => [1 => $whole[1]]] as $label => $dcs) {
+        $given($dcs, ['kim@company.com' => 'ldap']);
+        $check("uid has the whole name, $label: the old account", 'kim@company.com' === $signIn('kim@company.com') && [[1, $one, 3]] === $links() && ['dc1'] === $told());
+        $check("uid has the whole name, $label: the domain chosen too", 'kim@company.com' === $signIn('kim@company.com', 'company.com') && [[1, $one, 3]] === $links());
+        $given($dcs, ['kim@company.com' => 'ldap', 'kim' => '']);
+        $check("uid has the whole name, $label: a local account has the short one", 'kim@company.com' === $signIn('kim@company.com') && [[1, $one, 3]] === $links());
+        $given($dcs, ['kim@company.com' => '']);
+        $check("uid has the whole name, $label: a local account has it", 'local' === $signIn('kim@company.com') && [] === $asked());
+        $down = ['dc1'];
+        $given($dcs, ['kim@company.com' => 'ldap']);
+        $check("uid has the whole name, $label: no answer", 'refused' === $signIn('kim@company.com') && [] === $links());
+        $down = [];
+    }
+    $given($whole);
+    $check('uid has the whole name, two domains: a new account has the short name', 'kim' === $signIn('kim@company.com') && [[1, $one, 10]] === $links());
+    $given([1 => $whole[1]], ['kim@company.com' => 'ldap']);
+    TableDb::past(3, $one, 'company.com');
+    $check('uid has the whole name, one domain, and a past link decides', 'kim@company.com' === $signIn('kim@company.com') && [[1, $one, 3]] === $links());
+    $given([1 => $whole[1]], ['kim@company.com' => 'ldap', 'kim' => 'ldap']);
+    TableDb::past(3, $two, 'company.com');
+    $check('and a past link keeps the whole name for another person: the account with the short name is not taken', 'refused' === $signIn('kim@company.com') && [] === $links());
+    $given([1 => $dc(1, 'company.com', ['kim' => $one]), 2 => $none[2]], ['kim' => 'ldap']);
+    $check('uid has only the short name', 'kim' === $signIn('kim@company.com') && [[1, $one, 3]] === $links());
+    $given([1 => $dc(1, 'company.com', ['kim' => $one], ['bindDN' => '', 'bindPwd' => '']), 2 => $none[2]]);
+    $check('uid, and the server does not say it: the short name', 'kim' === $signIn('kim@company.com') && [[1, $one, 10]] === $links());
+    $given([1 => $dc(1, 'company.com', ['kim' => $one, 'kim@company.com' => $three]), 2 => $none[2]]);
+    $servers[1]['codes'] = ['kim@company.com' => 52];
+    $check('uid, and the server gives an error: the short name', 'kim' === $signIn('kim@company.com') && [[1, $one, 10]] === $links());
+    $given($whole);
+    $signIn('kim', 'company.com');
+    $check('uid, and the domain is not typed: no whole name', [] === $links());
 
     // A server that knows people by a whole address.
     foreach (['userPrincipalName', 'mail'] as $attribute) {

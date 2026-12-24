@@ -270,7 +270,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'domain',
                 _('Domain')
             ) => '<output class="form-control-plaintext" id="domain">' . \Initiator::e($text) . '</output>'
-            . ('' === $domain ? '<div class="alert alert-info mt-2 mb-0">' . \Initiator::e(self::_domainEffect()) . '</div>' : '')
+            . ('' === $domain ? '<div class="alert alert-info mt-2 mb-0">' . \Initiator::e(trim(self::_domainEffect() . ' ' . self::_withoutLinkText())) . '</div>' : '')
         ];
     }
     /**
@@ -280,12 +280,9 @@ class LDAPManagement extends \FOG\Base\FOGPage
      */
     private static function _domainEffect()
     {
-        return implode(' ', array_filter([
-            LDAP::hasSignInList()
-                ? _('When every LDAP server has a domain, people choose their domain on the Directory sign-in page.')
-                : _('When two or more LDAP servers have a domain, people sign in with their name and the domain, for example kim@example.com.'),
-            self::_withoutLinkText()
-        ]));
+        return LDAP::hasSignInList()
+            ? _('When every LDAP server has a domain, people choose their domain on the Directory sign-in page.')
+            : _('When two or more LDAP servers have a domain, people sign in with their name and the domain, for example kim@example.com.');
     }
     /**
      * Names the servers that nobody can use, because they have no domain.
@@ -329,12 +326,16 @@ class LDAPManagement extends \FOG\Base\FOGPage
             if (!\FOG\Auth\Authorization::can('*') || !LDAP::canSetDomains()) {
                 return;
             }
+            $text = array_merge([
+                _('Not every LDAP server has a domain. FOG can set the missing ones from the search base of each server.'),
+                self::_domainEffect()
+            ], LDAP::domainWarnings());
         } catch (\Throwable $e) {
-            // The page works without the button.
+            // No button without its warnings.
             return;
         }
         echo '<div class="alert alert-info clearfix">'
-            . \Initiator::e(_('Not every LDAP server has a domain. FOG can set the missing ones from the search base of each server.') . ' ' . self::_domainEffect())
+            . \Initiator::e(implode(' ', $text))
             . self::makeButton('ldap-set-domains', _('Set the domains'), 'btn btn-primary float-end', 'type="button"')
             . '</div>';
     }
@@ -445,15 +446,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
     private static function _withoutLinkText()
     {
         try {
-            $count = LDAPIdentity::withoutLink();
+            return LDAPIdentity::withoutLinkText();
         } catch (\Throwable $e) {
             return '';
         }
-        return $count > 0 ? sprintf(
-            /* translators: %d is a number of accounts */
-            _('LDAP accounts that are not linked to a directory entry yet: %d. These people must sign in with the domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.'),
-            $count
-        ) : '';
     }
     /**
      * Shows the list, with a warning about servers that nobody can use, and

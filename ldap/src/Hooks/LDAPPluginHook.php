@@ -491,13 +491,44 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if (!LDAP::keepsAccount()) {
             throw new \Exception('this version of FOG cannot sign in with a domain. Update FOG');
         }
-        $pick = self::_nameAt(new LDAP($server), $domains[$server], $typed);
+        $LDAP = new LDAP($server);
+        $pick = self::_nameAt($LDAP, $domains[$server], $typed);
         foreach ([$typed, $pick['short'], $pick['name']] as $each) {
             if (1 !== preg_match(\FOG\Items\User::PATTERN, $each)) {
                 throw new \Exception('the name is not a valid FOG username');
             }
         }
-        return $pick + ['account' => $linkedTo, 'several' => count($domains) > 1];
+        $pick += ['account' => $linkedTo, 'several' => count($domains) > 1];
+        $named = self::_byName($pick['short']);
+        // With one domain, a local account that has the short name refuses
+        // the sign-in, and no server is asked. Not when the whole name has an
+        // account.
+        if ($pick['several'] || $account->isValid() || !$named->isValid() || self::_isOwned($named)) {
+            $pick['name'] = self::_knownName($LDAP, $pick, $typed);
+        }
+        return $pick;
+    }
+    /**
+     * The name that the server is asked for: the whole typed name when its
+     * username attribute, uid for example, has that.
+     *
+     * @param \FOG\Plugins\LDAP\Items\LDAP $LDAP  the server
+     * @param array                         $pick  the result of _nameAt()
+     * @param string                        $typed the username as typed
+     *
+     * @return string
+     */
+    private static function _knownName($LDAP, array $pick, $typed)
+    {
+        if ($pick['short'] === $typed || $pick['short'] !== $pick['name']) {
+            return $pick['name'];
+        }
+        try {
+            // null is a server that does not say it.
+            return $LDAP->entriesFor($typed) ? $typed : $pick['name'];
+        } catch (\Exception $e) {
+            return $pick['name'];
+        }
     }
     /**
      * A typed username at the server of a domain.
@@ -900,12 +931,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 $others[] = $each['server'];
             }
         }
-        return self::_accountInDomain(
-            self::_nameAt($answer['server'], $answer['domain'], $name) + ['account' => 0],
-            $answer,
-            $others,
-            $tries
-        );
+        $pick = self::_nameAt($answer['server'], $answer['domain'], $name) + ['account' => 0];
+        if ($pick['short'] !== $name) {
+            // The server accepted the name with the domain.
+            $pick['name'] = $name;
+        }
+        return self::_accountInDomain($pick, $answer, $others, $tries);
     }
     /**
      * Finds, or creates, the account of the person whom the servers accepted.

@@ -169,6 +169,46 @@ class LDAPIdentity extends \FOG\Base\FOGController
         return (int)($rows[0]['n'] ?? 0);
     }
     /**
+     * What two or more domains mean for the accounts of withoutLink().
+     *
+     * @throws \Exception when the database cannot answer
+     * @return string '' when there is none
+     */
+    public static function withoutLinkText()
+    {
+        $count = self::withoutLink();
+        return $count > 0 ? sprintf(
+            /* translators: %d is a number of accounts */
+            _('LDAP accounts that are not linked to a directory entry yet: %d. With two or more domains these people must sign in with the domain. FOG refuses them if another LDAP server has, or may have, a person with the same username.'),
+            $count
+        ) : '';
+    }
+    /**
+     * Whether an LDAP account is linked to no server, or to more than one.
+     * With two or more domains its name alone does not say the server.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    public static function needsDomain()
+    {
+        if (!self::isInstalled()) {
+            return false;
+        }
+        $links = LDAPDatabase::readRows(
+            'SELECT `liServerID` AS `server`, `liUserID` AS `user` FROM `ldapIdentity`',
+            []
+        );
+        $servers = array_count_values(array_column($links, 'user'));
+        foreach (self::_ldapAccounts() as $userId) {
+            // An account has one link at most for a server.
+            if (1 !== ($servers[$userId] ?? 0)) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
      * The kind of an external ID: a key of LDAP::ID_ATTRIBUTES.
      *
      * @param string $externalId the external ID

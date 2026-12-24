@@ -15,7 +15,9 @@
  *     saves, are not set;
  *   - another search base gives another domain only when it names one;
  *   - the update of the plugin sets them on FOG 1.9 only, and a refusal does
- *     not fail it.
+ *     not fail it;
+ *   - FOG by itself sets no domain that can take a sign-in away: from copies
+ *     of a directory, a shared Kerberos realm or accounts without a link.
  *
  * tests/ldap-domains.test.php has the guard itself and FOG 1.6, and
  * tests/ldap-domain-page.test.php has the pages.
@@ -69,19 +71,22 @@ namespace {
 
     $held = new ReflectionProperty('FOG\Plugins\LDAP\Util\LDAPDatabase', '_held');
     $held->setAccessible(true);
-    // The servers as id => [search base, domain, name]. 99 is a local
-    // administrator, so nothing is refused unless a case changes that.
+    // The servers as id => [search base, domain, name, realm]. 99 is a local
+    // administrator, so nothing is refused unless a case changes that. kim
+    // had a link to a server that is gone, so kim is no account without one.
     $given = static function (array $dcs) use ($dc, $held) {
         $GLOBALS['servers'] = [];
         foreach ($dcs as $id => $one) {
-            $GLOBALS['servers'][$id] = $dc($id, $one[1] ?? null, [], ['id' => $id, 'searchDN' => $one[0], 'name' => $one[2] ?? "server$id"]);
+            $GLOBALS['servers'][$id] = $dc($id, $one[1] ?? null, [], ['id' => $id, 'searchDN' => $one[0], 'name' => $one[2] ?? "server$id"]
+                + (isset($one[3]) ? ['kerberos' => '1', 'kerberosRealms' => $one[3]] : []));
         }
         $GLOBALS['admins'] = [99];
         $GLOBALS['savedRows'] = Audit::$rows = $GLOBALS['errorLog'] = $GLOBALS['before'] = [];
         $GLOBALS['onLock'] = null;
-        $GLOBALS['updateFails'] = $GLOBALS['domainsFail'] = $GLOBALS['notFull'] = false;
+        $GLOBALS['updateFails'] = $GLOBALS['domainsFail'] = $GLOBALS['notFull'] = $GLOBALS['countFails'] = false;
         TableUser::$rows = [3 => ['id' => 3, 'name' => 'kim', 'authsource' => 'ldap', 'password' => 'x', 'display' => '']];
         TableDb::$links = TableDb::$pasts = [];
+        TableDb::past(3, $GLOBALS['one'], 'gone');
         FOG\Base\FOGBase::$FOGUser = null;
         $held->setValue(null, false);
         newRequest();
@@ -154,24 +159,21 @@ namespace {
     }
 
     /*
-     * Every server gets a domain that no other one has. On FOG 1.8 only the
-     * button sets a second one.
+     * Every server gets a domain that no other one has. The button sets it,
+     * because FOG by itself sets none for a copy.
      */
-    $fill = static function (array $dcs, $base, $name = 'new') use ($list, $given, $add, $set) {
-        if ($list) {
-            $given($dcs);
-            return $add($base, $name);
-        }
+    $fill = static function (array $dcs, $base, $name = 'new') use ($given, $set) {
         $given($dcs + [count($dcs) + 1 => [$base, null, $name]]);
         return $set();
     };
-    $copy = 'new has the same search base as server1. If it is a copy of the same directory, add its address to server1 instead.';
+    $inside = 'The search bases of new and server1 are the same, or one is inside the other.';
+    $copy = $inside . ' If new is a copy of the same directory, add its address to server1 instead.';
     $base = 'ou=students,dc=example,dc=com';
     foreach (
         [
             'the domain of the base' => [[1 => ['dc=other', 'other']], 'example.com', false],
-            'taken: the first part in front' => [[1 => ['dc=example,dc=com', 'example.com']], 'students.example.com', false],
-            'taken in capitals' => [[1 => ['dc=example,dc=com', 'EXAMPLE.COM']], 'students.example.com', false],
+            'taken: the first part in front' => [[1 => ['dc=example,dc=com', 'example.com']], 'students.example.com', true],
+            'taken in capitals' => [[1 => ['dc=example,dc=com', 'EXAMPLE.COM']], 'students.example.com', true],
             'taken too: the name' => [[1 => [$base, 'example.com'], 2 => ['ou=students,dc=x', 'students.example.com']], 'new', true],
             'the same base in another spelling' => [[1 => ['OU=Students, DC=example ,dc=COM', 'example.com']], 'students.example.com', true],
             'the same base in escapes' => [[1 => ['ou=\73tudents,dc=example,dc=com', 'example.com']], 'students.example.com', true],
@@ -232,9 +234,11 @@ namespace {
     $given($two);
     $check('a new server beside two without a domain: ' . $add('dc=c'), $domains() === ($list
         ? [1 => 'a', 2 => 'b', 3 => 'c']
-        : [1 => null, 2 => null, 3 => 'c']));
-    $check('FOG names the servers that it changed', 'FOG set the domain of these LDAP servers: '
-        . ($list ? 'server1 (a), server2 (b), new (c).' : 'new (c).') === $notes());
+        : [1 => null, 2 => null, 3 => null]));
+    $button = '"Set the domains" on the list of LDAP servers sets one for every server. People then type the domain to sign in, for example kim@example.com.';
+    $check('FOG names the servers that it changed', ($list
+        ? 'FOG set the domain of these LDAP servers: server1 (a), server2 (b), new (c).'
+        : "FOG set no domain for this LDAP server. $button") === $notes());
     // Servers that are added one after the other.
     $given([]);
     $got = [];
@@ -250,10 +254,9 @@ namespace {
     $check('domains are on, so a fourth server gets its own', [1 => 'a', 2 => 'b', 3 => 'c', 4 => 'd'] === $domains() && 'FOG set the domain of these LDAP servers: fourth (d).' === $notes());
     // An old server without a domain beside one that has one.
     $given([1 => ['dc=a', 'a'], 2 => ['dc=b']]);
-    $why = $add('dc=a');
-    $check("beside a domain and a blank server: $why", '' === $why && [1 => 'a', 2 => $list ? 'b' : null, 3 => $list ? 'a.a' : null] === $domains() && [] === LDAP::leftOut());
-    $check('the advice for a copy', false !== strpos($notes(), $copy));
-    $check('the audit log has a row for each server that changed', ($list ? [[2, '{"domain":"b"}'], [3, '{"domain":"a.a"}']] : []) === array_map(static function ($row) {
+    $why = $add('dc=d');
+    $check("beside a domain and a blank server: $why", '' === $why && [1 => 'a', 2 => $list ? 'b' : null, 3 => $list ? 'd' : null] === $domains() && [] === LDAP::leftOut());
+    $check('the audit log has a row for each server that changed', ($list ? [[2, '{"domain":"b"}'], [3, '{"domain":"d"}']] : []) === array_map(static function ($row) {
         return [$row['subjectID'], $row['text']];
     }, Audit::$rows));
 
@@ -305,17 +308,17 @@ namespace {
      */
     $given([1 => ['dc=a', 'a']]);
     $onLock = static function () use ($dc) {
-        $GLOBALS['servers'][2] = $dc(2, 'b', [], ['id' => 2, 'searchDN' => 'dc=b']);
+        $GLOBALS['servers'][2] = $dc(2, 'b', [], ['id' => 2, 'searchDN' => 'dc=z']);
     };
     $why = $add('ou=x,dc=b');
     $check("another server took the domain before the lock: $why", [1 => 'a', 2 => 'b', 3 => 'x.b'] === $domains() && '' === $why);
     // An older plugin writes a domain without the lock.
-    $given([1 => ['dc=a', $list ? 'a' : null]]);
+    $given([1 => ['dc=a', 'a'], 2 => ['dc=c', 'c']]);
     $before = ['UPDATE `LDAPServers`' => static function () {
         $GLOBALS['servers'][1]['row']['domain'] = 'b';
     }];
     $why = $add('dc=b');
-    $check("the unique key refuses the domain, and the server stays: $why", '' === $why && [1 => 'b', 2 => null] === $domains() && false !== strpos($notes(), 'at the same time'));
+    $check("the unique key refuses the domain, and the server stays: $why", '' === $why && [1 => 'b', 2 => 'c', 3 => null] === $domains() && false !== strpos($notes(), 'at the same time'));
     $check('the saved object has no domain then', '' === $GLOBALS['added']->get('domain'));
     $given([1 => ['dc=a', 'a']]);
     $onLock = static function () {
@@ -327,9 +330,9 @@ namespace {
     $domainsFail = true;
     $check('the domains cannot be read: the save fails', '' !== $add('dc=b') && [1] === array_keys($servers));
     $check('and so does a change', '' !== run([(new LDAP(1))->set('address', 'dc7'), 'save']) && [] === $savedRows);
-    $given([1 => ['dc=a', $list ? 'a' : null]]);
+    $given([1 => ['dc=a', 'a'], 2 => ['dc=c', 'c']]);
     $updateFails = true;
-    $check('the database fails on the domain: nothing is stored', '' !== $add('dc=b') && [1] === array_keys($servers));
+    $check('the database fails on the domain: nothing is stored', '' !== $add('dc=b') && [1, 2] === array_keys($servers));
 
     /*
      * "Set the domains".
@@ -338,7 +341,7 @@ namespace {
     $check('there is something to set', LDAP::canSetDomains());
     $why = $set();
     $check("each missing domain: $why", '' === $why && [1 => 'a', 2 => 'typed', 3 => 'a.a'] === $domains());
-    $check('with the advice for a copy', false !== strpos($notes(), 'server3 has the same search base as server1.'));
+    $check('with the advice for a copy', false !== strpos($notes(), 'The search bases of server3 and server1 are the same'));
     Audit::$rows = [];
     $check('a second time changes nothing', '' === $set() && [1 => 'a', 2 => 'typed', 3 => 'a.a'] === $domains() && [] === Audit::$rows && '' === $notes() && !LDAP::canSetDomains());
     $given([]);
@@ -385,7 +388,7 @@ namespace {
             'a server without a domain keeps none' => ['ou=x,dc=a', null, 'dc=c', null]
         ] as $label => list($old, $domain, $new, $wanted)
     ) {
-        $given([1 => [$old, $domain], 2 => ['dc=b', 'b']]);
+        $given([1 => [$old, $domain], 2 => ['dc=z', 'b']]);
         $why = $change(1, $new);
         $check("$label: " . json_encode([$domains(), $servers[1]['row']['searchDN'], $why]), '' === $why && [1 => $wanted, 2 => 'b'] === $domains() && strtolower($new) === $servers[1]['row']['searchDN']);
         $check("$label: the answer", ($domain === $wanted ? '' : "FOG set the domain of these LDAP servers: server1 ($wanted).") === $notes());
@@ -413,6 +416,117 @@ namespace {
         $given($two);
         $updateFails = true;
         $check('an error of the database runs the step again later', is_string($step()) && [1 => null, 2 => null] === $domains());
+        $given($two);
+        $onLock = static function () {
+            throw new Exception('Another change runs', 409);
+        };
+        $check('a busy lock runs the step again later', 'Another change runs' === $step() && [1 => null, 2 => null] === $domains() && [] === $errorLog);
+    }
+
+    /*
+     * What can take a sign-in away. The two servers of a case are copies, or
+     * share a realm, when the case has a text.
+     */
+    $realm = 'share a Kerberos realm: CORP.';
+    $bases = 'are the same, or one is inside the other.';
+    foreach (
+        [
+            'the same base' => [['dc=a,dc=b'], ['DC=A , dc=b'], [$bases]],
+            'the new base is inside' => [['dc=a,dc=b'], ['ou=x,dc=a,dc=b'], [$bases]],
+            'the old base is inside' => [['ou=x,dc=a,dc=b'], ['dc=a,dc=b'], [$bases]],
+            'the same text that is no DN' => [['here'], ['Here '], [$bases]],
+            'no base on both' => [[''], [''], []],
+            'bases that only end alike' => [['dc=example,dc=com'], ['dc=myexample,dc=com'], []],
+            'two parts of one directory' => [['ou=x,dc=a'], ['ou=y,dc=a'], []],
+            'a shared realm' => [['dc=a', 'OTHER,Corp'], ['dc=b', ' corp ,NEW'], [$realm]],
+            'two realms' => [['dc=a', 'CORP'], ['dc=b', 'CORP.EXAMPLE'], []],
+            'the same base and a shared realm' => [['dc=a', 'CORP'], ['dc=a', 'CORP'], [$bases, $realm]]
+        ] as $label => list($first, $second, $texts)
+    ) {
+        $row = static function (array $of, $domain, $name) {
+            return [$of[0], $domain, $name, $of[1] ?? null];
+        };
+        $more = isset($second[1]) ? ['kerberos' => '1', 'kerberosRealms' => $second[1], 'bindDN' => 'cn=svc', 'bindPwd' => 'svc'] : [];
+        $says = static function ($text) use ($texts) {
+            return $texts === array_values(array_filter($texts, static function ($each) use ($text) {
+                return false !== strpos($text, $each);
+            })) && ([] !== $texts) === (false !== strpos($text, 'If new is a copy of the same directory, add its address to old instead.'));
+        };
+        $both = [1 => $row($first, null, 'old'), 2 => $row($second, null, 'new')];
+        if ($list) {
+            $given($both);
+            $done = $step();
+            $check("the update, $label: " . json_encode([$domains(), $errorLog]), true === $done && ([] === $texts) === !in_array(null, $domains(), true)
+                && ([] === $texts || ([] === array_filter($domains()) && [] === LDAP::listedDomains() && 1 === count($errorLog) && $says($errorLog[0]))));
+        }
+        $given([1 => $row($first, 'one', 'old')]);
+        $why = $add($second[0], 'new', $more);
+        $check("a second server, $label: $why", '' === $why && 'one' === $domains()[1] && ($list && !$texts) === (null !== $domains()[2]) && $says($notes()));
+        $given([1 => $row($first, 'one', 'old'), 2 => ['dc=zz', 'zz']]);
+        $why = $add($second[0], 'new', $more);
+        $check("a third server beside two domains, $label: $why", '' === $why && ([] === $texts) === (null !== $domains()[3]) && $says($notes()));
+        $given([1 => $row($first, 'one', 'old'), 2 => $row($second, 'two', 'new')]);
+        $check("domains are on, and two old servers are so, $label", '' === $add('dc=zz') && 'zz' === $domains()[3]);
+        $given($both);
+        $check("the button sets both, $label", '' === $set() && 2 === count(array_unique(array_filter($domains()))) && $says($notes()));
+    }
+    $given([1 => ['dc=a', 'a', null, 'CORP'], 2 => ['dc=b', 'b']]);
+    $servers[2]['row']['kerberosRealms'] = 'CORP';
+    $check('Kerberos is off at one of them, so no realm is shared', [LDAP::domainWarnings()[0]] === preg_grep('/iPXE/', LDAP::domainWarnings()));
+
+    // An account without a link: kim, who never had one.
+    $unlinked = 'LDAP accounts that are not linked to a directory entry yet: 1.';
+    foreach (
+        [
+            'one domain' => [[1 => ['dc=a', 'a']], false],
+            'no domain' => [[1 => ['dc=a']], false],
+            'a domain and a blank server' => [[1 => ['dc=a', 'a'], 2 => ['dc=b']], false],
+            'two domains and a blank server' => [[1 => ['dc=a', 'a'], 2 => ['dc=b', 'b'], 3 => ['dc=c']], false],
+            'two domains' => [[1 => ['dc=a', 'a'], 2 => ['dc=b', 'b']], true],
+            'no server' => [[], true]
+        ] as $label => list($dcs, $own)
+    ) {
+        $given($dcs);
+        TableDb::$pasts = [];
+        $was = $domains();
+        $why = $add('dc=d');
+        $check("an account without a link, a create beside $label: " . json_encode($domains()) . $why, '' === $why && $was + [count($dcs) + 1 => $own ? 'd' : null] === $domains());
+        $check("an account without a link, a create beside $label: the answer", $own !== (false !== strpos($notes(), $unlinked)));
+    }
+    $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b'], 3 => ['dc=c']]);
+    $check('without such an account a third domain', '' === $add('dc=d') && [1 => 'a', 2 => 'b', 3 => $list ? 'c' : null, 4 => 'd'] === $domains());
+    $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b'], 3 => ['dc=c']]);
+    TableDb::$pasts = [];
+    $check('the button sets them with such an account', '' === $set() && [1 => 'a', 2 => 'b', 3 => 'c'] === $domains());
+    $given([1 => ['dc=a', 'a'], 2 => ['dc=b', 'b']]);
+    $countFails = true;
+    $why = $add('dc=d');
+    $check("the accounts cannot be counted: the server is stored without a domain: $why", '' === $why && [1 => 'a', 2 => 'b', 3 => null] === $domains() && false === strpos($notes(), 'gone away') && '' !== $notes());
+    if ($list) {
+        $given($two);
+        $countFails = true;
+        $check('the accounts cannot be counted: the step runs again later', is_string($step()) && [1 => null, 2 => null] === $domains());
+        $given($two);
+        TableDb::$pasts = [];
+        $check('the update with an account without a link', true === $step() && [1 => null, 2 => null] === $domains());
+        $check('its log line has the number', 1 === count($errorLog) && false !== strpos($errorLog[0], $unlinked));
+        $given([1 => ['dc=a']]);
+        TableDb::$pasts = [];
+        $check('the update with one server and such an account', true === $step() && [1 => 'a'] === $domains() && [] === $errorLog);
+
+        // Two copies from an update of FOG 1.8.0. No account has a link.
+        $given([]);
+        TableDb::$pasts = [];
+        foreach ([1, 2] as $id) {
+            $servers[$id] = $dc($id, null, ['kim' => $one, 'lee' => 'uuid:' . str_repeat('2', 8) . '-0000-4000-8000-000000000000'], ['id' => $id, 'searchDN' => 'dc=x']);
+        }
+        TableUser::$rows[4] = ['id' => 4, 'name' => 'lee'] + TableUser::$rows[3];
+        $check('two copies: kim signs in before the update', 3 === $signIn('kim'));
+        $held->setValue(null, false);
+        $errorLog = [];
+        $check('two copies: the update sets no domain', true === $step() && [1 => null, 2 => null] === $domains() && 1 === count($errorLog));
+        newRequest();
+        $check('two copies: both sign in after it as before', 3 === $signIn('kim') && 4 === $signIn('lee') && [3, 4] === array_column(TableUser::$rows, 'id'));
     } else {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' list-core 2>&1', $out, $status);
         $check('the same on FOG 1.9: ' . implode("\n", $out), 0 === $status);

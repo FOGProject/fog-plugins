@@ -1102,16 +1102,25 @@ class LDAPManager extends \FOG\Base\FOGManagerController
     /**
      * Sets the domains in the update of the plugin.
      *
-     * A refusal, because an administrator could not sign in any more, does
-     * not stop the update. "Set the domains" on the list of servers does the
-     * same later. After an error of the database the step runs again.
+     * A refusal, or domains that could take a sign-in away, do not stop the
+     * update. "Set the domains" on the list of servers sets them later. After
+     * an error of the database, or while another request has the lock, the
+     * step runs again.
      *
      * @return bool|string true, or the error
      */
     private function _setDomains()
     {
         try {
-            \FOG\Plugins\LDAP\Items\LDAP::setDomains();
+            \FOG\Plugins\LDAP\Util\LDAPDatabase::holdAdminLock();
+        } catch (\Exception $e) {
+            // Another request has it, which refuses nothing.
+            return $e->getMessage() ?: 'the administrator lock is busy';
+        }
+        try {
+            if (!\FOG\Plugins\LDAP\Items\LDAP::setDomains(true)) {
+                error_log('FOG LDAP: the update: ' . implode(' ', \FOG\Plugins\LDAP\Items\LDAP::domainNotes()));
+            }
         } catch (\Exception $e) {
             if (409 !== $e->getCode()) {
                 return $e->getMessage() ?: 'database error';
