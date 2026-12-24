@@ -103,10 +103,30 @@ class LDAPRecycleBin extends \FOG\Base\Hook
                 return $link + ['domain' => $domains[(int)$link['server']] ?? null];
             }, $links)
         ]);
+        if (!$saved && self::_isOurs((int)$arguments['id'])) {
+            // An administrator can have released the account. Without data,
+            // core does not call restore(), and an old link could stay.
+            $saved = ['links' => []];
+        }
         if ($saved) {
             // Core refuses to restore a user with data of a missing plugin.
             $arguments['extra']['ldap'] = $saved;
         }
+    }
+    /**
+     * Whether this plugin made the account.
+     *
+     * @param int $userId the FOG account
+     *
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    private static function _isOurs($userId)
+    {
+        return (bool)LDAPDatabase::readRows(
+            'SELECT `uId` FROM `users` WHERE `uId` = :id AND `uAuthSource` = :source FOR UPDATE',
+            ['id' => $userId, 'source' => LDAPPluginHook::AUTH_SOURCE]
+        );
     }
     /**
      * Corrects what core put back.

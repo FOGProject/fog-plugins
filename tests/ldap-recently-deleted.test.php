@@ -204,6 +204,16 @@ namespace {
         $check("$label, released, both deleted: the server first", '' === $restore('ldap', 1) && 2 === count($bin['user'][3]['links']));
         $check("$label, released, both deleted: only the new owner", '' === $restore('user', 3) && [[2, $two, 3]] === $links() && [] === $pasts());
 
+        // Released, and nobody took the account before it was deleted.
+        foreach ([['ldap', 'user'], ['user', 'ldap']] as $in) {
+            $given($dcs, $kim);
+            $delete('ldap', 1);
+            $release();
+            $delete('user', 3);
+            $texts = [$restore($in[0], 'ldap' === $in[0] ? 1 : 3), $restore($in[1], 'ldap' === $in[1] ? 1 : 3)];
+            $check("$label, released and unclaimed: restored " . implode(', ', $in), ['', ''] === $texts && isset(TableUser::$rows[3]) && [] === $links() && [] === $pasts());
+        }
+
         // Nothing in between.
         $given($dcs, $kim);
         TableUser::$rows[4] = ['id' => 4, 'name' => 'lee'] + TableUser::$rows[3];
