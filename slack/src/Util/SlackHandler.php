@@ -27,6 +27,13 @@ use FOG\Plugins\Slack\Items\Slack;
 class SlackHandler extends Slack
 {
     /**
+     * The seconds to wait for Slack. Core waits a day by default, and the
+     * event that sends the message waits with it.
+     *
+     * @var int
+     */
+    const TIMEOUT = 15;
+    /**
      * The token
      *
      * @var string
@@ -299,7 +306,9 @@ class SlackHandler extends Slack
                 $this->_apiToken :
                 false
             ),
-            $this->_curlCallback
+            $this->_curlCallback,
+            false,
+            self::TIMEOUT
         );
         return json_decode($data[0]);
     }

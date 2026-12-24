@@ -60,7 +60,24 @@ class AddNtfyAPI extends \FOG\Base\Hook
         parent::__construct();
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
+            ['API_SENSITIVE_FIELDS', 'declareSensitiveFields'],
         ]);
+    }
+    /**
+     * Declares the ntfy credentials as a secret that the API never sends.
+     *
+     * The class is in $validClasses, so without this an API answer holds the
+     * token or "user:pass" of each row for any caller with ntfy.view. Only
+     * the sender reads the value, through the model (see NtfyExtends). The
+     * audit trail reads this registry too, so it keeps no old value.
+     *
+     * @param mixed $arguments The tier maps to modify.
+     *
+     * @return void
+     */
+    public function declareSensitiveFields($arguments)
+    {
+        $arguments['always'][$this->node][] = 'credentials';
     }
     /**
      * This function injects ntfy elements for

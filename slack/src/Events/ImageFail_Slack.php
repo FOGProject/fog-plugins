@@ -69,18 +69,13 @@ class ImageFail_Slack extends \FOG\Base\Event
         if ('' === $reason) {
             $reason = _('no reason was reported');
         }
-        $Slacks = \FOG\Router\Route::getList('slack');
-        foreach ($Slacks as $Slack) {
-            $args = [
-                'channel' => $Slack->name,
-                'text' => sprintf(
-                    _('Host %1$s failed imaging %2$s: %3$s'),
-                    $data['HostName'],
-                    $image,
-                    $reason
-                )
-            ];
-            (new \FOG\Plugins\Slack\Items\Slack($Slack->id))->call('chat.postMessage', $args);
-        }
+        \FOG\Plugins\Slack\Items\Slack::postToAll(
+            sprintf(
+                _('Host %1$s failed imaging %2$s: %3$s'),
+                $data['HostName'],
+                $image,
+                $reason
+            )
+        );
     }
 }

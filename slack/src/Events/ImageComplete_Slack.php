@@ -75,17 +75,12 @@ class ImageComplete_Slack extends \FOG\Base\Event
             _('Host %1$s finished capturing image %2$s.') :
             _('Host %1$s finished deploying image %2$s.')
         );
-        $Slacks = \FOG\Router\Route::getList('slack');
-        foreach ($Slacks as $Slack) {
-            $args = [
-                'channel' => $Slack->name,
-                'text' => sprintf(
-                    $format,
-                    $data['HostName'],
-                    $image
-                )
-            ];
-            (new \FOG\Plugins\Slack\Items\Slack($Slack->id))->call('chat.postMessage', $args);
-        }
+        \FOG\Plugins\Slack\Items\Slack::postToAll(
+            sprintf(
+                $format,
+                $data['HostName'],
+                $image
+            )
+        );
     }
 }

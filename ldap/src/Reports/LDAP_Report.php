@@ -113,6 +113,10 @@ class LDAP_Report extends \FOG\Pages\ReportManagement
     {
         \FOG\Router\Route::listem('ldap');
 
-        return (array) json_decode(\FOG\Router\Route::getData(), true);
+        // listem() gives the rows whole. The bind password goes here, as the
+        // REST emitter removes it, so no grid or CSV holds it.
+        return (array) \FOG\Router\Route::stripSensitivePayload(
+            (array) json_decode(\FOG\Router\Route::getData(), true)
+        );
     }
 }

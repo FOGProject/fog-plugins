@@ -109,14 +109,20 @@ class AddLocationAPI extends \FOG\Base\Hook
      */
     public function adjustGetter($arguments)
     {
+        // The emitter strips the secrets of a nested record only when core's
+        // embed() noted its class, and a plugin cannot call embed(). So the
+        // node and the host lose their secrets here (fogproject#3612).
         switch ($arguments['classname']) {
             case 'location':
                 $arguments['data'] = \FOG\Base\FOGCore::fastmerge(
                     $arguments['class']->get(),
                     [
-                        'storagenode' => \FOG\Router\Route::getter(
+                        'storagenode' => \FOG\Router\Route::stripSensitive(
                             'storagenode',
-                            $arguments['class']->get('storagenode')
+                            \FOG\Router\Route::getter(
+                                'storagenode',
+                                $arguments['class']->get('storagenode')
+                            )
                         ),
                         'storagegroup' => \FOG\Router\Route::getter(
                             'storagegroup',
@@ -129,9 +135,12 @@ class AddLocationAPI extends \FOG\Base\Hook
                 $arguments['data'] = \FOG\Base\FOGCore::fastmerge(
                     $arguments['class']->get(),
                     [
-                        'host' => \FOG\Router\Route::getter(
+                        'host' => \FOG\Router\Route::stripSensitive(
                             'host',
-                            $arguments['class']->get('host')
+                            \FOG\Router\Route::getter(
+                                'host',
+                                $arguments['class']->get('host')
+                            )
                         ),
                         'location' => $arguments['class']
                         ->get('location')

@@ -28,6 +28,13 @@ use FOG\Plugins\Pushbullet\Items\Pushbullet;
  */
 class PushbulletHandler extends Pushbullet
 {
+    /**
+     * The seconds to wait for Pushbullet. Core waits a day by default, and the
+     * event that sends the message waits with it.
+     *
+     * @var int
+     */
+    const TIMEOUT = 15;
     private $_apiKey;
     private $_curlCallback;
     const URL_PUSHES
@@ -640,7 +647,9 @@ class PushbulletHandler extends Pushbullet
                 $this->_apiKey :
                 false
             ),
-            $this->_curlCallback
+            $this->_curlCallback,
+            false,
+            self::TIMEOUT
         );
         return json_decode($data[0]);
     }

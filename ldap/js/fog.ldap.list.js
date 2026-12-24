@@ -22,6 +22,10 @@
     // the list page has reset the form.
     var displayNameOn = $('#displayNameOn');
     function toggleDisplayNameAttr() {
+        // FOG 1.9 has the shared rule, and the rule owns this row.
+        if (window.FogConditionalFields) {
+            return;
+        }
         var on = displayNameOn.is(':checked');
         $('#displayNameAttr')
             .prop('required', on)

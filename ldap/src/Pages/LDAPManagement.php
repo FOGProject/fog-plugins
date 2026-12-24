@@ -238,6 +238,71 @@ class LDAPManagement extends \FOG\Base\FOGPage
         return ['on' => $on, 'realms' => $realms];
     }
     /**
+     * The conditional rules of the server form (fogproject#3385), by field.
+     *
+     * Each value is the attribute text for that field. A core without
+     * FOGPage::fieldWhen() (FOG 1.8) gets '', and its form does not change.
+     *
+     * A field also stays on the screen while it holds a value that the server
+     * can refuse: tlsCaCert, nestedGroups, nestedDepth and kerberosRealms.
+     *
+     * The useGroupMatch checkbox has the id "groupmatch".
+     *
+     * Nothing requires a bind password. A server with a Bind DN and no
+     * password still answers an anonymous lookup (LDAP::entriesFor()).
+     *
+     * The server saves a stored server that has Kerberos on with no realm or
+     * no Bind DN (LDAP::_assertKerberosUsable()). So the form must not require
+     * the field that is already empty in the stored row.
+     *
+     * Three rules are in the browser only. The server does not refuse these:
+     * - grpMemberAttr empty: with group matching on, every group search filter
+     *   is not valid. No mapped group matches, so the server signs nobody in.
+     * - groupNameAttr empty: a group mapped by DN can still match. The second
+     *   search does not use the name, and LDAP::_isNamed() compares the DN.
+     * - displayNameAttr empty: kerberosLookup() and getDisplayName() skip it,
+     *   and the user name stands in.
+     *
+     * @param array $storedGaps the Kerberos fields that are empty in a stored
+     *                          row that has Kerberos on
+     *
+     * @return array
+     */
+    private static function _rules(array $storedGaps = [])
+    {
+        $when = static function (array $show, array $require = []) {
+            return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
+                ? \FOG\Base\FOGPage::fieldWhen($show, $require)
+                : '';
+        };
+        $set = ['not' => ['']];
+        $match = ['groupmatch' => ['checked']];
+        $kerberos = ['kerberos' => ['checked']];
+        $bind = ['bindDN' => $set];
+        $displayName = ['displayNameOn' => ['checked']];
+        return [
+            'tlsVerify' => $when(['isLDAPs' => ['checked']]),
+            'tlsCaCert' => $when([['isLDAPs' => ['checked']], ['tlsCaCert' => $set]]),
+            'grpSearchDN' => $when($match),
+            'groupNameAttr' => $when($match, $match),
+            'grpMemberAttr' => $when($match, $match),
+            'nestedGroups' => $when([$match, ['nestedGroups' => ['chain']]]),
+            'nestedDepth' => $when(
+                [$match + ['nestedGroups' => ['expand']], ['nestedDepth' => $set]]
+            ),
+            'kerberosRealms' => $when(
+                [$kerberos, ['kerberosRealms' => $set]],
+                in_array('kerberosRealms', $storedGaps, true) ? [] : $kerberos
+            ),
+            'bindDN' => $when(
+                [],
+                in_array('bindDN', $storedGaps, true) ? [] : $kerberos
+            ),
+            'bindPwd' => $when($bind),
+            'displayNameAttr' => $when($displayName, $displayName)
+        ];
+    }
+    /**
      * Placeholder for the per-server depth override, naming the global it
      * inherits so an admin can see what leaving it blank actually means.
      *
@@ -376,12 +441,16 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $ports,
             $port
         );
+        $rules = self::_rules();
         $nestedGroups = filter_input(INPUT_POST, 'nestedGroups');
         $nestedSel = self::selectForm(
             'nestedGroups',
             self::_nestedStrategies(),
             $nestedGroups ?: 'off',
-            true
+            true,
+            '',
+            false,
+            $rules['nestedGroups']
         );
         $nestedDepth = filter_input(INPUT_POST, 'nestedDepth');
         $tlsVerify = filter_input(INPUT_POST, 'tlsVerify');
@@ -389,7 +458,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
             'tlsVerify',
             self::_tlsVerifyLevels(),
             $tlsVerify ?: 'inherit',
-            true
+            true,
+            '',
+            false,
+            $rules['tlsVerify']
         );
         $tlsCaCert = filter_input(INPUT_POST, 'tlsCaCert');
         $kerberosOn = (
@@ -509,7 +581,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 '/etc/ssl/certs/my-ca.pem',
                 'text',
                 'tlsCaCert',
-                $tlsCaCert
+                $tlsCaCert,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['tlsCaCert']
             ),
             self::makeLabel(
                 $labelClass,
@@ -546,7 +623,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 self::_nestedDepthPlaceholder(),
                 'number',
                 'nestedDepth',
-                $nestedDepth
+                $nestedDepth,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['nestedDepth']
             ),
             self::makeLabel(
                 $labelClass,
@@ -571,7 +653,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'OU=Groups,DC=ldapserver,DC=local',
                 'text',
                 'grpSearchDN',
-                $grpSearchDN
+                $grpSearchDN,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['grpSearchDN']
             ),
             self::makeLabel(
                 $labelClass,
@@ -627,7 +714,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'CORP.EXAMPLE.COM',
                 'text',
                 'kerberosRealms',
-                $kerberosRealms
+                $kerberosRealms,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['kerberosRealms']
             )
             . '<small class="form-text text-muted">'
             . _('Comma-separated, for example CORP.EXAMPLE.COM')
@@ -661,7 +753,11 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'text',
                 'groupNameAttr',
                 $groupNameAttr,
-                true
+                true,
+                false,
+                -1,
+                -1,
+                $rules['groupNameAttr']
             ),
             self::makeLabel(
                 $labelClass,
@@ -673,7 +769,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'memberof',
                 'text',
                 'grpMemberAttr',
-                $grpMemberAttr
+                $grpMemberAttr,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['grpMemberAttr']
             ),
             self::makeLabel(
                 $labelClass,
@@ -690,7 +791,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'CN=Users,DC=ldapserver,DC=local',
                 'text',
                 'bindDN',
-                $bindDN
+                $bindDN,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['bindDN']
             ),
             self::makeLabel(
                 $labelClass,
@@ -703,7 +809,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 '',
                 'password',
                 'bindPwd',
-                $bindPwd
+                $bindPwd,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['bindPwd']
             )
             . '</div>',
             self::makeLabel(
@@ -737,7 +848,11 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'text',
                 'displayNameAttr',
                 $displayNameAttr,
-                true
+                true,
+                false,
+                -1,
+                -1,
+                $rules['displayNameAttr']
             )
         ];
     }
@@ -996,6 +1111,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
             $ports,
             $port
         );
+        // What the stored row already lacks, as LDAP::save() reads it.
+        $rules = self::_rules(
+            array_keys(\FOG\Plugins\LDAP\Items\LDAP::kerberosMissing($this->obj))
+        );
         $nestedGroups = (
             filter_input(INPUT_POST, 'nestedGroups') ?:
             $this->obj->get('nestedGroups')
@@ -1004,7 +1123,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
             'nestedGroups',
             self::_nestedStrategies(),
             $nestedGroups ?: 'off',
-            true
+            true,
+            '',
+            false,
+            $rules['nestedGroups']
         );
         // 0 is the stored "inherit" sentinel, and it must render as blank so
         // the placeholder can say what it inherits -- printing a literal 0
@@ -1022,7 +1144,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
             'tlsVerify',
             self::_tlsVerifyLevels(),
             $tlsVerify ?: 'inherit',
-            true
+            true,
+            '',
+            false,
+            $rules['tlsVerify']
         );
         // ?? rather than ?: because this field is clearable: '' is a POST that
         // blanked it out and must render blank, where ?: would hand the stored
@@ -1154,7 +1279,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 '/etc/ssl/certs/my-ca.pem',
                 'text',
                 'tlsCaCert',
-                $tlsCaCert
+                $tlsCaCert,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['tlsCaCert']
             ),
             self::makeLabel(
                 $labelClass,
@@ -1191,7 +1321,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 self::_nestedDepthPlaceholder(),
                 'number',
                 'nestedDepth',
-                $nestedDepth
+                $nestedDepth,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['nestedDepth']
             ),
             self::makeLabel(
                 $labelClass,
@@ -1216,7 +1351,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'OU=Groups,DC=ldapserver,DC=local',
                 'text',
                 'grpSearchDN',
-                $grpSearchDN
+                $grpSearchDN,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['grpSearchDN']
             ),
             self::makeLabel(
                 $labelClass,
@@ -1272,7 +1412,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'CORP.EXAMPLE.COM',
                 'text',
                 'kerberosRealms',
-                $kerberosRealms
+                $kerberosRealms,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['kerberosRealms']
             )
             . '<small class="form-text text-muted">'
             . _('Comma-separated, for example CORP.EXAMPLE.COM')
@@ -1306,7 +1451,11 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'text',
                 'groupNameAttr',
                 $groupNameAttr,
-                true
+                true,
+                false,
+                -1,
+                -1,
+                $rules['groupNameAttr']
             ),
             self::makeLabel(
                 $labelClass,
@@ -1318,7 +1467,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'memberof',
                 'text',
                 'grpMemberAttr',
-                $grpMemberAttr
+                $grpMemberAttr,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['grpMemberAttr']
             ),
             self::makeLabel(
                 $labelClass,
@@ -1335,7 +1489,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'CN=Users,DC=ldapserver,DC=local',
                 'text',
                 'bindDN',
-                $bindDN
+                $bindDN,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['bindDN']
             ),
             self::makeLabel(
                 $labelClass,
@@ -1348,7 +1507,12 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 _('Leave blank to keep the current password'),
                 'password',
                 'bindPwd',
-                $bindPwd
+                $bindPwd,
+                false,
+                false,
+                -1,
+                -1,
+                $rules['bindPwd']
             )
             . '</div>',
             self::makeLabel(
@@ -1382,7 +1546,11 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 'text',
                 'displayNameAttr',
                 $displayNameAttr,
-                true
+                true,
+                false,
+                -1,
+                -1,
+                $rules['displayNameAttr']
             )
         ];
 

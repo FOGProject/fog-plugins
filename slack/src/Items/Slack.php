@@ -197,6 +197,44 @@ class Slack extends \FOG\Base\FOGController
         return (bool)$testAuth['ok'];
     }
     /**
+     * Posts one message to each linked account.
+     *
+     * The accounts are loaded by id. A getList() row does not serve: the grid
+     * columns of AddSlackAPI::customizeDT() put the team name in its id, so
+     * the account loaded from that id has no token.
+     *
+     * @param string $text The message.
+     *
+     * @return void
+     */
+    public static function postToAll($text)
+    {
+        foreach ((array)\FOG\Router\Route::getIds('slack') as $id) {
+            // One account that fails stops neither the others nor the event.
+            try {
+                $Slack = new self($id);
+                if (!$Slack->isValid()) {
+                    continue;
+                }
+                $Slack->call(
+                    'chat.postMessage',
+                    [
+                        'channel' => $Slack->get('name'),
+                        'text' => $text
+                    ]
+                );
+            } catch (\Throwable $e) {
+                error_log(
+                    sprintf(
+                        'FOG Slack: message to account %d failed: %s',
+                        $id,
+                        $e->getMessage()
+                    )
+                );
+            }
+        }
+    }
+    /**
      * Call the chat elements.
      *
      * @param string $method How is the message passing.
@@ -207,10 +245,12 @@ class Slack extends \FOG\Base\FOGController
     public function call($method, $args = [])
     {
         if ($method === 'chat.postMessage') {
-            $tmpName = preg_replace('/^[#]|^[@]/', '', $this->get('name'));
+            // A name that starts with # is a channel, also when it is the same
+            // as the user name of the token.
+            $name = (string)$this->get('name');
             $username = $this->call('auth.test');
-            if ($tmpName != $username['user']
-                || in_array($tmpName, (array)$this->getChannels())
+            if (0 === strpos($name, '#')
+                || preg_replace('/^@/', '', $name) != $username['user']
             ) {
                 $args['username'] = $username['user'];
                 $args['as_user'] = true;

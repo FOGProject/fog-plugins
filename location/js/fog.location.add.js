@@ -2,47 +2,58 @@
     var groupSelector = $('#storagegroup'),
         nodeSelector = $('#storagenode');
     $('#location-create-form').wireCreateForm();
-    // Sets the group selector for the selected node.
-    nodeSelector.on('change focus focusout', function(e) {
-        e.preventDefault();
+    // Sets the group selector for the selected node. A value that a script
+    // sets gets a change too, so that select2 and the conditional rules
+    // follow. That change has the argument true, and it starts no request.
+    nodeSelector.on('change', function(e, fromScript) {
         var nodeID = this.value;
+        if (fromScript || !nodeID) {
+            return;
+        }
         Pace.ignore(function() {
             $.ajax({
-                url: '../management/index.php?sub=getStoragenode',
+                url: '../management/index.php?node=location&sub=getStoragenode',
                 data: {
                     nodeID: nodeID
                 },
                 dataType: 'json',
                 type: 'post',
                 success: function(data, textStatus, jqXHR) {
-                    groupSelector.val(data.storagegroupID).select2({
-                        width: '100%'
-                    });
+                    // A later choice of node wins over this answer.
+                    if (nodeSelector.val() !== nodeID) {
+                        return;
+                    }
+                    groupSelector.val(data.storagegroupID).trigger('change', [true]);
                 }
             });
         });
     });
-    // Resets the node selector of the selected group is not
-    // the selected nodes storage group.
-    groupSelector.on('change focus focusout', function(e) {
-        e.preventDefault();
+    // Resets the node selector if the selected group does not hold
+    // the selected node.
+    groupSelector.on('change', function(e, fromScript) {
         var nodeID = nodeSelector.val(),
             groupID = this.value;
+        if (fromScript || !nodeID || !groupID) {
+            return;
+        }
         Pace.ignore(function() {
             $.ajax({
-                url: '../management/index.php?sub=getStoragegroup',
+                url: '../management/index.php?node=location&sub=getStoragegroup',
                 data: {
                     groupID: groupID
                 },
                 dataType: 'json',
                 type: 'post',
                 success: function(data, textStatus, jqXHR) {
-                    if ($.inArray(nodeID, data.allnodes) != -1) {
+                    // A later choice wins over this answer.
+                    if (nodeSelector.val() !== nodeID || groupSelector.val() !== groupID) {
                         return;
                     }
-                    nodeSelector.val('').select2({
-                        width: '100%'
-                    });
+                    // The ids of the nodes are numbers. A field value is text.
+                    if ($.inArray(nodeID, $.map(data.allnodes, String)) !== -1) {
+                        return;
+                    }
+                    nodeSelector.val('').trigger('change', [true]);
                 }
             });
         });

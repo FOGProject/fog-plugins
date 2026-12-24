@@ -59,6 +59,32 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
         ];
     }
     /**
+     * The conditional rules of the domain form (fogproject#3385), by field.
+     *
+     * A core without FOGPage::fieldWhen() (FOG 1.8) gets '', and its form
+     * does not change.
+     *
+     * The join fields never hide. A typed join password asks for a user. A
+     * stored one does not, so a blank user still turns the join account off.
+     *
+     * Nothing requires a password. With no bind password the join account
+     * still works, and with no join password each host keeps its own.
+     *
+     * @return array
+     */
+    private static function _rules()
+    {
+        $when = static function (array $show, array $require = []) {
+            return method_exists('\FOG\Base\FOGPage', 'fieldWhen')
+                ? \FOG\Base\FOGPage::fieldWhen($show, $require)
+                : '';
+        };
+        return [
+            'bindPwd' => $when(['bindDN' => ['not' => ['']]]),
+            'joinUser' => $when([], ['joinPwd' => ['not' => ['']]])
+        ];
+    }
+    /**
      * The connection fields, shared by the create form and the General tab.
      *
      * The bind password is never rendered back. An empty one on edit keeps
@@ -72,7 +98,8 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
     private function _fields(array $values, $isEdit)
     {
         $labelClass = 'col-sm-3 col-form-label';
-        $text = function ($name, $label, $placeholder, $required = false) use ($values, $labelClass) {
+        $rules = self::_rules();
+        $text = function ($name, $label, $placeholder, $required = false, $rule = '') use ($values, $labelClass) {
             return [
                 self::makeLabel($labelClass, $name, $label) => self::makeInput(
                     'form-control',
@@ -81,7 +108,11 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
                     'text',
                     $name,
                     $values[$name] ?? '',
-                    $required
+                    $required,
+                    false,
+                    -1,
+                    -1,
+                    $rule
                 )
             ];
         };
@@ -106,13 +137,18 @@ class DirectoryDomainManagement extends \FOG\Base\FOGPage
                     $isEdit ? _('Leave blank to keep the current password') : '',
                     'password',
                     'bindPwd',
-                    ''
+                    '',
+                    false,
+                    false,
+                    -1,
+                    -1,
+                    $rules['bindPwd']
                 )
             ]
             + $text('caCert', _('CA Certificate Path'), '/etc/ssl/certs/example-ca.pem')
             + $text('baseDN', _('Computer Search Base'), 'DC=example,DC=com')
             + $text('ouBase', _('OU Browse Base'), _('Blank starts at the domain root'))
-            + $text('joinUser', _('Join Username'), _('Blank: each host joins with its own account'))
+            + $text('joinUser', _('Join Username'), _('Blank: each host joins with its own account'), false, $rules['joinUser'])
             + [
                 self::makeLabel($labelClass, 'joinPwd', _('Join Password'))
                 => self::makeInput(
