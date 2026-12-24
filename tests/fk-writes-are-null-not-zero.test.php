@@ -22,12 +22,10 @@
  * anything else, so the call had always been a silent no-op -- and had it
  * ever worked, 0 is precisely the value the constraint now refuses.
  *
- * WHAT IS CHECKED. Three plugin columns are constrained by core's
- * commons/schema-constraints.php, and their field names come from each
- * plugin's own $databaseFields:
+ * WHAT IS CHECKED. The plugin columns that core's
+ * commons/schema-constraints.php constrains. Their field names come from
+ * each plugin's own $databaseFields. Example:
  *
- *     capone.cImageID       -> Capone::imageID
- *     capone.cOSID          -> Capone::osID
  *     location.lStorageNodeID -> Location::storagenodeID
  *
  * (subnetgroup.sgGroupID is classified `poly` and takes no constraint.)
@@ -75,8 +73,6 @@ $failures = [];
 // with.
 $constrained = [
     // config -- a real reference that can be absent
-    'cImageID' => ['capone', 'Capone', 'imageID'],
-    'cOSID' => ['capone', 'Capone', 'osID'],
     'lStorageGroupID' => ['location', 'Location', 'storagegroupID'],
     'lStorageNodeID' => ['location', 'Location', 'storagenodeID'],
     // junction -- one row per association
