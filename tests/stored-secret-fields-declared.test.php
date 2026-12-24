@@ -10,7 +10,9 @@
  *   - each of the seven Items declares exactly the friendly names below;
  *   - each name is a key of the Item's own $databaseFields (a name core
  *     cannot find would seal nothing);
- *   - no plugin calls a seal or open function of its own.
+ *   - no plugin calls a seal or open function of its own;
+ *   - each sealed field of any Item in the repo is declared through
+ *     API_SENSITIVE_FIELDS too, so no API answer holds it.
  *
  * Static source check: no FOG checkout and no database. The matching
  * createSql() column types are pinned in tests/sealed-columns-widened.test.php.
@@ -83,6 +85,29 @@ foreach ($expected as $file => $want) {
         $checks++;
         if (!in_array($name, $fields, true)) {
             $failures[] = "$file seals '$name', which is not in \$databaseFields";
+        }
+    }
+}
+
+// Sealing protects the database. The API opens a field to read it, so the
+// plugin must also say that the field never leaves in an answer. Every Item is
+// read here, not only the list above, so a new plugin cannot forget it.
+foreach (glob($root . '/*/src/Items/*.php') as $file) {
+    $sealed = arrayKeysOf(file_get_contents($file), 'sealedFields', false);
+    if (!$sealed) {
+        continue;
+    }
+    $hooks = '';
+    foreach (glob(dirname($file, 2) . '/Hooks/*.php') as $hook) {
+        $hooks .= file_get_contents($hook);
+    }
+    foreach ($sealed as $name) {
+        $checks++;
+        if (false === strpos($hooks, "'API_SENSITIVE_FIELDS'")
+            || !preg_match("/\\\$arguments\['always'\]\[[^\]]+\]\[\] = '" . $name . "';/", $hooks)
+        ) {
+            $failures[] = substr($file, strlen($root) + 1)
+                . " seals '$name' and no hook declares it in API_SENSITIVE_FIELDS";
         }
     }
 }
