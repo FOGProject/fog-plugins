@@ -23,7 +23,7 @@
  *      reference does the same.
  *
  * tests/fixtures/ldap-domains-reference.txt holds what the reference did in
- * the first worlds when there were no domains in the code. So a change of the
+ * the first worlds before FOG set domains by itself. So a change of the
  * reference fails too. "reference" as the first argument prints that file. It
  * is made with ldap/ of commit 0a84053f7487a403b965cd6515d970cd9318c518 of main.
  * Use that code again after a change of the worlds, and never the code of today.
