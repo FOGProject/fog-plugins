@@ -191,6 +191,12 @@ class LDAP extends \FOG\Base\FOGController
      */
     private $_stalled = false;
     /**
+     * Whether the last sign-in got a definite result here. See answered().
+     *
+     * @var bool
+     */
+    private $_answered = false;
+    /**
      * The kind of this directory, once the root entry was asked.
      *
      * @var string|null
@@ -255,6 +261,17 @@ class LDAP extends \FOG\Base\FOGController
      * @var array
      */
     const NO_ANSWER = [-1, -5];
+    /**
+     * The LDAP results of a bind that refuse the person: noSuchObject and
+     * invalidCredentials.
+     *
+     * @var array
+     */
+    const REFUSED = [32, 49];
+    /**
+     * The LDAP result for a bind name that is not a DN (invalidDNSyntax).
+     */
+    const NOT_A_DN = 34;
     /**
      * The fields core stores sealed.
      *
@@ -971,6 +988,8 @@ class LDAP extends \FOG\Base\FOGController
                     'FOG_PLUGIN_LDAP_PORTS'
                 )
             );
+            // An administrator chose this, so it is no outage.
+            $this->_answered = true;
             return false;
         }
         $sock = @pfsockopen(
@@ -1403,6 +1422,7 @@ class LDAP extends \FOG\Base\FOGController
         $this->_passwordProved = false;
         $this->_nameRefusal = '';
         $this->_inNoGroup = false;
+        $this->_answered = false;
         /**
          * Ensure any trailing bindings are removed
          */
@@ -1583,6 +1603,7 @@ class LDAP extends \FOG\Base\FOGController
              * If user unable to bind return immediately
              */
             if (!$bind) {
+                $this->_answered = self::_isRefusal([$this->_bindResult()]);
                 error_log(
                     sprintf(
                         '%s %s() %s. %s: %s',
@@ -1627,7 +1648,9 @@ class LDAP extends \FOG\Base\FOGController
             /**
              * If our ways here don't work, return immediately
              */
+            $codes = [];
             if (!@$this->bind($userDN, $pass)) {
+                $codes[] = $this->_bindResult();
                 // No other format for a server that did not answer: each
                 // one waits again.
                 if ($this->_noAnswer($server)) {
@@ -1638,12 +1661,15 @@ class LDAP extends \FOG\Base\FOGController
             // The DN when it worked, or else a name that is not a DN.
             $boundAs = $userDN;
             if (!@$this->bind($userDN, $pass)) {
+                $codes[] = $this->_bindResult();
                 if ($this->_noAnswer($server)) {
                     return false;
                 }
                 $userDN = $userDN2;
             }
             if (!@$this->bind($userDN, $pass)) {
+                $codes[] = $this->_bindResult();
+                $this->_answered = self::_isRefusal($codes);
                 error_log(
                     sprintf(
                         '%s %s() %s.',
@@ -1723,6 +1749,7 @@ class LDAP extends \FOG\Base\FOGController
             if (0 !== strcasecmp($boundAs, $userDN)
                 && !@$this->bind($userDN, $pass)
             ) {
+                $this->_answered = self::_isRefusal([$this->_bindResult()]);
                 error_log(
                     sprintf(
                         '%s %s() %s. %s: %s',
@@ -1852,6 +1879,46 @@ class LDAP extends \FOG\Base\FOGController
         return true;
     }
     /**
+     * The LDAP result of the bind that just failed.
+     *
+     * Active Directory also gives invalidCredentials when it could not check
+     * the password, because no logon server answered (sub-code 51f). That
+     * says nothing about the person, so here it is a result of NO_ANSWER.
+     *
+     * Call it before any other LDAP call, which can replace the message.
+     * Never log the message.
+     *
+     * @return int
+     */
+    private function _bindResult()
+    {
+        $message = '';
+        try {
+            @ldap_get_option(self::$_ldapconn, LDAP_OPT_DIAGNOSTIC_MESSAGE, $message);
+        } catch (\Throwable $e) {
+            // Without the message the result counts as it is.
+            $message = '';
+        }
+        return 1 === preg_match('/\bdata\s+51f\b/i', (string)$message)
+            ? self::NO_ANSWER[0]
+            : $this->errno();
+    }
+    /**
+     * Whether the binds that failed say that the server refused the person.
+     *
+     * Without a bind account FOG tries three formats of the name, and some
+     * servers answer NOT_A_DN for a format that is not a DN.
+     *
+     * @param array $codes the _bindResult() of each bind
+     *
+     * @return bool false also when one of them is another error
+     */
+    private static function _isRefusal(array $codes)
+    {
+        return array_intersect($codes, self::REFUSED)
+            && !array_diff($codes, self::REFUSED, [self::NOT_A_DN]);
+    }
+    /**
      * Searches this server's user base for one person by name.
      *
      * Uses whichever bind the connection currently holds. Logs and returns
@@ -1873,6 +1940,8 @@ class LDAP extends \FOG\Base\FOGController
         $filter = $this->_userFilter($user);
         $result = $this->_result($searchDN, $filter, $attr);
         if ($result === false) {
+            // Without an error the search ran, and nobody has the name.
+            $this->_answered = 0 === $this->errno();
             error_log(
                 sprintf(
                     '%s %s() %s. %s: %s; %s: %s',
@@ -1980,6 +2049,20 @@ class LDAP extends \FOG\Base\FOGController
     public function passwordProved()
     {
         return $this->_passwordProved;
+    }
+    /**
+     * Whether the last authLDAP() or kerberosLookup() got a definite result:
+     * the server refused the password, it has no such entry, or the group
+     * search finished. A port that the settings exclude is definite too.
+     *
+     * False in every other case. Then nobody knows what the server says about
+     * the person.
+     *
+     * @return bool
+     */
+    public function answered()
+    {
+        return $this->_answered;
     }
     /**
      * The attribute that holds the external ID on this server.
@@ -2323,6 +2406,8 @@ class LDAP extends \FOG\Base\FOGController
         $userDN,
         $user
     ) {
+        // A group search that does not finish takes this back.
+        $this->_answered = true;
         if (!$useGroupMatch) {
             @$this->unbind();
             return [];
@@ -2571,6 +2656,7 @@ class LDAP extends \FOG\Base\FOGController
         $this->_passwordProved = false;
         $this->_nameRefusal = '';
         $this->_inNoGroup = false;
+        $this->_answered = false;
         $user = trim((string)$user);
         if ('' === $user || !preg_match(\FOG\Items\User::PATTERN, $user)) {
             return false;
@@ -2691,6 +2777,7 @@ class LDAP extends \FOG\Base\FOGController
                 )
             );
             $this->_searchesDone = false;
+            $this->_answered = false;
             return [];
         }
         /**
@@ -2701,6 +2788,7 @@ class LDAP extends \FOG\Base\FOGController
          */
         if (!is_array($rows)) {
             $this->_searchesDone = false;
+            $this->_answered = false;
             return [];
         }
         $names = [];
@@ -2978,6 +3066,7 @@ class LDAP extends \FOG\Base\FOGController
     {
         $error = $this->errno();
         $this->_searchesDone = $this->_searchesDone && 0 === $error;
+        $this->_answered = $this->_answered && 0 === $error;
         $this->_stalled = $this->_stalled || in_array($error, self::NO_ANSWER, true);
         // The time, size and administrative limits: the search ran, and
         // gave only a part. The sign-in goes on with that part.
@@ -3277,6 +3366,7 @@ class LDAP extends \FOG\Base\FOGController
          */
         if (!empty($frontier)) {
             $this->_searchesDone = false;
+            $this->_answered = false;
             error_log(
                 sprintf(
                     '%s %s() %s. %s: %s; %s: %s; %s: %d',

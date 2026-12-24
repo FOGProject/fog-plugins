@@ -140,7 +140,7 @@ namespace FOG\Auth {
 
 namespace FOG\Plugins\LDAP\Items {
     // The ldap_* constants, for a PHP that has no ldap.
-    foreach (['LDAP_OPT_PROTOCOL_VERSION' => 17, 'LDAP_OPT_REFERRALS' => 8, 'LDAP_ESCAPE_FILTER' => 1, 'LDAP_OPT_NETWORK_TIMEOUT' => 20485, 'LDAP_OPT_TIMEOUT' => 20482] as $name => $value) {
+    foreach (['LDAP_OPT_PROTOCOL_VERSION' => 17, 'LDAP_OPT_REFERRALS' => 8, 'LDAP_ESCAPE_FILTER' => 1, 'LDAP_OPT_NETWORK_TIMEOUT' => 20485, 'LDAP_OPT_TIMEOUT' => 20482, 'LDAP_OPT_DIAGNOSTIC_MESSAGE' => 50] as $name => $value) {
         defined($name) || define($name, $value);
     }
     function pfsockopen($address, int $port, ...$args)
@@ -156,8 +156,15 @@ namespace FOG\Plugins\LDAP\Items {
         $GLOBALS['boundAs'] = null;
         return true;
     }
-    function ldap_get_option(...$args)
+    /** The message of the last call. The value false cannot be read. */
+    function ldap_get_option($connection, $option, &$value = null)
     {
+        if (LDAP_OPT_DIAGNOSTIC_MESSAGE === $option) {
+            $value = $GLOBALS['diagnostic'] ?? '';
+            if (false === $value) {
+                throw new \Error('no message');
+            }
+        }
         return true;
     }
     function ldap_set_option(...$args)
@@ -246,6 +253,10 @@ namespace FOG\Plugins\LDAP\Items {
         public function __call($function, $args)
         {
             $server = $GLOBALS['servers'][$this->get('id')];
+            // Each call to the server replaces the message of the one before.
+            if (in_array($function, ['bind', 'read', 'search'], true)) {
+                $GLOBALS['diagnostic'] = 'bind' === $function ? $server['diagnostics'][$args[0]] ?? '' : '';
+            }
             switch ($function) {
                 case 'set_option':
                     return true;
@@ -257,7 +268,7 @@ namespace FOG\Plugins\LDAP\Items {
                     $works = '' === $args[1] || $args[1] === ($server['passwords'][$args[0]] ?? null);
                     $GLOBALS['boundAs'] = $works ? $args[0] : null;
                     $GLOBALS['binds'][] = $args[0];
-                    $GLOBALS['ldapError'] = $works ? 0 : 49;
+                    $GLOBALS['ldapError'] = $works ? 0 : $server['bindCodes'][$args[0]] ?? 49;
                     return $works;
                 case 'read':
                     if ('' !== (string)$args[0]) {
@@ -389,7 +400,9 @@ namespace {
             if (!$this->isValid()) {
                 $this->data['id'] = self::insert($this->data, $this->plain);
             }
-            self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data;
+            // A column that nobody set keeps what the table has.
+            self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data
+                + (self::$rows[$this->data['id']] ?? []);
             return $this;
         }
         public static function cut($name)
@@ -407,7 +420,8 @@ namespace {
                 }
             }
             $id = 10 + count(self::$rows);
-            self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data;
+            // The default of uAllowAPI is on.
+            self::$rows[$id] = ['id' => $id, 'name' => self::cut($data['name'])] + $data + ['api' => '1'];
             return $id;
         }
     }
@@ -499,7 +513,8 @@ namespace {
             } elseif (0 === strpos($sql, 'INSERT INTO `users`')) {
                 try {
                     $this->_id = TableUser::insert(
-                        ['name' => $bind['name'], 'password' => $bind['pass'], 'authsource' => $bind['source']],
+                        ['name' => $bind['name'], 'password' => $bind['pass'], 'authsource' => $bind['source']]
+                            + (isset($bind['api']) ? ['api' => $bind['api']] : []),
                         true
                     );
                 } catch (\FOG\Exception\DuplicateKey $e) {
@@ -574,7 +589,9 @@ namespace {
                 $GLOBALS['granted'][] = $bind['server'];
                 $this->_rows = $GLOBALS['roleRows'] ?? [];
             } elseif (0 === strpos($sql, 'SELECT `lgName` FROM `LDAPGroups`')) {
-                if (!empty($GLOBALS['noMapping'])) {
+                // true for each server, or a list of server ids.
+                $broken = $GLOBALS['noMapping'] ?? false;
+                if (true === $broken || in_array($bind['server'], (array)$broken, true)) {
                     return $this->_fail('gone away', 2006);
                 }
                 foreach ($GLOBALS['mapped'][$bind['server']] ?? [] as $name) {

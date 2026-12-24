@@ -277,6 +277,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $others = [];
         $several = [];
         $noGroup = [];
+        $silent = [];
         foreach (\FOG\Router\Route::getList('ldap') as $ldap) {
             $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
             $answer = $askServer($LDAP);
@@ -286,10 +287,16 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if (is_array($answer) && false !== $answer['matched']) {
                 $answers[] = $answer + [
                     'server' => $LDAP,
-                    'external' => $hasLinks ? $LDAP->signedInID() : ''
+                    'external' => $hasLinks ? $LDAP->signedInID() : '',
+                    // The servers before this one that gave no definite answer.
+                    'silent' => $silent
                 ];
             } else {
                 $others[] = $LDAP;
+                // A server that $askServer skips was not asked.
+                if (is_array($answer) && !$LDAP->answered()) {
+                    $silent[] = $LDAP->get('name');
+                }
                 if ($LDAP->inNoMappedGroup()) {
                     $noGroup[] = [
                         'server' => $LDAP,
@@ -317,7 +324,18 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 self::_endRights($user, $noGroup, $others);
                 return null;
             }
+            $asked = $answers;
             list($tmpUser, $answers) = self::_accountFor($user, $answers, $hasLinks ? $others : null);
+            // A server that does not count, and whose root entry was not
+            // read, gave no ID that FOG can trust. That is no definite answer.
+            foreach ($asked as $answer) {
+                if ($answer['server'] === $answers[0]['server']) {
+                    break;
+                }
+                if ($answer['server']->rootUnread()) {
+                    $answers[0]['silent'][] = $answer['server']->get('name');
+                }
+            }
         } catch (\Exception $e) {
             $foreign = self::NOT_THEIRS === $e->getCode();
             self::_refuse($user, $answers, $e);
@@ -370,6 +388,16 @@ class LDAPPluginHook extends \FOG\Base\Hook
         // OR-ing allowapi across servers would let a server that grants
         // nothing else still hand out API access.
         //
+        // A server before it that gave no definite answer could be the one that
+        // keeps API access off. So this sign-in can turn it off, and never on.
+        $api = $answers[0]['server']->get('allowapi');
+        if ($answers[0]['silent']) {
+            $api = $api && $tmpUser->get('api') ? $api : '0';
+            error_log(
+                'FOG LDAP: no definite answer from ' . implode(', ', $answers[0]['silent'])
+                . ', so this sign-in does not turn on API access for FOG account ' . $tmpUser->get('id')
+            );
+        }
         // A lookup that fails answers false. That must not clear a name that
         // an earlier sign-in stored.
         $display = $answers[0]['display']();
@@ -378,7 +406,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         $tmpUser
             ->set('display', $display)
-            ->set('api', $answers[0]['server']->get('allowapi'))
+            ->set('api', $api)
             ->set('authsource', self::AUTH_SOURCE);
         self::_syncTargets($tmpUser, $roleIds, $groupIds);
         $tmpUser->save();
@@ -903,6 +931,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * object updates the row that has the name, so this inserts and fails
      * when the name exists.
      *
+     * It starts without API access, because the column defaults to on.
+     * provisionFromDirectory() then stores what the directory allows.
+     *
      * @param string $name the username
      *
      * @throws \Exception when there is no new account
@@ -914,6 +945,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $new = (new \FOG\Items\User())
             ->set('name', $name)
             ->set('authsource', self::AUTH_SOURCE)
+            ->set('api', '0')
             // Never the directory password: only something that no typed
             // password can match.
             ->set('password', self::getToken(64));
@@ -927,13 +959,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // FOG 1.6: insert the name first, then save() by the id.
             try {
                 self::$DB->query(
-                    'INSERT INTO `users` (`uName`, `uPass`, `uAuthSource`) '
-                    . 'VALUES (:name, :pass, :source)',
+                    'INSERT INTO `users` (`uName`, `uPass`, `uAuthSource`, `uAllowAPI`) '
+                    . 'VALUES (:name, :pass, :source, :api)',
                     [],
                     [
                         'name' => $name,
                         'pass' => $new->get('password'),
-                        'source' => self::AUTH_SOURCE
+                        'source' => self::AUTH_SOURCE,
+                        'api' => $new->get('api')
                     ]
                 );
             } catch (\PDOException $e) {
