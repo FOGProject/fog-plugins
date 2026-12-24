@@ -168,8 +168,8 @@ class LDAPPastLink extends \FOG\Base\FOGController
      * link can be removed.
      *
      * @param int  $userId     the FOG account
-     * @param bool $withDomain only those that have a domain. The others count
-     *                         only while two or more servers have one
+     * @param bool $withDomain only those that have a domain. A sign-in reads no
+     *                         others
      *
      * @throws \Exception when the database cannot answer
      * @return array rows of id, name, external, domain and createdTime
@@ -241,18 +241,15 @@ class LDAPPastLink extends \FOG\Base\FOGController
         }
     }
     /**
-     * The accounts that have a past link.
-     *
-     * @param bool $withDomain as for forUser()
+     * The accounts that a past link reserves. One without a domain does not.
      *
      * @throws \Exception when the database cannot answer
      * @return array ids
      */
-    public static function users($withDomain)
+    public static function users()
     {
         return array_column(!self::isInstalled() ? [] : LDAPDatabase::readRows(
-            'SELECT `plUserID` AS `user` FROM `ldapPastLink`'
-            . ($withDomain ? ' WHERE `plDomain` IS NOT NULL' : ''),
+            'SELECT `plUserID` AS `user` FROM `ldapPastLink` WHERE `plDomain` IS NOT NULL',
             []
         ), 'user');
     }
@@ -293,9 +290,6 @@ class LDAPPastLink extends \FOG\Base\FOGController
      *
      * A past link without a domain never counts: nothing says which directory
      * the ID came from.
-     *
-     * It does not ask isInstalled(): with two or more domains and no table,
-     * the read fails, and that refuses the sign-in.
      *
      * @param string $domain     the domain
      * @param string $externalId the external ID

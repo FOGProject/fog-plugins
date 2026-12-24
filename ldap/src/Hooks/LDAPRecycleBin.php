@@ -171,7 +171,8 @@ class LDAPRecycleBin extends \FOG\Base\Hook
         $live = [];
         foreach (LDAPIdentity::locked('liUserID', $userId) as $link) {
             $link['domain'] = $domains[(int)$link['server']] ?? null;
-            if (self::_find($link, $owned) || !self::_counts($link['domain'], $domains)) {
+            // Without a domain a past link reserves nothing, so none is missed.
+            if (null === $link['domain'] || self::_find($link, $owned)) {
                 $live[] = $link;
             } else {
                 $go[] = $link['id'];
@@ -191,7 +192,8 @@ class LDAPRecycleBin extends \FOG\Base\Hook
      * the account.
      *
      * The past link of the account says it. Without one an administrator
-     * released the account, or somebody else has it now.
+     * released the account, or somebody else has it now. For a server without
+     * a domain FOG assumes that only when the account has another link.
      *
      * @param int $serverId the LDAP server
      *
@@ -201,8 +203,7 @@ class LDAPRecycleBin extends \FOG\Base\Hook
     {
         // Before the domains are read, so that no other save changes them.
         LDAPDatabase::holdAdminLock();
-        $domains = LDAP::domains(true);
-        $domain = $domains[$serverId] ?? null;
+        $domain = LDAP::domains(true)[$serverId] ?? null;
         $links = LDAPIdentity::locked('liServerID', $serverId);
         $pasts = [];
         foreach (LDAPPastLink::locked(array_column($links, 'user')) as $row) {
@@ -213,25 +214,12 @@ class LDAPRecycleBin extends \FOG\Base\Hook
             $past = self::_find(['server' => null, 'domain' => $domain] + $link, $pasts[(int)$link['user']] ?? []);
             if ($past) {
                 $done = array_merge($done, array_column($past, 'id'));
-            } elseif (self::_counts($domain, $domains)) {
+            } elseif (null !== $domain || count(LDAPIdentity::locked('liUserID', $link['user'])) > 1) {
                 $go[] = $link['id'];
             }
         }
         LDAPIdentity::drop($go);
         LDAPPastLink::drop($done);
-        LDAPIdentity::assertDomainsLetIn($domains);
-    }
-    /**
-     * Whether a past link of this domain decides who gets an account.
-     *
-     * @param string|null $domain  the domain, or null for none
-     * @param array       $domains the domains, by server
-     *
-     * @return bool
-     */
-    private static function _counts($domain, array $domains)
-    {
-        return null !== $domain || count($domains) > 1;
     }
     /**
      * The rows for the same entry: the same ID, at the same server or in the

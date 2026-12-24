@@ -1,6 +1,6 @@
 <?php
 /**
- * Gives the domains of the LDAP servers to the sign-in form.
+ * Gives the domains of the LDAP servers to the Directory sign-in page.
  *
  * PHP version 7.4+
  *
@@ -14,10 +14,9 @@
 namespace FOG\Plugins\LDAP\Hooks;
 
 use FOG\Plugins\LDAP\Items\LDAP;
-use FOG\Plugins\LDAP\Util\LDAPKerberos;
 
 /**
- * Gives the domains of the LDAP servers to the sign-in form.
+ * Gives the domains of the LDAP servers to the Directory sign-in page.
  *
  * @category AddLDAPLoginList
  * @package  FOGProject
@@ -27,12 +26,6 @@ use FOG\Plugins\LDAP\Util\LDAPKerberos;
  */
 class AddLDAPLoginList extends \FOG\Base\Hook
 {
-    /**
-     * The setting that shows the list.
-     *
-     * @var string
-     */
-    const LIST_SETTING = 'FOG_PLUGIN_LDAP_LOGIN_LIST';
     /**
      * The name of this hook.
      *
@@ -44,7 +37,7 @@ class AddLDAPLoginList extends \FOG\Base\Hook
      *
      * @var string
      */
-    public $description = 'Add the list of domains to the sign-in form.';
+    public $description = 'Add the domains to the Directory sign-in page.';
     /**
      * For posterity.
      *
@@ -67,27 +60,14 @@ class AddLDAPLoginList extends \FOG\Base\Hook
         parent::__construct();
         // FOG 1.8 never fires this event, so nothing changes there.
         $this->registerInstalled([
-            ['LOGIN_PAGE_DOMAINS', 'loginDomains'],
-            ['NEEDSTOBECHECKBOX', 'addCheckbox']
+            ['LOGIN_PAGE_DOMAINS', 'loginDomains']
         ]);
     }
     /**
-     * FOG Settings shows the plugin's on/off settings as a switch.
+     * Adds the domains. While one is missing and cannot be set, there is no
+     * list, and people sign in as without domains.
      *
-     * @param mixed $arguments the settings to add to
-     *
-     * @return void
-     */
-    public function addCheckbox($arguments)
-    {
-        $arguments['needstobecheckbox'][self::LIST_SETTING] = true;
-        $arguments['needstobecheckbox'][LDAPKerberos::REDIRECT_SETTING] = true;
-    }
-    /**
-     * Adds the domains when a person has two or more to choose from.
-     *
-     * Everybody who can open the sign-in page sees them, so the setting must
-     * be there and on: before the update of the plugin there is no list.
+     * Everybody who can open the sign-in page sees them.
      *
      * @param mixed $arguments the domains to add to
      *
@@ -96,15 +76,9 @@ class AddLDAPLoginList extends \FOG\Base\Hook
     public function loginDomains($arguments)
     {
         try {
-            if ('1' !== trim((string)self::getSetting(self::LIST_SETTING))) {
-                return;
-            }
-            $domains = LDAP::domains();
+            $domains = LDAP::listedDomains();
         } catch (\Exception $e) {
-            error_log('FOG LDAP: no list of domains on the sign-in form: ' . $e->getMessage());
-            return;
-        }
-        if (count($domains) < 2) {
+            error_log('FOG LDAP: no list of domains for the Directory sign-in page: ' . ($e instanceof \PDOException ? 'database error' : $e->getMessage()));
             return;
         }
         foreach ($domains as $domain) {

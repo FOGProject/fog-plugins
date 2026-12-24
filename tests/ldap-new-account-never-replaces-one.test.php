@@ -19,6 +19,9 @@
  */
 
 namespace {
+    // Core's own pattern refuses a typed name with an accent. The rules here
+    // must hold for such a name too, so that core can allow it one day.
+    define('FOG_STUB_PATTERN', '/./');
     require __DIR__ . '/stubs/ldap-sign-in.php';
 
     $fails = 0;

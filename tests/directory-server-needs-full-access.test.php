@@ -30,6 +30,15 @@ namespace FOG\Items {
     }
 }
 
+namespace FOG\Audit {
+    class Audit
+    {
+        public static function record(array $row)
+        {
+        }
+    }
+}
+
 namespace {
     $root = dirname(__DIR__);
     require $root . '/tests/stubs/fog-stubs.php';
@@ -58,14 +67,23 @@ namespace {
             return '*' === $perm && DirectoryServerAuthorization::$full;
         }
     }
-    /** Only says that LDAPServers has its domain column. */
+    /** Only says that LDAPServers has its domain column, and its rows. */
     class DirectoryServerDb
     {
         private $_rows = [];
         public function query($sql)
         {
             $this->_rows = false !== strpos($sql, "'lsdomain'") ? [['n' => 1]] : [];
+            if (false !== strpos($sql, '`lsDomain` AS `domain`')) {
+                foreach (\FOG\Base\FOGController::$stored['FOG\Plugins\LDAP\Items\LDAP'] ?? [] as $row) {
+                    $this->_rows[] = ['id' => $row['id'], 'name' => $row['name'], 'base' => $row['searchDN'] ?? '', 'domain' => $row['domain'] ?? null];
+                }
+            }
             return $this;
+        }
+        public function transaction(callable $work)
+        {
+            $work();
         }
         public function fetch()
         {
@@ -115,7 +133,9 @@ namespace {
         $defaults = (new \ReflectionClass($item))->getDefaultProperties();
         $fields = $defaults['databaseFields'];
         $check($item . ': a restore needs full access', true === ($defaults['restoreNeedsAll'] ?? null));
-        unset($fields['id'], $fields['name'], $fields['description']);
+        // save() ignores the domain of a caller, so it is no change. See
+        // tests/ldap-derived-domain.test.php.
+        unset($fields['id'], $fields['name'], $fields['description'], $fields['domain']);
         foreach ([false => 403, true => 0] as $full => $code) {
             DirectoryServerAuthorization::$full = (bool)$full;
             $who = $full ? 'with full access' : 'without full access';

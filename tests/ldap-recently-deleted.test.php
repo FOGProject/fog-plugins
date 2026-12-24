@@ -291,7 +291,7 @@ namespace {
     // Server 1 has nobody with the name, so it is certain who kim is.
     $servers[1]['names'] = [];
     $signIn('kim@example2');
-    $check('a server without a domain, and the account is released', '' === $restore('ldap', 4) && [[2, $two, 3]] === $links());
+    $check('a server without a domain, and somebody else has the account now', '' === $restore('ldap', 4) && [[2, $two, 3]] === $links());
 
     /*
      * No domain: core decides.
@@ -300,7 +300,14 @@ namespace {
     $given($plain, $kim);
     $delete('ldap', 1);
     $check('no domain: the name decides', 3 === $signIn('kim') && [[2, $two, 3]] === $links());
-    $check('no domain: core puts the link back', '' === $restore('ldap', 1) && [$kim, [2, $two, 3]] === $links());
+    $check('no domain: the account has another link, so the old one stays away', '' === $restore('ldap', 1) && [[2, $two, 3]] === $links());
+    $given($plain, $kim);
+    $delete('ldap', 1);
+    $release();
+    $check('no domain, and no other link: core puts the link back', '' === $restore('ldap', 1) && [$kim] === $links());
+    $given($plain, $kim, [2, $two, 3]);
+    $delete('ldap', 1);
+    $check('no domain, another link, and the past link is there: it comes back', '' === $restore('ldap', 1) && [$kim, [2, $two, 3]] === $links() && [] === $pasts());
     $given($plain, $kim);
     $delete('ldap', 1);
     $check('no domain: nothing in between', '' === $restore('ldap', 1) && [$kim] === $links() && [] === $pasts());
@@ -316,35 +323,15 @@ namespace {
     $check('no domain: the account comes back', '' === $restore('user', 3) && [$kim] === $links() && [] === $pasts());
 
     /*
-     * The domains after a restore would lock everybody out.
+     * A restore whose server gives the second domain shuts out nobody.
      */
-    $lockout = [1 => $dc(1, 'example1', []), 4 => $dc(4, null, ['kim' => $three])];
-    $given($lockout, [4, $three, 3]);
+    $given([1 => $dc(1, 'example1', []), 4 => $dc(4, null, ['kim' => $three])], [4, $three, 3]);
     $delete('ldap', 1);
     $servers[2] = $two2[2];
     $admins = [3];
-    $was = $state();
-    $text = $restore('ldap', 1);
-    $check("a restore that locks every administrator out: $text", false !== strpos($text, 'no administrator could sign in to FOG any more') && $was === $state());
     FOGBase::$FOGUser = new TableUser(3);
-    $check('a restore that locks out who restores', false !== strpos($restore('ldap', 1), 'you could not sign in to FOG any more') && $was === $state());
-    // Another request stores the second domain while this one waits.
-    $given($lockout, [4, $three, 3]);
-    $delete('ldap', 1);
-    $held->setValue(null, false);
-    $admins = [3];
-    $servers[2] = $dc(2, null, []);
-    $onLock = static function () {
-        $GLOBALS['servers'][2]['row']['domain'] = 'example2';
-    };
-    $check('another request stores a domain at the same time', false !== strpos($restore('ldap', 1), 'no administrator could sign in'));
-    unset($onLock);
-    // The link that lets the administrator in is of the first owner.
-    $given($all, $kim);
-    $delete('ldap', 1);
-    $release();
-    $admins = [3];
-    $check('a link that goes again lets nobody in', false !== strpos($restore('ldap', 1), 'no administrator could sign in') && !isset($servers[1]));
+    $check('the only administrator has a link to a server without a domain', '' === $restore('ldap', 1) && isset($servers[1]) && 3 === $signIn('kim'));
+    FOGBase::$FOGUser = null;
 
     /*
      * It stops in the middle.

@@ -62,6 +62,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
      */
     const OTHER_KIND = 'the server gives no external ID, or another kind than the stored links of this server have';
     /**
+     * The reason when an entry with the username can be the person's.
+     */
+    const NO_ID = 'the entry with the username has no external ID, so it can be the same person';
+    /**
      * The reason when FOG does not know which attribute has the ID.
      */
     const NO_ROOT = 'the root entry of the server could not be read, so FOG does not know which attribute has the external ID';
@@ -159,7 +163,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
      */
     public function checkAddUser($arguments)
     {
-        // "This FOG server" on the sign-in form: core checks the local account.
+        // The sign-in page for FOG accounts: core checks the local account.
         // Plugin 1.6.49 asks its servers then, but it gives the form no list.
         if (':local' === ($arguments['domain'] ?? '')) {
             return;
@@ -189,7 +193,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 ];
             },
             $foreign,
-            // From the list on the sign-in form. An older FOG has none.
+            // From the Directory sign-in page. An older FOG has none.
             $arguments['domain'] ?? ''
         );
         if (null === $tmpUser) {
@@ -216,8 +220,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * ownership check, the union across servers, provisioning, the grant
      * sync and its record -- is one code path, so the two cannot drift.
      *
-     * With a domain only one server is asked. _pickEntry() decides which one,
-     * before any server gets the password.
+     * With a chosen domain its server is asked first, and it has to accept the
+     * person. Without one every server is asked for the name as typed. When that
+     * refuses a name that ends with a domain, it is as with that domain chosen.
      *
      * $askServer receives the server, and the name to ask it for. It returns
      * null to skip the server, or
@@ -233,7 +238,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param callable $askServer asks one server about the user
      * @param bool     $foreign   set true when an existing row that is not
      *                            the person's was the reason for null
-     * @param string   $domain    the domain that the person chose, or ''
+     * @param string|null $domain the domain that the person chose, or ''. null
+     *                            to ask every server, whatever the name says
      *
      * @return \FOG\Items\User|null the saved user, or null when no
      *                              directory vouches for them
@@ -245,8 +251,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $domain = ''
     ) {
         $foreign = false;
+        $anyServer = null === $domain;
         $domain = trim((string)$domain);
-        $user = $username;
+        $user = (string)$username;
         /**
          * An existing row that this plugin does not own is left alone --
          * a local account named the same as a directory account must not
@@ -273,21 +280,10 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         try {
-            $pick = self::_pickEntry((string)$user, $domain, $tmpUser);
+            $at = $anyServer ? null : self::_serverOf($user, $domain);
         } catch (\Exception $e) {
             self::_logRefusal($e->getMessage());
             return null;
-        }
-        if ($pick && !$pick['several']) {
-            // One domain only: the rules for accounts are the usual ones, for
-            // the name that the server knows, unless a past link decides, see
-            // _accountFor().
-            $user = $pick['name'];
-            $tmpUser = self::_byName($user);
-            if ($tmpUser->isValid() && !self::_isOwned($tmpUser)) {
-                self::_logRefusal('an account that LDAP does not own has the name');
-                return null;
-            }
         }
         /**
          * The sql_mode of the server applies. Without a strict mode MySQL
@@ -297,8 +293,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
          * account.
          */
         if (!$tmpUser->isValid()
-            && (trim((string)$user) !== (string)$user
-            || 1 !== preg_match('/^[\x{0}-\x{FFFF}]{1,255}$/Du', (string)$user))
+            && (trim($user) !== $user
+            || 1 !== preg_match('/^[\x{0}-\x{FFFF}]{1,255}$/Du', $user))
         ) {
             self::_logRefusal('the database cannot store the name');
             return null;
@@ -309,44 +305,58 @@ class LDAPPluginHook extends \FOG\Base\Hook
             self::_logRefusal($e->getMessage());
             return null;
         }
-        $answers = [];
-        $others = [];
-        $several = [];
-        $noGroup = [];
-        $silent = [];
-        foreach (\FOG\Router\Route::getList('ldap') as $ldap) {
-            $LDAP = new \FOG\Plugins\LDAP\Items\LDAP($ldap->id);
-            if ($pick && $pick['server'] !== (int)$LDAP->get('id')) {
-                // The password goes to the server of the domain only.
-                $others[] = $LDAP;
-                continue;
-            }
-            $answer = $askServer($LDAP, $pick ? $pick['name'] : $user);
-            if ('' !== $LDAP->nameRefusal()) {
-                $several[] = ['server' => $LDAP, 'external' => ''];
-            }
-            if (is_array($answer) && false !== $answer['matched']) {
-                $answers[] = $answer + [
-                    'server' => $LDAP,
-                    'external' => $hasLinks ? $LDAP->signedInID() : '',
-                    // The servers before this one that gave no definite answer.
-                    'silent' => $silent
-                ];
-            } else {
-                $others[] = $LDAP;
-                // A server that $askServer skips was not asked.
-                if (is_array($answer) && !$LDAP->answered()) {
-                    $silent[] = $LDAP->get('name');
-                }
-                if ($LDAP->inNoMappedGroup()) {
-                    $noGroup[] = [
-                        'server' => $LDAP,
-                        'external' => $hasLinks ? $LDAP->signedInID() : ''
-                    ];
-                }
-            }
+        $ask = self::_askOnce($askServer);
+        $servers = [];
+        foreach (\FOG\Router\Route::getList('ldap') as $row) {
+            $servers[] = (int)$row->id;
         }
+        $account = '' === $domain ? self::_accept($user, $ask, $servers, $hasLinks, !$at, $foreign) : null;
+        if (!$account && $at) {
+            $account = self::_acceptAt($at, $user, $ask, $servers, $hasLinks);
+        }
+        return $account ? self::_syncAccount(...$account) : null;
+    }
+    /**
+     * Asks each server only once for a name.
+     *
+     * A server object holds what the last question gave, so each question has
+     * its own one.
+     *
+     * @param callable $askServer as for provisionFromDirectory()
+     *
+     * @return callable receives the id of a server and a name, and returns
+     *                  the server, what $askServer returned, and the name
+     */
+    private static function _askOnce(callable $askServer)
+    {
+        $asked = [];
+        return static function ($server, $name) use ($askServer, &$asked) {
+            if (!isset($asked[$server][$name])) {
+                $LDAP = new LDAP($server);
+                $asked[$server][$name] = [$LDAP, $askServer($LDAP, $name), $name];
+            }
+            return $asked[$server][$name];
+        };
+    }
+    /**
+     * Asks every server for the typed name, and finds or creates the account.
+     *
+     * @param string   $user     the username
+     * @param callable $ask      the result of _askOnce()
+     * @param array    $servers  the ids of the servers
+     * @param bool     $hasLinks whether the table of the links exists
+     * @param bool     $isLast   whether _acceptAt() does not follow
+     * @param bool     $foreign  as for provisionFromDirectory()
+     *
+     * @return array|null the account and the answers that count, or null
+     */
+    private static function _accept($user, callable $ask, array $servers, $hasLinks, $isLast, &$foreign)
+    {
+        $answers = [];
         try {
+            list($answers, $others, $several, $noGroup) = self::_askServers(static function ($server) use ($ask, $user) {
+                return $ask($server, $user);
+            }, $servers, $hasLinks);
             /**
              * More than one entry has the name at a server, so the name does
              * not say who the person is. Only the link of the entry that
@@ -362,29 +372,219 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 return null;
             }
             if (!$answers) {
-                self::_endRights($user, $noGroup, $others, $pick);
+                self::_endRights($user, $noGroup, $others);
                 return null;
             }
-            $asked = $answers;
-            list($tmpUser, $answers) = $pick && $pick['several']
-                ? self::_accountInDomain($pick, $answers[0], $others)
-                : self::_accountFor($user, $answers, $hasLinks ? $others : null);
-            // A server that does not count, and whose root entry was not
-            // read, gave no ID that FOG can trust. That is no definite answer.
-            foreach ($asked as $answer) {
-                if ($answer['server'] === $answers[0]['server']) {
-                    break;
-                }
-                if ($answer['server']->rootUnread()) {
-                    $answers[0]['silent'][] = $answer['server']->get('name');
-                }
-            }
+            list($tmpUser, $accepted) = self::_accountAt(null, $user, $answers, $hasLinks ? $others : null, $isLast ? $ask : null);
         } catch (\Exception $e) {
-            // With a domain core must not compare the password itself.
-            $foreign = !$pick && self::NOT_THEIRS === $e->getCode();
+            $foreign = self::NOT_THEIRS === $e->getCode();
             self::_refuse($user, $answers, $e);
             return null;
         }
+        return [$tmpUser, self::_noteUnread($answers, $accepted)];
+    }
+    /**
+     * Asks the server of a domain first, and finds or creates the account.
+     *
+     * With a chosen domain, no other server gets the password when it refuses.
+     * With a typed one, every server was asked before.
+     *
+     * @param array    $at       the result of _serverOf()
+     * @param string   $user     the username
+     * @param callable $ask      the result of _askOnce()
+     * @param array    $servers  the ids of the servers
+     * @param bool     $hasLinks whether the table of the links exists
+     *
+     * @return array|null the account and the answers that count, or null
+     */
+    private static function _acceptAt(array $at, $user, callable $ask, array $servers, $hasLinks)
+    {
+        if (!LDAP::keepsAccount()) {
+            self::_logRefusal('this version of FOG cannot sign in with a domain. Update FOG');
+            return null;
+        }
+        if (!self::_isUsername($user)) {
+            self::_logRefusal('the name is not a valid FOG username');
+            return null;
+        }
+        $answers = [];
+        try {
+            $pick = self::_askFirst(self::_nameAt(new LDAP($at['server']), $at['domain'], $user), $ask);
+            list($answers, , $several, $noGroup) = self::_askServers(static function ($server) use ($ask, $pick) {
+                return $ask($server, $pick['name']);
+            }, [$at['server']], $hasLinks);
+            if (!$answers) {
+                if ($several) {
+                    self::_refuse($user, $several, new \Exception($several[0]['server']->nameRefusal()));
+                }
+                self::_endRights($pick['name'], $noGroup, array_map(static function ($server) {
+                    return new LDAP($server);
+                }, $servers));
+                return null;
+            }
+            $askNext = self::_askNext($pick, $answers[0]['external'], $ask);
+            list($answers, $others) = self::_askServers($askNext, $servers, $hasLinks);
+            list($sure, $unsure) = self::_sameQuestion($pick, $answers);
+            foreach ($unsure as $answer) {
+                // It is asked again, without the password, who has the name.
+                $others[] = new LDAP($answer['server']->get('id'));
+            }
+            list($tmpUser, $accepted) = self::_accountAt($pick, $user, $sure, $hasLinks ? $others : null, $ask);
+            if ($unsure) {
+                $accepted = self::_addRights((int)$tmpUser->get('id'), $user, $answers, $accepted);
+            }
+        } catch (\Exception $e) {
+            // Core must not compare the password itself, so the caller does
+            // not set $foreign.
+            self::_refuse($user, $answers, $e);
+            return null;
+        }
+        return [$tmpUser, self::_noteUnread($answers, $accepted)];
+    }
+    /**
+     * Adds the servers that name no account and get no link, but give the
+     * rights that the typed name gives this account without a domain.
+     *
+     * @param int    $userId   the account
+     * @param string $typed    the username as typed
+     * @param array  $answers  the servers that accepted the person
+     * @param array  $accepted those that count
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array the answers that count, in the order of the servers: the
+     *               first one decides about API access
+     */
+    private static function _addRights($userId, $typed, array $answers, array $accepted)
+    {
+        $same = array_filter($answers, static function ($answer) use ($typed) {
+            return self::_isSameName($answer['name'], $typed);
+        });
+        $links = LDAPIdentity::related($userId, array_filter(array_column($same, 'external'), 'strlen'));
+        $counted = self::_countAnswers($userId, $same, $links);
+        // Without a link nothing says that they mean this account.
+        $accepted = array_merge($accepted, $counted['own'] ? $counted['accepted'] : []);
+        return array_values(array_filter($answers, static function ($answer) use ($accepted) {
+            return self::_answerOf($answer['server'], $accepted);
+        }));
+    }
+    /**
+     * Adds the servers that gave no ID that FOG can trust to those that gave
+     * no definite answer: the ones before the first server that counts, whose
+     * root entry was not read.
+     *
+     * @param array $answers  the servers that accepted the person
+     * @param array $accepted those that count
+     *
+     * @return array $accepted
+     */
+    private static function _noteUnread(array $answers, array $accepted)
+    {
+        foreach ($answers as $answer) {
+            if ($answer['server'] === $accepted[0]['server']) {
+                break;
+            }
+            if ($answer['server']->rootUnread()) {
+                $accepted[0]['silent'][] = $answer['server']->get('name');
+            }
+        }
+        return $accepted;
+    }
+    /**
+     * Asks the server of a domain for one name, or for two.
+     *
+     * @param array    $pick the result of _nameAt()
+     * @param callable $ask  the result of _askOnce()
+     *
+     * @return array $pick with the name that was asked last
+     */
+    private static function _askFirst(array $pick, callable $ask)
+    {
+        list($LDAP, $answer) = $ask((int)$pick['server']->get('id'), $pick['name']);
+        if ('' !== $pick['other'] && self::_isUnknown($LDAP, $answer)) {
+            // The server did not say which of the names it has.
+            $pick['whole'] = $pick['other'] . substr($pick['whole'], strlen($pick['short']));
+            $pick['short'] = $pick['name'] = $pick['other'];
+            $ask((int)$pick['server']->get('id'), $pick['name']);
+        }
+        return $pick;
+    }
+    /**
+     * Parts the servers that say who the person is from the others.
+     *
+     * A password can fit under another name, for another person. So a server
+     * says it only when it was asked for the same name as the server of the
+     * domain, or gives the same ID.
+     *
+     * @param array $pick    the result of _askFirst()
+     * @param array $answers the servers that accepted the person
+     *
+     * @return array the answers that say it, and the others
+     */
+    private static function _sameQuestion(array $pick, array $answers)
+    {
+        $external = self::_answerOf($pick['server'], $answers)['external'];
+        $parts = [[], []];
+        foreach ($answers as $answer) {
+            $isSame = self::_isSameName($answer['name'], $pick['name'])
+                || ('' !== $external && $external === $answer['external']);
+            $parts[$isSame ? 0 : 1][] = $answer;
+        }
+        return $parts;
+    }
+    /**
+     * Whether a server definitely refused, and the password was not right.
+     * Then it can be asked for another name of the person.
+     *
+     * @param LDAP       $LDAP   the server
+     * @param array|null $answer what it answered
+     *
+     * @return bool
+     */
+    private static function _isUnknown($LDAP, $answer)
+    {
+        return false === ($answer['matched'] ?? null) && $LDAP->answered() && !$LDAP->passwordProved();
+    }
+    /**
+     * How the servers are asked after the one of the domain.
+     *
+     * They get the name as typed, as without a domain. A server that the
+     * account of the entry is linked to can know the name of the first server
+     * instead.
+     *
+     * @param array    $pick     the result of _askFirst()
+     * @param string   $external the external ID that the first server gave
+     * @param callable $ask      the result of _askOnce()
+     *
+     * @throws \Exception when the database cannot answer
+     * @return callable as for _askServers()
+     */
+    private static function _askNext(array $pick, $external, callable $ask)
+    {
+        $first = (int)$pick['server']->get('id');
+        $linked = self::_linkedServers($external);
+        // When LDAP does not own the account with the typed name, no other
+        // server gets it.
+        $isForeign = self::_isForeign($pick['typed']);
+        return static function ($server) use ($pick, $ask, $first, $linked, $isForeign) {
+            if ($server === $first) {
+                return $ask($server, $pick['name']);
+            }
+            $typed = $isForeign ? [new LDAP($server), null, $pick['typed']] : $ask($server, $pick['typed']);
+            return in_array($server, $linked, true) && ($isForeign || self::_isUnknown($typed[0], $typed[1]))
+                ? $ask($server, $pick['name'])
+                : $typed;
+        };
+    }
+    /**
+     * Stores what the servers grant to the account.
+     *
+     * @param \FOG\Items\User $tmpUser the account
+     * @param array           $answers the servers that count
+     *
+     * @return \FOG\Items\User the saved account
+     */
+    private static function _syncAccount($tmpUser, array $answers)
+    {
         /**
          * Union what each accepted server grants. Every server is asked,
          * because a user can be present in more than one directory and each
@@ -458,121 +658,156 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return $tmpUser;
     }
     /**
-     * Decides which one server is asked, before any server is.
+     * Asks servers about a person.
      *
-     * A domain can come from the person (chosen, or typed after the last @).
-     * Without one, and with two or more servers that have a domain, only the
-     * link of the account with that name says it. A wrong guess would give
-     * the password to another organization, so everything else is refused.
+     * @param callable $ask      receives the id of a server, and returns what
+     *                           the result of _askOnce() does
+     * @param array    $servers  the ids of the servers
+     * @param bool     $hasLinks whether the table of the links exists
      *
-     * The caller handled an account that LDAP does not own: without a chosen
-     * domain its whole name wins over a domain.
-     *
-     * @param string          $typed   the username as typed
-     * @param string          $chosen  the domain that the person chose, or ''
-     * @param \FOG\Items\User $account the account that has the typed name
-     *
-     * @throws \Exception with the reason for the log, without the name
-     * @return array|null null to ask every server. Or server, its id; domain;
-     *                    short, the username without the domain; name, what
-     *                    the server is asked for; account, the only account
-     *                    that the answer may be for, or 0; and several,
-     *                    whether two or more servers have a domain
+     * @return array the answers of the servers that accepted the person; the
+     *               other servers; those with several entries for the name;
+     *               and those that found no mapped group
      */
-    private static function _pickEntry($typed, $chosen, $account)
+    private static function _askServers(callable $ask, array $servers, $hasLinks)
     {
-        $domains = LDAP::domains();
-        $at = strrpos($typed, '@');
-        $suffix = false === $at ? '' : strtolower(substr($typed, $at + 1));
-        list($server, $linkedTo) = self::_pickServer($typed, $suffix, strtolower($chosen), $account, $domains);
-        if (!$server) {
-            return null;
-        }
-        if (!LDAP::keepsAccount()) {
-            throw new \Exception('this version of FOG cannot sign in with a domain. Update FOG');
-        }
-        $pick = self::_nameAt(new LDAP($server), $domains[$server], $typed);
-        foreach ([$typed, $pick['short'], $pick['name']] as $each) {
-            if (1 !== preg_match(\FOG\Items\User::PATTERN, $each)) {
-                throw new \Exception('the name is not a valid FOG username');
+        $answers = $others = $several = $noGroup = $silent = [];
+        foreach ($servers as $server) {
+            list($LDAP, $answer, $name) = $ask($server);
+            if ('' !== $LDAP->nameRefusal()) {
+                $several[] = ['server' => $LDAP, 'external' => ''];
+            }
+            if (is_array($answer) && false !== $answer['matched']) {
+                $answers[] = $answer + [
+                    'server' => $LDAP,
+                    'name' => $name,
+                    'external' => $hasLinks ? $LDAP->signedInID() : '',
+                    // The servers before this one that gave no definite answer.
+                    'silent' => $silent
+                ];
+            } else {
+                $others[] = $LDAP;
+                // A server that $askServer skips was not asked.
+                if (is_array($answer) && !$LDAP->answered()) {
+                    $silent[] = $LDAP->get('name');
+                }
+                if ($LDAP->inNoMappedGroup()) {
+                    $noGroup[] = [
+                        'server' => $LDAP,
+                        'external' => $hasLinks ? $LDAP->signedInID() : ''
+                    ];
+                }
             }
         }
-        return $pick + ['account' => $linkedTo, 'several' => count($domains) > 1];
+        return [$answers, $others, $several, $noGroup];
+    }
+    /**
+     * The answer of one server.
+     *
+     * @param LDAP  $server  the server
+     * @param array $answers the servers that accepted the person
+     *
+     * @return array|null
+     */
+    private static function _answerOf($server, array $answers)
+    {
+        foreach ($answers as $answer) {
+            if ((int)$answer['server']->get('id') === (int)$server->get('id')) {
+                return $answer;
+            }
+        }
+        return null;
+    }
+    /**
+     * The servers that the account of a directory entry is linked to.
+     *
+     * @param string $external the external ID, or ''
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array ids
+     */
+    private static function _linkedServers($external)
+    {
+        $ids = [];
+        foreach ('' === $external ? [] : LDAPIdentity::related(0, [$external]) as $link) {
+            $ids = array_merge(
+                $ids,
+                $link['user'] ? array_column(LDAPIdentity::related($link['user'], []), 'server') : []
+            );
+        }
+        return $ids;
+    }
+    /**
+     * Finds the server of the domain that the person chose, or else of the one
+     * that the name ends with.
+     *
+     * @param string $typed  the username as typed
+     * @param string $chosen the domain that the person chose, or ''
+     *
+     * @throws \Exception with the reason for the log, without the name
+     * @return array|null the id of the server and its domain, or null
+     */
+    private static function _serverOf($typed, $chosen)
+    {
+        $domains = LDAP::domains();
+        $domain = strtolower('' !== $chosen ? $chosen : substr((string)strrchr($typed, '@'), 1));
+        $server = array_search($domain, $domains, true);
+        if (false !== $server) {
+            return compact('server', 'domain');
+        }
+        if ('' !== $chosen) {
+            throw new \Exception('no server has the chosen domain');
+        }
+        return null;
     }
     /**
      * A typed username at the server of a domain.
      *
-     * @param \FOG\Plugins\LDAP\Items\LDAP $LDAP   the server
-     * @param string                        $domain its domain
-     * @param string                        $typed  the username, with or
-     *                                              without the domain
+     * @param LDAP   $LDAP   the server
+     * @param string $domain its domain
+     * @param string $typed  the username, with or without the domain
      *
-     * @return array server, domain, short and name, as for _pickEntry()
+     * @throws \Exception when the database cannot answer
+     * @return array server; typed; name, what the server is asked for; short
+     *               and whole, the names that a new account can get, without
+     *               and with the domain; and other, a second name to ask for
+     *               when the server refuses the first, or ''
      */
     private static function _nameAt($LDAP, $domain, $typed)
     {
         $end = '@' . $domain;
         $short = strtolower(substr($typed, -strlen($end))) === $end ? substr($typed, 0, -strlen($end)) : $typed;
-        return [
-            'server' => (int)$LDAP->get('id'),
-            'domain' => $domain,
-            'short' => $short,
-            'name' => $LDAP->nameInDomain($short, $domain)
-        ];
-    }
-    /**
-     * The server of the chosen domain, of the typed one, or of the link.
-     *
-     * @param string          $typed   the username as typed
-     * @param string          $suffix  what is after its last @, or ''
-     * @param string          $chosen  the domain that the person chose, or ''
-     * @param \FOG\Items\User $account the account that has the typed name
-     * @param array           $domains the domains, by server
-     *
-     * @throws \Exception with the reason for the log, without the name
-     * @return array the server, or 0 to ask every server; and the only
-     *               account that the answer may be for, or 0
-     */
-    private static function _pickServer($typed, $suffix, $chosen, $account, array $domains)
-    {
-        $server = array_search('' === $chosen ? $suffix : $chosen, $domains, true);
-        if (false !== $server) {
-            return [$server, 0];
-        }
-        if ('' !== $chosen) {
-            throw new \Exception('no server has the chosen domain');
-        }
-        return count($domains) < 2
-            ? [0, 0]
-            : [self::_serverOfAccount($typed, $account, $domains), (int)$account->get('id')];
-    }
-    /**
-     * The one server with a domain that an account is linked to.
-     *
-     * @param string          $typed   the username as typed
-     * @param \FOG\Items\User $account the account that has the name
-     * @param array           $domains the domains, by server
-     *
-     * @throws \Exception when there is none, or more than one
-     * @return int
-     */
-    private static function _serverOfAccount($typed, $account, array $domains)
-    {
-        $servers = [];
-        // The column compares names in a loose way. Only case may differ.
-        if ($account->isValid() && self::_isSameName($account->get('name'), $typed)) {
-            foreach (LDAPIdentity::related($account->get('id'), []) as $link) {
-                if (isset($domains[$link['server']])) {
-                    $servers[] = $link['server'];
-                }
+        $name = $LDAP->nameInDomain($short, $domain);
+        $other = '';
+        // Another attribute, uid for example, can hold the whole typed name.
+        // Then kim and kim@example.com are two people.
+        if ($short !== $typed && $short === $name) {
+            try {
+                $entries = $LDAP->entriesFor($typed);
+            } catch (\Exception $e) {
+                $entries = null;
+            }
+            if (null === $entries) {
+                // The server does not say it. The typed name comes first, so
+                // that nobody gets the account of the person with the short one.
+                $other = $short;
+            }
+            if ([] !== $entries) {
+                $short = $name = $typed;
             }
         }
-        if (1 !== count($servers)) {
-            throw new \Exception(
-                'the name has no domain, and no account of LDAP with a link to exactly one domain has it'
-            );
-        }
-        return $servers[0];
+        return ['server' => $LDAP, 'whole' => $short . $end] + compact('typed', 'name', 'short', 'other');
+    }
+    /**
+     * Whether an account can have a name.
+     *
+     * @param string $name the name
+     *
+     * @return bool
+     */
+    private static function _isUsername($name)
+    {
+        return 1 === preg_match(\FOG\Items\User::PATTERN, $name);
     }
     /**
      * Whether two usernames are the same. Another case is the same name.
@@ -587,37 +822,388 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return mb_strtolower((string)$one, 'UTF-8') === mb_strtolower((string)$two, 'UTF-8');
     }
     /**
-     * Finds, or creates, the account of a person whom the server of a domain
-     * accepted, when two or more servers have a domain.
+     * Finds, or creates, the account, also with a domain.
      *
-     * Then a server says only who its own people are. So a link counts only
-     * for this server, and the same ID at another server says nothing.
+     * _accountFor() decides whose account it is. When it refuses because the
+     * name is another person's, a server with a domain can still say who this
+     * one is. Then the person gets an account of their own.
      *
-     * @param array $pick   the result of _pickEntry()
-     * @param array $answer the server that accepted the person
-     * @param array $others the other servers, to ask about the name
-     * @param int   $tries  how often to try
+     * @param array|null $pick    the result of _askFirst()
+     * @param string     $name    the username
+     * @param array      $answers the servers that accepted the person
+     * @param array|null $others  as for _accountFor()
+     * @param callable|null $ask  the result of _askOnce(). null when the
+     *                            domain of the name decides after a refusal
+     * @param int        $tries   how often to try
      *
      * @throws \Exception with the reason for the log when it is refused
      * @return array the account, and the answers that count
      */
-    private static function _accountInDomain(array $pick, array $answer, array $others, $tries = 2)
+    private static function _accountAt($pick, $name, array $answers, $others, $ask, $tries = 2)
     {
-        $server = $pick['server'];
-        $ids = '' === $answer['external'] ? [] : [$answer['external']];
-        $user = self::_linkedAccount(LDAPIdentity::related(0, $ids, $server), [$answer], new \FOG\Items\User(0));
-        $byLink = $user->isValid();
-        if ($pick['account'] && (int)$user->get('id') !== $pick['account']) {
-            throw new \Exception('the server accepted another person than the one the account is linked to', self::NOT_THEIRS);
+        try {
+            return self::_accountFor(
+                $pick ? self::_nameOfAccount($pick, $answers, $others ?? [], $ask) : $name,
+                $answers,
+                $others,
+                3,
+                $pick ? $pick['server'] : null
+            );
+        } catch (\Exception $e) {
+            $at = null !== $others && $ask && self::NOT_THEIRS === $e->getCode()
+                ? ($pick ?: self::_reservedAt($name, $answers))
+                : null;
+            if (!$at) {
+                throw $e;
+            }
+            $answer = self::_answerOf($at['server'], $answers);
+            if ($tries > 1 && self::_linkedServers($answer['external'])) {
+                // The same person can sign in twice at once. The other
+                // sign-in made the account.
+                return self::_accountAt($pick, $name, $answers, $others, $ask, $tries - 1);
+            }
+            // Kerberos proves a name only, so another server says nothing
+            // about this entry.
+            $ids = self::_isProved($answers) ? array_filter(array_column($answers, 'external'), 'strlen') : [$answer['external']];
+            if ('' === $answer['external'] || array_filter(array_column(LDAPIdentity::related(0, $ids), 'user'))) {
+                throw $e;
+            }
         }
-        $name = $pick['short'];
-        if (!$byLink) {
-            list($user, $name) = self::_unlinkedInDomain($pick, $answer, $others);
+        self::_assertSameKind([$answer], false);
+        self::_assertNewPerson($at, $answers, $others, $ask);
+        $newName = self::_newName($at);
+        if ('' === $newName) {
+            throw new \Exception(
+                'the name, with and without the domain, is the name of another account or not a valid FOG username',
+                self::NOT_THEIRS
+            );
         }
-        $accepted = self::_storeLinks($name, [$answer], $ids, $byLink, $user, $tries > 1, $server);
+        $user = new \FOG\Items\User(0);
+        $accepted = self::_storeLinks($newName, [$answer], [$answer['external']], false, $user, $tries > 1);
         return null === $accepted
-            ? self::_accountInDomain($pick, $answer, $others, $tries - 1)
+            ? self::_accountAt($pick, $name, $answers, $others, $ask, $tries - 1)
             : [$user, $accepted];
+    }
+    /**
+     * The name of the account that the person can have, or gets.
+     *
+     * @param array    $pick    the result of _askFirst()
+     * @param array    $answers the servers that say who the person is
+     * @param array    $others  the servers that do not
+     * @param callable $ask     the result of _askOnce()
+     *
+     * @throws \Exception when the name can be another person's
+     * @return string
+     */
+    private static function _nameOfAccount(array $pick, array $answers, array $others, callable $ask)
+    {
+        $answer = self::_answerOf($pick['server'], $answers);
+        $name = $pick['name'];
+        // The name of a person without an ID says who they are.
+        $isFixed = '' === $answer['external'];
+        if ($isFixed) {
+            self::_assertNameWithoutID($pick, $others);
+        }
+        foreach ($answers as $other) {
+            if ($other['server'] !== $answer['server'] && self::_isSameName($other['name'], $pick['typed'])) {
+                // It is as without a domain.
+                $name = $pick['typed'];
+                $isFixed = true;
+            }
+        }
+        if (self::_isOwned(self::_byName($name))
+            || self::_linkedServers($answer['external'])
+            || self::_byPastLink($answers)
+        ) {
+            return $name;
+        }
+        // A free name that the server knows as typed is new without a domain
+        // too, with the same rules.
+        if ($pick['name'] === $pick['typed'] && !self::_byName($pick['typed'])->isValid()) {
+            return $pick['typed'];
+        }
+        self::_assertNewPerson($pick, $answers, $others, $ask);
+        return $isFixed ? $name : (self::_newName($pick) ?: $name);
+    }
+    /**
+     * Refuses a person without an ID whose name can be another person's.
+     *
+     * Only the name that the server is asked for finds the account again. When
+     * that is not the typed one, the other servers were not asked for it, and
+     * one of them can have another person with it. So each one has to say,
+     * without the password, that it does not know the name. A person who types
+     * that name does not need this.
+     *
+     * @param array $pick   the result of _nameAt()
+     * @param array $others the servers that did not accept the person
+     *
+     * @throws \Exception with the reason
+     * @return void
+     */
+    private static function _assertNameWithoutID(array $pick, array $others)
+    {
+        foreach ($pick['name'] === $pick['typed'] ? [] : $others as $LDAP) {
+            if ([] !== $LDAP->entriesFor($pick['name'])) {
+                throw new \Exception('the name at the server of the domain can be another person\'s, at ' . $LDAP->get('name'));
+            }
+        }
+    }
+    /**
+     * The name of a new account: without the domain when that is free, or
+     * else with it.
+     *
+     * @param array $pick the result of _nameAt()
+     *
+     * @return string '' when neither is free and valid
+     */
+    private static function _newName(array $pick)
+    {
+        foreach ([$pick['short'], $pick['whole']] as $name) {
+            if (self::_isUsername($name) && !self::_byName($name)->isValid()) {
+                return $name;
+            }
+        }
+        return '';
+    }
+    /**
+     * The accounts that have one of the names of a person.
+     *
+     * @param array $pick the result of _nameAt()
+     *
+     * @return array accounts, by id
+     */
+    private static function _namesakes(array $pick)
+    {
+        $users = [];
+        foreach ([$pick['typed'], $pick['short'], $pick['name'], $pick['whole']] as $name) {
+            $user = self::_byName($name);
+            if ($user->isValid()) {
+                $users[(int)$user->get('id')] = $user;
+            }
+        }
+        return $users;
+    }
+    /**
+     * Refuses a new account for a person whom a sign-in without domains does
+     * not let in, unless it is certain that they have none.
+     *
+     * Every other server has to answer. It can have another person with the
+     * typed name, but then the ID of that entry is known. No account with one
+     * of the names is the person's, and no disabled account is or was linked to
+     * one of those entries. An enabled account that was linked to one is
+     * another person's, unless the password fits there or it has the same ID.
+     *
+     * @param array    $pick    the result of _nameAt()
+     * @param array    $answers the servers that say who the person is
+     * @param array    $others  the servers that do not
+     * @param callable $ask     the result of _askOnce()
+     *
+     * @throws \Exception with the reason when it is refused
+     * @return void
+     */
+    private static function _assertNewPerson(array $pick, array $answers, array $others, callable $ask)
+    {
+        $first = self::_answerOf($pick['server'], $answers);
+        $users = self::_namesakes($pick);
+        self::_assertEnabled($users);
+        $ids = [$first['external']];
+        $pasts = self::_pastUsers($first['server'], $ids);
+        $theirs = [];
+        foreach ($answers as $answer) {
+            if ($answer['server'] === $first['server']) {
+                continue;
+            }
+            if ('' === $answer['external']) {
+                throw new \Exception($answer['server']->get('name') . ': ' . self::NO_ID, self::NOT_THEIRS);
+            }
+            $ids[] = $answer['external'];
+            $theirs += self::_pastUsers($answer['server'], [$answer['external']]);
+        }
+        $isForeign = self::_isForeign($pick['typed']);
+        foreach ($others as $LDAP) {
+            $found = self::_idsAt($LDAP, $pick, $ask);
+            $ids = array_merge($ids, $found);
+            $pasts += self::_pastUsers($LDAP, $found);
+            // The same ID is the same entry, also under another name there. And
+            // the password can fit, although the server does not count.
+            $asked = $isForeign ? $LDAP : $ask((int)$LDAP->get('id'), $pick['typed'])[0];
+            $theirs += self::_pastUsers($LDAP, [$first['external'], $asked->passwordProved() ? $asked->signedInID() : '']);
+        }
+        // By the link, because the account can have any name.
+        self::_assertEnabled(array_map(static function ($link) {
+            return new \FOG\Items\User($link['user']);
+        }, LDAPIdentity::related(0, array_filter($ids, 'strlen'))));
+        self::_assertEnabled($pasts + $theirs);
+        if ($theirs) {
+            throw new \Exception(
+                'FOG account ' . key($theirs) . ' was linked to an entry with the username and can be the same person\'s'
+                . '. An administrator can remove the past link. Then this person gets a new one',
+                self::NOT_THEIRS
+            );
+        }
+        foreach (array_filter($users, [self::class, '_isOwned']) as $userId => $user) {
+            $reason = self::_whyTheirs($pick, $userId, $first['external'], $ask);
+            if ('' !== $reason) {
+                throw new \Exception(
+                    'FOG account ' . $userId . ' has the name and can be the same person\'s: ' . $reason
+                    . '. An administrator can rename that account. Then this person gets a new one',
+                    self::NOT_THEIRS
+                );
+            }
+        }
+    }
+    /**
+     * Refuses a new account beside a disabled one that can be the person's.
+     *
+     * @param array $users accounts
+     *
+     * @throws \Exception when one is disabled
+     * @return void
+     */
+    private static function _assertEnabled(array $users)
+    {
+        foreach ($users as $user) {
+            if ((int)$user->get('disabled')) {
+                throw new \Exception(
+                    'FOG account ' . $user->get('id') . ' is disabled and can be the same person\'s. If it is, enable '
+                    . 'that account. Only when it belongs to another person, rename it and remove its links and its past links',
+                    self::NOT_THEIRS
+                );
+            }
+        }
+    }
+    /**
+     * Why an account with the name is not certainly another person's.
+     *
+     * @param array    $pick     the result of _nameAt()
+     * @param int      $userId   the account
+     * @param string   $external the ID of the person at the server of the domain
+     * @param callable $ask      the result of _askOnce()
+     *
+     * @throws \Exception when the database cannot answer
+     * @return string '' when it is
+     */
+    private static function _whyTheirs(array $pick, $userId, $external, callable $ask)
+    {
+        $links = LDAPIdentity::related($userId, []);
+        if (!$links) {
+            $pasts = array_column(LDAPPastLink::forUser($userId, true), 'external');
+            return !$pasts || in_array($external, $pasts, true) ? 'no link says whose it is' : '';
+        }
+        foreach ($links as $link) {
+            if ($link['server'] === (int)$pick['server']->get('id')) {
+                return 'it is linked to another entry of ' . $pick['server']->get('name');
+            }
+            // The other servers do not get the password then, see _askNext().
+            list($LDAP, $answer) = self::_isForeign($pick['typed'])
+                ? [new LDAP($link['server']), null]
+                : $ask($link['server'], $pick['typed']);
+            if (!is_array($answer) || '' !== $LDAP->nameRefusal()) {
+                return 'no definite answer from ' . $LDAP->get('name') . ', which it is linked to';
+            }
+            // Only another ID of the same kind is another person.
+            if ($LDAP->passwordProved()
+                && ($LDAP->signedInID() === $link['external']
+                || LDAPIdentity::kindOf($LDAP->signedInID()) !== LDAPIdentity::kindOf($link['external']))
+            ) {
+                return 'the password fits at ' . $LDAP->get('name') . ', which it is linked to';
+            }
+        }
+        return '';
+    }
+    /**
+     * The accounts that were linked to an entry of a server before.
+     *
+     * @param LDAP  $LDAP the server
+     * @param array $ids  the external IDs of the entries
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array accounts, by id
+     */
+    private static function _pastUsers($LDAP, array $ids)
+    {
+        $domain = LDAPPastLink::isInstalled() ? LDAP::domains()[(int)$LDAP->get('id')] ?? '' : '';
+        $users = [];
+        foreach ('' === $domain ? [] : $ids as $external) {
+            foreach (LDAPPastLink::owners($domain, $external) as $userId) {
+                $user = new \FOG\Items\User($userId);
+                if ($user->isValid() && self::_isOwned($user)) {
+                    $users[$userId] = $user;
+                }
+            }
+        }
+        return $users;
+    }
+    /**
+     * The external IDs of the entries that have the username at a server, as
+     * typed or as the short name in the domain of that server.
+     *
+     * @param LDAP     $LDAP the server
+     * @param array    $pick the result of _nameAt()
+     * @param callable $ask  the result of _askOnce()
+     *
+     * @throws \Exception when the server does not say it
+     * @return array
+     */
+    private static function _idsAt($LDAP, array $pick, callable $ask)
+    {
+        $name = $pick['typed'];
+        // The other servers do not get the password then, see _askNext().
+        list($asked, $answer) = self::_isForeign($name) ? [null, null] : $ask((int)$LDAP->get('id'), $name);
+        $failed = 'could not check ' . $LDAP->get('name') . ': ';
+        if ($answer && !$asked->answered()) {
+            throw new \Exception($failed . 'no definite answer', self::NOT_THEIRS);
+        }
+        $domain = LDAP::domains()[(int)$LDAP->get('id')] ?? '';
+        $inDomain = '' === $domain ? $name : $LDAP->nameInDomain($pick['short'], $domain);
+        try {
+            $entries = $LDAP->entriesFor($name);
+            if (null !== $entries && $inDomain !== $name) {
+                $entries = array_merge($entries, (array)$LDAP->entriesFor($inDomain));
+            }
+        } catch (\Exception $e) {
+            throw new \Exception($failed . $e->getMessage(), self::NOT_THEIRS);
+        }
+        if (null === $entries && !$answer) {
+            throw new \Exception($failed . 'it has no bind account', self::NOT_THEIRS);
+        }
+        // Without a bind account it says only that the password is wrong, or
+        // whose it is.
+        $ids = null === $entries
+            ? ($asked->passwordProved() ? [$asked->signedInID()] : [])
+            : array_column($entries, 'external');
+        if (in_array('', $ids, true)) {
+            throw new \Exception($LDAP->get('name') . ': ' . self::NO_ID, self::NOT_THEIRS);
+        }
+        return $ids;
+    }
+    /**
+     * The first server with a domain that accepted the person, when a past
+     * link keeps the account that has the name.
+     *
+     * @param string $name    the username
+     * @param array  $answers the servers that accepted the person
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array|null the result of _nameAt()
+     */
+    private static function _reservedAt($name, array $answers)
+    {
+        $user = self::_byName($name);
+        if (!self::_isOwned($user)
+            || LDAPIdentity::related($user->get('id'), [])
+            || !LDAPPastLink::forUser($user->get('id'), true)
+        ) {
+            return null;
+        }
+        $domains = LDAP::domains();
+        foreach ($answers as $answer) {
+            $domain = $domains[(int)$answer['server']->get('id')] ?? '';
+            if ('' !== $domain) {
+                return self::_nameAt($answer['server'], $domain, $name);
+            }
+        }
+        return null;
     }
     /**
      * Runs _linkAnswers() in a transaction.
@@ -628,12 +1214,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param bool            $byLink   whether a link found the account
      * @param \FOG\Items\User $user     the account. A new one is stored here
      * @param bool            $mayRetry whether the caller can start again
-     * @param int             $server   as for _linkAnswers()
+     * @param LDAP|null       $server   as for _linkAnswers()
      *
      * @throws \Exception when the sign-in is refused
      * @return array|null the answers that count, or null to start again
      */
-    private static function _storeLinks($name, array $answers, array $ids, $byLink, &$user, $mayRetry, $server = 0)
+    private static function _storeLinks($name, array $answers, array $ids, $byLink, &$user, $mayRetry, $server = null)
     {
         $code = 0;
         $accepted = [];
@@ -657,82 +1243,13 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if ($mayRetry
                 && (self::DEADLOCK === $code
                 || (self::TAKEN === $code
-                && self::_linkOwners(LDAPIdentity::related(0, $ids, $server), $answers)))
+                && self::_linkOwners(LDAPIdentity::related(0, $ids), $answers)))
             ) {
                 return null;
             }
             throw $e;
         }
         return $accepted;
-    }
-    /**
-     * The account of a person in a domain who has no link: the account that
-     * lost the link, an old account with the name, or a new one.
-     *
-     * A new account gets the name without the domain when that is free, and
-     * else the name with the domain.
-     *
-     * @param array $pick   the result of _pickEntry()
-     * @param array $answer the server that accepted the person
-     * @param array $others the other servers
-     *
-     * @throws \Exception with the reason for the log when it is refused
-     * @return array the account, not valid for a new one, and its name
-     */
-    private static function _unlinkedInDomain(array $pick, array $answer, array $others)
-    {
-        $user = self::_byName($pick['short']);
-        $servers = $user->isValid()
-            ? array_column(LDAPIdentity::related($user->get('id'), []), 'server')
-            : [];
-        self::_assertSameKind([$answer], [] !== $servers);
-        $old = self::_accountOfPastLink($pick['domain'], $answer['external'])
-            ?: self::_accountWithWholeName($pick, $others);
-        if ($old) {
-            return [$old, (string)$old->get('name')];
-        }
-        if (in_array($pick['server'], $servers, true)) {
-            throw new \Exception('the account is linked to another entry of this server', self::NOT_THEIRS);
-        }
-        if ($user->isValid()
-            && (!self::_isOwned($user) || $servers || LDAPPastLink::forUser($user->get('id')))
-        ) {
-            // Somebody else has the short name.
-            if ('' === $answer['external']) {
-                throw new \Exception(
-                    'the server gives no external ID, and another account has the name',
-                    self::NOT_THEIRS
-                );
-            }
-            $name = $pick['short'] . '@' . $pick['domain'];
-            if (1 !== preg_match(\FOG\Items\User::PATTERN, $name)) {
-                throw new \Exception(
-                    'another account has the name, and the name with the domain is not a valid FOG username',
-                    self::NOT_THEIRS
-                );
-            }
-            if (self::_byName($name)->isValid()) {
-                throw new \Exception('other accounts have the name and the name with the domain', self::NOT_THEIRS);
-            }
-            return [new \FOG\Items\User(0), $name];
-        }
-        if ($user->isValid()) {
-            // Before there were domains, the account got the name that the
-            // server was asked for. Without an ID it can also be the account
-            // that an earlier sign-in with the domain made.
-            $made = '' === $answer['external'] ? $pick['short'] : $pick['name'];
-            if (!self::_isSameName($user->get('name'), $made)) {
-                throw new \Exception(
-                    'an account without a link has the name, and it is not certain that it is this person\'s',
-                    self::NOT_THEIRS
-                );
-            }
-            self::_assertNobodyElse($pick['short'], $others);
-        } elseif ('' === $answer['external']) {
-            // Without an ID the name is all that says who the person is.
-            self::_assertNobodyElse($pick['short'], $others);
-        }
-        return [$user, $pick['short']];
     }
     /**
      * The account without a link that was linked to the same entry before.
@@ -762,75 +1279,6 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return $found[0] ?? null;
     }
     /**
-     * The account without a link that has the whole address as its name.
-     *
-     * Before there were domains, a server that knows people by a whole
-     * address gave the account that name.
-     *
-     * @param array $pick   the result of _pickEntry()
-     * @param array $others the other servers
-     *
-     * @throws \Exception when it is not certain that it is this person's
-     * @return \FOG\Items\User|null null when another person has the account,
-     *                              or nobody
-     */
-    private static function _accountWithWholeName(array $pick, array $others)
-    {
-        $user = $pick['name'] === $pick['short'] ? null : self::_byName($pick['name']);
-        if (!$user
-            || !$user->isValid()
-            || !self::_isOwned($user)
-            || !self::_isSameName($user->get('name'), $pick['name'])
-            || LDAPIdentity::related($user->get('id'), [])
-            || LDAPPastLink::forUser($user->get('id'))
-        ) {
-            return null;
-        }
-        self::_assertNobodyElse($pick['name'], $others);
-        return $user;
-    }
-    /**
-     * Refuses while another server has, or can have, a person with the name.
-     *
-     * Also when that entry has the same ID or the same DN: each directory
-     * chooses its own, so they do not prove that it is the same person.
-     *
-     * @param string $account the name of the account
-     * @param array  $others  the other servers
-     *
-     * @throws \Exception when it is not certain that nobody else has the name
-     * @return void
-     */
-    private static function _assertNobodyElse($account, array $others)
-    {
-        $domains = LDAP::domains();
-        foreach ($others as $LDAP) {
-            $domain = $domains[(int)$LDAP->get('id')] ?? '';
-            $names = [$account];
-            if ('' !== $domain) {
-                $names[] = $LDAP->nameInDomain($account, $domain);
-            }
-            foreach (array_unique($names) as $name) {
-                try {
-                    // null is a server that does not say it.
-                    $entries = $LDAP->entriesFor($name);
-                } catch (\Exception $e) {
-                    throw new \Exception(
-                        'could not check ' . $LDAP->get('name') . ': ' . $e->getMessage(),
-                        self::NOT_THEIRS
-                    );
-                }
-                if ([] !== $entries) {
-                    throw new \Exception(
-                        'an account or a person without a link has the name, and ' . $LDAP->get('name')
-                        . (null === $entries ? ' does not say whether it' : '') . ' has a person with it too',
-                        self::NOT_THEIRS
-                    );
-                }
-            }
-        }
-    }
-    /**
      * The account that has a name, as the column compares names.
      *
      * @param string $name the name
@@ -855,57 +1303,60 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return self::AUTH_SOURCE === trim((string)$user->get('authsource'));
     }
     /**
-     * The answer of the one server that has a domain, when a past link
-     * decides about the sign-in.
+     * Whether an account that this plugin does not own has a name.
      *
-     * @param array $answers    the servers that accepted the person
-     * @param bool  $isReserved whether a past link keeps the account that has
-     *                          the name
+     * @param string $name the name
+     *
+     * @return bool
+     */
+    private static function _isForeign($name)
+    {
+        $user = self::_byName($name);
+        return $user->isValid() && !self::_isOwned($user);
+    }
+    /**
+     * The account that a past link gives back, and the answer that says it.
+     *
+     * @param array $answers the servers that can say it
      *
      * @throws \Exception when the database cannot answer, or it is not clear
-     * @return array|null null when only the usual rules decide
+     * @return array|null the account and the answer, or null
      */
-    private static function _answerByPastLink(array $answers, $isReserved)
+    private static function _byPastLink(array $answers)
     {
         $domains = LDAPPastLink::isInstalled() ? LDAP::domains() : [];
         foreach ($answers as $answer) {
             $domain = $domains[(int)$answer['server']->get('id')] ?? '';
-            if ('' !== $domain && ($isReserved || self::_accountOfPastLink($domain, $answer['external']))) {
-                return $answer + ['domain' => $domain];
+            $user = '' === $domain ? null : self::_accountOfPastLink($domain, $answer['external']);
+            if ($user) {
+                return [$user, $answer];
             }
         }
         return null;
     }
     /**
-     * Finds, or creates, the account when a past link decides and only one
-     * server has a domain. The rules are those for two or more domains, and
-     * only that server counts.
+     * As _byPastLink(), when the server of the domain has no past link.
      *
-     * @param string          $name    the username
-     * @param \FOG\Items\User $named   the account that has the name
-     * @param array           $answer  the result of _answerByPastLink()
-     * @param array           $answers the servers that accepted the person
-     * @param array           $others  the other servers
-     * @param int             $tries   how often to try
+     * A disabled account refuses, also when its server refused the groups or
+     * did not answer and has the same entry.
      *
-     * @throws \Exception with the reason for the log when it is refused
-     * @return array the account, and the answers that count
+     * @param LDAP  $server  the server of the domain
+     * @param array $answers the servers that accepted the person
+     * @param array $others  the servers that did not
+     *
+     * @throws \Exception with the reason when it is refused
+     * @return array|null the account and the answer, or null
      */
-    private static function _accountAfterPastLink($name, $named, array $answer, array $answers, array $others, $tries)
+    private static function _byOtherPastLink($server, array $answers, array $others)
     {
-        // Kerberos proves a name, so all entries must be the same one.
-        self::_assertOnePerson($name, $named, $answers, []);
-        foreach ($answers as $each) {
-            if ($each['server'] !== $answer['server']) {
-                $others[] = $each['server'];
-            }
+        $same = self::_answerOf($server, $answers)['external'];
+        foreach ($answers as $answer) {
+            self::_assertEnabled(self::_pastUsers($answer['server'], [$same, $answer['external']]));
         }
-        return self::_accountInDomain(
-            self::_nameAt($answer['server'], $answer['domain'], $name) + ['account' => 0],
-            $answer,
-            $others,
-            $tries
-        );
+        foreach ($others as $LDAP) {
+            self::_assertEnabled(self::_pastUsers($LDAP, [$same, $LDAP->passwordProved() ? $LDAP->signedInID() : '']));
+        }
+        return self::_byPastLink($answers);
     }
     /**
      * Finds, or creates, the account of the person whom the servers accepted.
@@ -919,17 +1370,29 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param array|null $others  the other servers, to ask about the name.
      *                            null when that is done, or cannot be done
      * @param int        $tries   how often to try
+     * @param LDAP|null  $server  the server of the domain, or null. Its link
+     *                            comes first, and it has to count
      *
      * @throws \Exception with the reason for the log when it is refused. The
      *                    code is NOT_THEIRS when a rule decided that
      * @return array the account, and the answers that count
      */
-    private static function _accountFor($name, array $answers, $others, $tries = 3)
+    private static function _accountFor($name, array $answers, $others, $tries = 3, $server = null)
     {
         $named = self::_byName($name);
         $ids = array_filter(array_column($answers, 'external'), 'strlen');
         $links = LDAPIdentity::related($named->get('id'), $ids);
-        $user = self::_linkedAccount($links, $answers, $named);
+        $first = $server ? array_filter([self::_answerOf($server, $answers)]) : $answers;
+        $user = self::_linkedAccount($links, $first, $named);
+        $past = $user->isValid() || null === $others ? null : self::_byPastLink($first);
+        if ($server && !$past && !$user->isValid()) {
+            // Now what the other servers say.
+            $user = self::_linkedAccount($links, $answers, $named);
+            if (!$user->isValid() && null !== $others) {
+                $past = self::_byOtherPastLink($server, $answers, $others);
+                $first = $answers;
+            }
+        }
         $byLink = $user->isValid();
         // Another case is the same name.
         $keepName = $byLink && !self::_isSameName($user->get('name'), $name);
@@ -949,48 +1412,73 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 self::NOT_THEIRS
             );
         }
-        if (!$byLink) {
+        if ($past) {
+            // Kerberos proves a name, so all entries must be the same one. With
+            // a domain its server says which one it is.
+            self::_assertOnePerson($name, $named, $first, []);
+            list($user, $answer) = $past;
+            // Only the server that says it counts.
+            $answers = [$answer];
+            $ids = [$answer['external']];
+            $keepName = true;
+        } elseif (!$byLink) {
             $user = $named;
-            if ($user->isValid() && !self::_isOwned($user)) {
-                throw new \Exception('another account took the name');
-            }
-            $hasLink = in_array((int)$user->get('id'), array_filter(array_column($links, 'user')), true);
-            $isReserved = !$hasLink && $user->isValid() && LDAPPastLink::forUser($user->get('id'), true);
-            $decides = null === $others ? null : self::_answerByPastLink($answers, $isReserved);
-            if ($decides) {
-                return self::_accountAfterPastLink($name, $named, $decides, $answers, $others, $tries);
-            }
-            self::_assertSameKind($answers, $hasLink);
-            /**
-             * The column compares names without accents and in a loose way,
-             * so the row can be the account of somebody else. A difference in
-             * case is the same name. For any other difference the directory
-             * decides: both names must be the same entry, and every server
-             * that accepts the person has to agree.
-             */
-            if ($user->isValid() && !self::_isSameName($user->get('name'), $name)) {
-                foreach ($answers as $answer) {
-                    $refusal = $answer['refusal']((string)$user->get('name'));
-                    if ('' !== $refusal) {
-                        throw new \Exception($refusal, self::NOT_THEIRS);
-                    }
-                }
-            }
-            // An account that has a link belongs to somebody else.
-            // So does a reserved one, and _linkAnswers() says why.
-            if (null !== $others && !$hasLink && !$isReserved) {
-                self::_assertOnePerson($name, $user, $answers, $others);
-            }
+            self::_assertNameDecides($name, $user, $links, $answers, $others);
         }
-        $accepted = self::_storeLinks($name, $answers, $ids, $byLink, $user, $tries > 1);
+        // A past link of another server: the one of the domain counts from the
+        // next sign-in on.
+        $must = $server && self::_answerOf($server, $answers) ? $server : null;
+        $accepted = self::_storeLinks($name, $answers, $ids, $byLink, $user, $tries > 1, $must);
         if (null === $accepted) {
             // With a link the other servers were not asked yet.
-            return self::_accountFor($name, $answers, $byLink ? $others : null, $tries - 1);
+            return self::_accountFor($name, $answers, $byLink ? $others : null, $tries - 1, $server);
         }
         if (!$keepName) {
             $user->set('name', $name);
         }
         return [$user, $accepted];
+    }
+    /**
+     * Refuses a person without a link when the name does not say that the
+     * account that has it is theirs.
+     *
+     * @param string          $name    the username
+     * @param \FOG\Items\User $user    the account that has the name, if any
+     * @param array           $links   rows of LDAPIdentity::related()
+     * @param array           $answers the servers that accepted the person
+     * @param array|null      $others  as for _accountFor()
+     *
+     * @throws \Exception with the reason
+     * @return void
+     */
+    private static function _assertNameDecides($name, $user, array $links, array $answers, $others)
+    {
+        if ($user->isValid() && !self::_isOwned($user)) {
+            throw new \Exception('another account took the name');
+        }
+        $hasLink = in_array((int)$user->get('id'), array_filter(array_column($links, 'user')), true);
+        $isReserved = !$hasLink && $user->isValid() && LDAPPastLink::forUser($user->get('id'), true);
+        self::_assertSameKind($answers, $hasLink);
+        /**
+         * The column compares names without accents and in a loose way, so the
+         * row can be the account of somebody else. A difference in case is the
+         * same name. For any other difference the directory decides: both names
+         * must be the same entry, and every server that accepts the person has
+         * to agree.
+         */
+        if ($user->isValid() && !self::_isSameName($user->get('name'), $name)) {
+            foreach ($answers as $answer) {
+                $refusal = $answer['refusal']((string)$user->get('name'));
+                if ('' !== $refusal) {
+                    throw new \Exception($refusal, self::NOT_THEIRS);
+                }
+            }
+        }
+        // An account that has a link belongs to somebody else.
+        // So does a reserved one, and _linkAnswers() says why.
+        if (null !== $others && !$hasLink && !$isReserved) {
+            self::_assertOnePerson($name, $user, $answers, $others);
+        }
     }
     /**
      * The accounts that own one of the links of the servers that answered.
@@ -1259,13 +1747,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param array           $ids      their external IDs
      * @param bool            $needLink whether a link found the account
      * @param \FOG\Items\User $user     the account. A new one is stored here
-     * @param int             $server   with domains: the one server that links
-     *                                  count for. 0 for each server
+     * @param LDAP|null       $server   the server that has to count, or null
      *
      * @throws \Exception when the sign-in is refused
      * @return array the answers that count
      */
-    private static function _linkAnswers($name, array $answers, array $ids, $needLink, &$user, $server = 0)
+    private static function _linkAnswers($name, array $answers, array $ids, $needLink, &$user, $server = null)
     {
         $userId = (int)$user->get('id');
         if ($userId > 0) {
@@ -1280,73 +1767,15 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 throw new \Exception('the account changed during this sign-in');
             }
         }
-        $links = LDAPIdentity::related($userId, $ids, $server);
+        $links = LDAPIdentity::related($userId, $ids);
         if ($userId < 1 && array_filter(array_column($links, 'user'))) {
             throw new \Exception('another sign-in linked the directory entry', self::TAKEN);
         }
-        $own = [];
-        $owners = [];
-        foreach ($links as $link) {
-            if ($link['user'] < 1) {
-                continue;
-            }
-            $owners[$link['external']][$link['user']] = true;
-            if ($link['user'] === $userId) {
-                $own[$link['server']] = $link['external'];
-            }
-        }
-        // Kerberos proves a name, so one server cannot vouch for the entry that
-        // another one has.
-        $confirmed = false;
-        foreach (self::_isProved($answers) ? $answers : [] as $answer) {
-            $confirmed = $confirmed || self::_isOwnLink($own, $answer);
-        }
-        // Read under the lock, because the link below makes FOG forget them.
-        $past = [];
-        foreach ($own || $userId < 1 ? [] : LDAPPastLink::forUser($userId, !$server) as $row) {
-            $past[] = [(string)$row['domain'], (string)$row['external']];
-        }
-        $domains = $past ? LDAP::domains() : [];
-        $accepted = [];
-        $new = [];
-        $refused = [];
-        foreach ($answers as $answer) {
-            $external = $answer['external'];
-            $reason = '';
-            $isNew = '' !== $external && !self::_isOwnLink($own, $answer);
-            if ($past && !in_array([$domains[(int)$answer['server']->get('id')] ?? '', $external], $past, true)) {
-                $reason = 'the account is reserved by a removed link. An administrator can remove '
-                    . 'the past link on the Directory Links tab of the user';
-            } elseif ('' === $external) {
-                if ($own && !$confirmed) {
-                    $reason = 'the server gives no external ID, and the account has a link';
-                }
-            } elseif (!$isNew) {
-                // The account is linked to this entry.
-                $reason = '';
-            } elseif (array_diff_key($owners[$external] ?? [], [$userId => true])) {
-                $reason = 'the directory entry is linked to FOG account '
-                    . implode(', ', array_keys(array_diff_key($owners[$external], [$userId => true])));
-            } elseif (isset($own[(int)$answer['server']->get('id')])) {
-                $stored = $own[(int)$answer['server']->get('id')];
-                $reason = LDAPIdentity::kindOf($stored) === LDAPIdentity::kindOf($external)
-                    ? 'the account is linked to another entry of this server'
-                    : self::OTHER_KIND;
-            } elseif ($own && !$confirmed && ($server || !in_array($external, $own, true))) {
-                $reason = 'the account has links, and none for this server';
-            }
-            if ('' !== $reason) {
-                $refused[] = $answer['server']->get('name') . ': ' . $reason;
-                continue;
-            }
-            $accepted[] = $answer;
-            if ($isNew) {
-                $new[] = $answer;
-            }
-        }
+        list('own' => $own, 'accepted' => $accepted, 'new' => $new, 'refused' => $refused) = self::_countAnswers($userId, $answers, $links);
+        $counts = !$server || self::_answerOf($server, $accepted);
         // Without a link of the account there is only the name. Then one
         // server that knows better refuses the sign-in.
-        if (!$accepted || (!$own && ($refused || $needLink))) {
+        if (!$accepted || !$counts || (!$own && ($refused || $needLink))) {
             throw new \Exception(
                 implode('; ', $refused) ?: 'the link of the account is gone',
                 self::NOT_THEIRS
@@ -1391,6 +1820,82 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return $accepted;
     }
     /**
+     * Decides which servers count for an account.
+     *
+     * @param int   $userId  the account, or 0 for a new one
+     * @param array $answers the servers that accepted the person
+     * @param array $links   rows of LDAPIdentity::related()
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array own, the external IDs of the account by server; accepted,
+     *               the answers that count; new, those that need a link; and
+     *               refused, why the others do not count
+     */
+    private static function _countAnswers($userId, array $answers, array $links)
+    {
+        $own = [];
+        $owners = [];
+        foreach ($links as $link) {
+            if ($link['user'] < 1) {
+                continue;
+            }
+            $owners[$link['external']][$link['user']] = true;
+            if ($link['user'] === $userId) {
+                $own[$link['server']] = $link['external'];
+            }
+        }
+        // Kerberos proves a name, so one server cannot vouch for the entry that
+        // another one has.
+        $confirmed = false;
+        foreach (self::_isProved($answers) ? $answers : [] as $answer) {
+            $confirmed = $confirmed || self::_isOwnLink($own, $answer);
+        }
+        // Read under the lock, because the link below makes FOG forget them.
+        $past = [];
+        foreach ($own || $userId < 1 ? [] : LDAPPastLink::forUser($userId, true) as $row) {
+            $past[] = [(string)$row['domain'], (string)$row['external']];
+        }
+        $domains = $past ? LDAP::domains() : [];
+        $accepted = [];
+        $new = [];
+        $refused = [];
+        foreach ($answers as $answer) {
+            $external = $answer['external'];
+            $reason = '';
+            $isNew = '' !== $external && !self::_isOwnLink($own, $answer);
+            if ($past && !in_array([$domains[(int)$answer['server']->get('id')] ?? '', $external], $past, true)) {
+                $reason = 'the account is reserved by a removed link. An administrator can remove '
+                    . 'the past link on the Directory Links tab of the user';
+            } elseif ('' === $external) {
+                if ($own && !$confirmed) {
+                    $reason = 'the server gives no external ID, and the account has a link';
+                }
+            } elseif (!$isNew) {
+                // The account is linked to this entry.
+                $reason = '';
+            } elseif (array_diff_key($owners[$external] ?? [], [$userId => true])) {
+                $reason = 'the directory entry is linked to FOG account '
+                    . implode(', ', array_keys(array_diff_key($owners[$external], [$userId => true])));
+            } elseif (isset($own[(int)$answer['server']->get('id')])) {
+                $stored = $own[(int)$answer['server']->get('id')];
+                $reason = LDAPIdentity::kindOf($stored) === LDAPIdentity::kindOf($external)
+                    ? 'the account is linked to another entry of this server'
+                    : self::OTHER_KIND;
+            } elseif ($own && !$confirmed && !in_array($external, $own, true)) {
+                $reason = 'the account has links, and none for this server';
+            }
+            if ('' !== $reason) {
+                $refused[] = $answer['server']->get('name') . ': ' . $reason;
+                continue;
+            }
+            $accepted[] = $answer;
+            if ($isNew) {
+                $new[] = $answer;
+            }
+        }
+        return compact('own', 'accepted', 'new', 'refused');
+    }
+    /**
      * Whether the account is linked to the entry that a server accepted.
      *
      * @param array $own    the external IDs of the account, by server
@@ -1420,6 +1925,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
      */
     private static function _createUser($name)
     {
+        if (!self::_isUsername($name)) {
+            throw new \Exception('the name is not a valid FOG username');
+        }
         $taken = new \Exception('another account took the name', self::TAKEN);
         $new = (new \FOG\Items\User())
             ->set('name', $name)
@@ -1479,32 +1987,17 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param array  $noGroup the servers that proved the person and found no
      *                        mapped group, as rows of server and external
      * @param array  $others  every server that did not accept the person
-     * @param array|null $pick the result of _pickEntry()
      *
      * @return void
      */
-    private static function _endRights($name, array $noGroup, array $others, $pick = null)
+    private static function _endRights($name, array $noGroup, array $others)
     {
         if (!$noGroup) {
             return;
         }
         $userId = 0;
         try {
-            if ($pick && $pick['several']) {
-                // Only the link says whose account it is, and with that link
-                // alone no other server has a say.
-                $user = self::_linkedAccount(
-                    LDAPIdentity::related(0, array_filter([$noGroup[0]['external']], 'strlen'), $pick['server']),
-                    $noGroup,
-                    new \FOG\Items\User(0)
-                );
-                if ($pick['account'] && (int)$user->get('id') !== $pick['account']) {
-                    return;
-                }
-                $others = [];
-            } else {
-                $user = self::_accountWithoutGroups($name, $noGroup);
-            }
+            $user = self::_accountWithoutGroups($name, $noGroup);
             $userId = (int)$user->get('id');
             if ($userId < 1) {
                 return;
@@ -1605,7 +2098,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             }
         }
         foreach ($others as $LDAP) {
-            if ($LDAP->inNoMappedGroup()) {
+            if (isset($proved[(int)$LDAP->get('id')])) {
                 continue;
             }
             foreach (array_unique($names) as $name) {

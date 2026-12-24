@@ -113,7 +113,6 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         $release = '<p class="mb-0">' . _('This table then shows a past link. Remove it too to release the account.') . '</p>';
         return [
             'reserved' => '<p>' . _('The account stays reserved for the person of this link. Only the same directory entry, at an LDAP server with the same domain, can sign in and get the link back. The account keeps its roles and its API tokens.') . '</p>' . $release,
-            'closed' => '<p>' . _('The account stays reserved, and nobody can get this link back, because this LDAP server has no domain and other servers do. The account keeps its roles and its API tokens.') . '</p>' . $release,
             'open' => '<p>' . _('The next person who signs in with this username at this LDAP server gets this account, with its roles. The API tokens of the account stay valid.') . '</p>' . $other . $owner,
             'past' => '<p>' . _('This releases the account. After that, the next person who signs in with this username can get this account, with its roles. The API tokens of the account stay valid.') . '</p>'
                 . '<p>' . _('If this table shows other links, remove them too.') . '</p>' . $owner
@@ -162,7 +161,7 @@ class AddLDAPUserTab extends \FOG\Base\Hook
             echo '<p class="form-text">' . _('Only these directory entries can sign in to this FOG account, also when another entry gets the username.') . '</p>';
         }
         if ($pasts) {
-            echo '<p class="form-text">' . _('A past link is a link that was removed, alone or with its LDAP server. When it has a domain, the account stays reserved for that person until you remove the past link. Without a domain, it does so only while two or more LDAP servers have a domain.') . '</p>';
+            echo '<p class="form-text">' . _('A past link is a link that was removed, alone or with its LDAP server. When it has a domain, the account stays reserved for that person until you remove the past link. Without a domain, it reserves nothing.') . '</p>';
         }
         echo '</div>';
         echo '<div class="card-body">';
@@ -183,7 +182,7 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         foreach ($links as $row) {
             $where = \Initiator::e($row['server'])
                 . '<br><small class="text-body-secondary text-break">' . \Initiator::e($row['address']) . '</small>';
-            $text = isset($domains[(int)$row['serverID']]) ? 'reserved' : (count($domains) > 1 ? 'closed' : 'open');
+            $text = isset($domains[(int)$row['serverID']]) ? 'reserved' : 'open';
             self::_renderRow($row, $where, 'linkid', $text);
         }
         foreach ($pasts as $row) {

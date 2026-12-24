@@ -103,15 +103,12 @@ class LDAPIdentity extends \FOG\Base\FOGController
      *
      * @param int   $userId      the FOG account, or 0
      * @param array $externalIds the external IDs
-     * @param int   $serverId    with a domain: an ID counts at this server
-     *                           only, because another directory can give the
-     *                           same one to another person. 0 for each server
      *
      * @throws \Exception when the database cannot answer
      * @return array rows of id, server, external and user. user is 0 when the
      *               account no longer exists
      */
-    public static function related($userId, array $externalIds, $serverId = 0)
+    public static function related($userId, array $externalIds)
     {
         if (!self::isInstalled()) {
             return [];
@@ -130,7 +127,7 @@ class LDAPIdentity extends \FOG\Base\FOGController
             . ('' === $in ? '' : ' OR `liExternalID` IN (' . substr($in, 1) . ')'),
             $binds
         );
-        $links = array_map(
+        return array_map(
             static function ($row) {
                 return [
                     'id' => (int)$row['id'],
@@ -141,32 +138,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
             },
             $rows
         );
-        return $serverId < 1 ? $links : array_values(array_filter(
-            $links,
-            static function ($link) use ($userId, $serverId) {
-                return $link['server'] === (int)$serverId
-                    || ($userId > 0 && $link['user'] === (int)$userId);
-            }
-        ));
-    }
-    /**
-     * How many LDAP accounts no directory entry owns once two or more servers
-     * have a domain: no link, and no past link with a domain.
-     *
-     * @throws \Exception when the database cannot answer
-     * @return int
-     */
-    public static function withoutLink()
-    {
-        $rows = !self::isInstalled() ? [] : LDAPDatabase::readRows(
-            'SELECT COUNT(*) AS `n` FROM `users` LEFT JOIN `ldapIdentity` ON `liUserID` = `uId` '
-            . 'WHERE `uAuthSource` = :source AND `liID` IS NULL'
-            . (LDAPPastLink::isInstalled()
-                ? ' AND `uId` NOT IN (SELECT `plUserID` FROM `ldapPastLink` WHERE `plDomain` IS NOT NULL)'
-                : ''),
-            ['source' => LDAPPluginHook::AUTH_SOURCE]
-        );
-        return (int)($rows[0]['n'] ?? 0);
     }
     /**
      * The kind of an external ID: a key of LDAP::ID_ATTRIBUTES.
@@ -366,9 +337,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
      * goes, FOG cannot know that another server has the person. Without any
      * server no account of LDAP counts.
      *
-     * While two or more servers have a domain, a link to a server without one
-     * is no way in. So it does not count, before the delete or after it.
-     *
      * Call it before the delete. The administrator lock stays until the
      * request ends, so the delete is under it too. An install that has no
      * administrator who can sign in has nothing left to protect. A run with
@@ -395,7 +363,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
             []
         );
         $servers = array_column(LDAPDatabase::readRows('SELECT `lsID` AS `id` FROM `LDAPServers`', []), 'id');
-        $domains = LDAP::domains();
         $lose = $keep = [];
         foreach ($rows as $row) {
             if (!$row['goes']) {
@@ -405,15 +372,11 @@ class LDAPIdentity extends \FOG\Base\FOGController
             }
         }
         $ldap = self::_ldapAccounts();
-        // The accounts whose links are no way in already. A past link that
-        // counts is none either, because the name does not let the person in.
-        $out = array_diff(
-            array_merge(array_column($rows, 'user'), LDAPPastLink::users(count($domains) < 2)),
-            self::_usersLetIn($rows, $domains)
-        );
+        // A past link that counts is no way in, because the name does not let
+        // the person in.
+        $out = array_diff(LDAPPastLink::users(), array_column($rows, 'user'));
         if ('liServerID' === $column) {
-            $left = array_diff_key($domains, array_flip($ids));
-            $users = array_diff($ldap, self::_usersLetIn($keep, $left));
+            $users = array_diff($ldap, array_column($keep, 'user'));
         } else {
             $users = $servers ? array_intersect($ldap, array_merge($lose, $out)) : $ldap;
         }
@@ -430,58 +393,6 @@ class LDAPIdentity extends \FOG\Base\FOGController
             // Core deletes these links next, and asks about each of them.
             self::$_judged += $lose;
         }
-    }
-    /**
-     * Refuses domains that would lock out every administrator, or the person
-     * who stores them. Call it under the administrator lock.
-     *
-     * With two or more domains only a local account, or a link to a server
-     * that has one, lets a person sign in for sure.
-     *
-     * @param array $domains the domains after the save, by server id
-     *
-     * @throws \Exception code 409
-     * @return void
-     */
-    public static function assertDomainsLetIn(array $domains)
-    {
-        if (count($domains) < 2) {
-            return;
-        }
-        $rows = LDAPDatabase::readRows(
-            'SELECT `liServerID` AS `server`, `liUserID` AS `user` FROM `ldapIdentity`',
-            []
-        );
-        $out = array_values(array_diff(self::_ldapAccounts(), self::_usersLetIn($rows, $domains)));
-        if (self::$FOGUser && in_array((int)self::$FOGUser->get('id'), array_map('intval', $out), true)) {
-            throw new \Exception(
-                _('With this change you could not sign in to FOG any more, because two or more LDAP servers would have a domain. Sign out and in again, so that FOG links your account to your LDAP server. Then give that server a domain first. If FOG still refuses, use a local administrator account.'),
-                409
-            );
-        }
-        if (!self::_adminRemains($out)) {
-            throw new \Exception(
-                _('With this change no administrator could sign in to FOG any more, because two or more LDAP servers would have a domain. First create a local administrator, or give a domain to the server that an administrator signs in with.'),
-                409
-            );
-        }
-    }
-    /**
-     * The accounts that a link lets in.
-     *
-     * @param array $links   rows of server and user
-     * @param array $domains the domains, by server
-     *
-     * @return array ids
-     */
-    private static function _usersLetIn(array $links, array $domains)
-    {
-        return array_column(count($domains) < 2 ? $links : array_filter(
-            $links,
-            static function ($link) use ($domains) {
-                return isset($domains[$link['server']]);
-            }
-        ), 'user');
     }
     /**
      * The accounts that LDAP owns.

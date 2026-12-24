@@ -164,6 +164,12 @@ namespace FOG\Base {
          */
         public static $saved = [];
         /**
+         * The id that save() gives a new row, as core does. 0 for none.
+         *
+         * @var int
+         */
+        public static $newId = 0;
+        /**
          * Records the row. Nothing is stored: a test asserts on what save()
          * refuses, or on what was recorded.
          *
@@ -171,6 +177,9 @@ namespace FOG\Base {
          */
         public function save()
         {
+            if (self::$newId && !$this->get('id')) {
+                $this->data['id'] = self::$newId;
+            }
             self::$saved[] = [static::class, $this->data];
             return true;
         }

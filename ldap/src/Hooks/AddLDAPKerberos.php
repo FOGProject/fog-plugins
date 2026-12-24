@@ -62,8 +62,20 @@ class AddLDAPKerberos extends \FOG\Base\Hook
             ['API_PLUGIN_ROUTES', 'routes'],
             ['LOGIN_PAGE_PROVIDERS', 'loginButtons'],
             ['LOGIN_PAGE_REDIRECT', 'loginRedirect'],
-            ['USER_LOGGING_OUT', 'logout']
+            ['USER_LOGGING_OUT', 'logout'],
+            ['NEEDSTOBECHECKBOX', 'addCheckbox']
         ]);
+    }
+    /**
+     * FOG Settings shows the setting of the redirect as a switch.
+     *
+     * @param mixed $arguments the settings to add to
+     *
+     * @return void
+     */
+    public function addCheckbox($arguments)
+    {
+        $arguments['needstobecheckbox'][LDAPKerberos::REDIRECT_SETTING] = true;
     }
     /**
      * Declares the sign-in endpoint.
@@ -112,7 +124,8 @@ class AddLDAPKerberos extends \FOG\Base\Hook
      * Core offers LOGIN_PAGE_REDIRECT only when FOG_LOCAL_LOGIN is
      * undefined, so management/login.php never reaches this method and the
      * local form stays reachable whatever this does. Only one provider can
-     * own the redirect: if another plugin already set it, it keeps it.
+     * own the redirect: if another plugin already set it, it keeps it. A core
+     * that takes 'conflict' then redirects nobody and says so on the page.
      *
      * @param mixed $arguments where to send the browser instead
      *
@@ -124,11 +137,15 @@ class AddLDAPKerberos extends \FOG\Base\Hook
             return;
         }
         if ('' !== (string)$arguments['redirect']) {
+            $conflict = array_key_exists('conflict', $arguments);
             error_log(
                 'FOG LDAP Kerberos: another provider already redirects the'
-                . ' login page, and two providers want the redirect; leaving'
-                . ' the first one in place'
+                . ' login page, and two providers want the redirect; '
+                . ($conflict ? 'FOG redirects nobody' : 'leaving the first one in place')
             );
+            if ($conflict) {
+                $arguments['conflict'] = true;
+            }
             return;
         }
         $arguments['redirect'] = LDAPKerberos::startUrl();
