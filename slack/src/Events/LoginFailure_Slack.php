@@ -55,21 +55,15 @@ class LoginFailure_Slack extends \FOG\Base\Event
      */
     public function onEvent($event, $data)
     {
-        $Slacks = \FOG\Router\Route::getList('slack');
         $ip = filter_input(INPUT_SERVER, 'REMOTE_ADDR');
-        foreach ($Slacks as $Slack) {
-            $args = [
-                'channel' => $Slack->name,
-                'text' => sprintf(
-                    '%s %s. %s %s.',
-                    $data['Failure'],
-                    _('failed to login'),
-                    _('Remote address attempting to login'),
-                    $ip
-                )
-            ];
-            (new \FOG\Plugins\Slack\Items\Slack($Slack->id))->call('chat.postMessage', $args);
-            unset($Slack);
-        }
+        \FOG\Plugins\Slack\Items\Slack::postToAll(
+            sprintf(
+                '%s %s. %s %s.',
+                $data['Failure'],
+                _('failed to login'),
+                _('Remote address attempting to login'),
+                $ip
+            )
+        );
     }
 }

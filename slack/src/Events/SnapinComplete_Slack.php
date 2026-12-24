@@ -54,18 +54,13 @@ class SnapinComplete_Slack extends \FOG\Base\Event
      */
     public function onEvent($event, $data)
     {
-        $Slacks = \FOG\Router\Route::getList('slack');
         $hostname = $data['Host']->get('name');
-        foreach ($Slacks as $Slack) {
-            $args = [
-                'channel' => $Slack->name,
-                'text' => sprintf(
-                    '%s %s.',
-                    $hostname,
-                    _('has completed snapin tasking')
-                )
-            ];
-            (new \FOG\Plugins\Slack\Items\Slack($Slack->id))->call('chat.postMessage', $args);
-        }
+        \FOG\Plugins\Slack\Items\Slack::postToAll(
+            sprintf(
+                '%s %s.',
+                $hostname,
+                _('has completed snapin tasking')
+            )
+        );
     }
 }
