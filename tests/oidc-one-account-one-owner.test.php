@@ -493,6 +493,15 @@ namespace {
                 foreach (ProofUser::$rows[$bind['user']]['ruaRoleID' === $m[1] ? 'roles' : 'usergroups'] as $id) {
                     $this->_rows[] = ['id' => $id];
                 }
+            } elseif ('SELECT `opEnabled` AS `enabled` FROM `OIDCProviders` WHERE `opID` = :id' === $sql) {
+                foreach (FOGController::$stored[OIDC::class] as $row) {
+                    if ($row['id'] === $bind['id']) {
+                        $this->_rows[] = ['enabled' => $row['enabled']];
+                    }
+                }
+            } elseif ('SELECT `oiProviderID` AS `providerId`, `oiSubject` AS `subject`, `oiUserID` AS `userId` FROM `oidcIdentity` WHERE `oiID` = :id' === $sql) {
+                $row = FOGController::$stored[OIDCIdentity::class][$bind['id']] ?? null;
+                $this->_rows = $row ? [array_intersect_key($row, ['providerId' => 1, 'subject' => 1, 'userId' => 1])] : [];
             } elseif ('SELECT `uId` FROM `users` WHERE `uId` = :id FOR UPDATE' === $sql) {
                 $this->_rows = isset(ProofUser::$rows[$bind['id']]) ? [['uId' => $bind['id']]] : [];
             } elseif (0 === strpos($sql, 'SELECT `ougTargetType`')) {
@@ -1532,6 +1541,55 @@ namespace {
     })());
     FOGBase::$DB->unread = '/^SELECT.*`oidcIdentity`/s';
     $check('FOG cannot read the links: the page of the user has no tab', '' === $tabOf() && 1 === count(preg_grep('/Identity Provider Links/', $GLOBALS['errorLog'])));
+
+    // The roles and user groups of the person (fogproject#3711). Core gives an
+    // empty list, and FOG 1.6 then deletes what is not in the new one.
+    foreach (['roleUserAssoc', 'userGroupMembers'] as $table) {
+        foreach (["SELECT `\\w+` FROM", 'SELECT `\w+` AS `id` FROM'] as $read) {
+            $given([], ['1']);
+            FOGBase::$DB->unread = "/^$read `$table`/";
+            $check(
+                "FOG cannot read $table, $read: refused, and nothing given by hand goes",
+                !$enters() && [] === ProofUser::$sessions && $holds(['5'], ['8']) && 'The database could not be read' === FOGBase::$message
+            );
+        }
+    }
+    // Eve is the last administrator, through the provider. Core gives an empty
+    // row for a failed read.
+    $reset();
+    ProofUser::$rows[6]['authsource'] = 'oidc';
+    ProofOldAuthorization::$admins = [6];
+    $link('sub-eve', 6);
+    $provider = (new OIDC(1))->set('enabled', '0');
+    FOGController::$stored[OIDC::class] = [];
+    FOGBase::$DB->unread = '/`OIDCProviders`/';
+    $check('FOG cannot read the provider: it is not disabled', '' !== (static function () use ($provider) {
+        try {
+            $provider->assertAssignable();
+        } catch (Exception $e) {
+            return $e->getMessage();
+        }
+        return '';
+    })());
+    // Bob has the subject. An import gives it to the link of eve, and does not
+    // name the provider.
+    $reset();
+    ProofUser::$rows[5]['authsource'] = ProofUser::$rows[6]['authsource'] = 'oidc';
+    $link('S', 5);
+    $second = $link('T', 6);
+    $import = static function () use ($second) {
+        \FOG\Base\FOGManagerController::$inserted = [];
+        try {
+            (new \FOG\Plugins\OIDC\Managers\OIDCIdentityManager())->insertBatch(['id', 'subject', 'userId'], [[$second, 'S', 6]]);
+        } catch (Exception $e) {
+            return [] === \FOG\Base\FOGManagerController::$inserted;
+        }
+        return false;
+    };
+    $check('an import of the subject of somebody else is refused', $import());
+    FOGController::$stored[OIDCIdentity::class] = [];
+    FOGBase::$DB->unread = '/`oiID` = :id$/';
+    $check('and when FOG cannot read the stored link', $import());
 
     /*
      * 13. A sign-in does not take the rights of the last administrator

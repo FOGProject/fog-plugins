@@ -13,6 +13,8 @@
 
 namespace FOG\Plugins\LDAP\Items;
 
+use FOG\Plugins\LDAP\Util\LDAPDatabase;
+
 /**
  * A directory group this server is willing to recognise.
  *
@@ -140,7 +142,8 @@ class LDAPGroup extends \FOG\Base\FOGController
      *
      * The core bulk edit asks this before its transaction.
      *
-     * @throws \Exception code 403 when the caller may not assign the roles
+     * @throws \Exception code 403 when the caller may not assign the roles,
+     *                    and when the database cannot answer
      *
      * @return void
      */
@@ -155,15 +158,23 @@ class LDAPGroup extends \FOG\Base\FOGController
         }
         // A rename points every role of the group at other people, so it is
         // a new grant of all of them.
-        $stored = new self((int)$this->get('id'));
-        if ($stored->isValid()
-            && ((string)$stored->get('name') !== (string)$this->get('name')
-            || (int)$stored->get('serverID') !== (int)$this->get('serverID'))
+        $stored = LDAPDatabase::readRows(
+            'SELECT `lgName` AS `name`, `lgServerID` AS `owner` FROM `LDAPGroups` WHERE `lgID` = :id',
+            ['id' => (int)$this->get('id')]
+        );
+        if ($stored
+            && ((string)$stored[0]['name'] !== (string)$this->get('name')
+            || (int)$stored[0]['owner'] !== (int)$this->get('serverID'))
         ) {
-            self::assertMayGrant(
-                (array)$this->get('roles'),
-                (array)$this->get('usergroups')
-            );
+            $grants = [];
+            foreach (['roles', 'usergroups'] as $kind) {
+                $grants[] = (array)$this->get($kind);
+                // Core gives an empty list for a failed read too.
+                if (self::$DB->error) {
+                    throw new \Exception('database error');
+                }
+            }
+            self::assertMayGrant(...$grants);
         }
     }
     /**

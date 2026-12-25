@@ -13,6 +13,8 @@
 
 namespace FOG\Plugins\OIDC\Items;
 
+use FOG\Plugins\OIDC\Util\OIDCDatabase;
+
 /**
  * An OpenID Connect identity provider FOG can sign users in with.
  *
@@ -156,7 +158,8 @@ class OIDC extends \FOG\Base\FOGController
      * The core bulk edit asks this before its transaction.
      *
      * @throws \Exception code 403 when the caller does not hold full access,
-     *                    409 when no administrator could sign in afterward
+     *                    409 when no administrator could sign in afterward,
+     *                    and when the database cannot answer
      *
      * @return void
      */
@@ -183,8 +186,15 @@ class OIDC extends \FOG\Base\FOGController
             // FOG 1.6 has can() only.
             throw new \Exception($refusal, 403);
         }
-        if ('1' === (string)$stored->get('enabled') && '1' !== (string)$this->get('enabled')) {
-            OIDCIdentity::assertAdminRemains('oiProviderID', [$id]);
+        if ($id > 0 && '1' !== (string)$this->get('enabled')) {
+            // Not $stored: core gives an empty one for a failed read too.
+            $rows = OIDCDatabase::readRows(
+                'SELECT `opEnabled` AS `enabled` FROM `OIDCProviders` WHERE `opID` = :id',
+                ['id' => $id]
+            );
+            if ('1' === (string)($rows[0]['enabled'] ?? '')) {
+                OIDCIdentity::assertAdminRemains('oiProviderID', [$id]);
+            }
         }
     }
     /**

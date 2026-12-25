@@ -14,16 +14,25 @@
  *   - save(), insertBatch() and assertAssignable() of each mapping;
  *   - a mapping saved again unchanged is not asked about;
  *   - a rename or a move of a group is a new grant of all its roles;
+ *   - a read that fails refuses the rename (fogproject#3711);
  *   - a core without the check stores the mapping as before.
  *
  * Usage: php tests/group-mapping-needs-the-role.test.php
  * Exit status 0 = pass, 1 = fail.
  */
 
+namespace FOG\Base {
+    class FOGBase
+    {
+        public static $DB;
+    }
+}
+
 namespace {
     $root = dirname(__DIR__);
     require $root . '/tests/stubs/fog-stubs.php';
     foreach (['LDAP' => 'ldap', 'OIDC' => 'oidc'] as $ns => $dir) {
+        require "$root/$dir/src/Util/{$ns}Database.php";
         require "$root/$dir/src/Items/{$ns}Group.php";
         foreach (['Role', 'UserGroup'] as $kind) {
             require "$root/$dir/src/Items/{$ns}Group{$kind}Association.php";
@@ -82,6 +91,37 @@ namespace {
     }
     class_alias('GroupMapAuthorization', 'FOG\Auth\Authorization');
 
+    /** The stored groups. With $fails a query fails and gives no rows. */
+    class GroupMapDb
+    {
+        public $error = false;
+        public $fails = false;
+        private $_rows = [];
+        public function query($sql, $data = [], $bind = [])
+        {
+            $this->error = $this->fails ? 'gone away' : false;
+            $this->_rows = [];
+            if (!$this->fails && preg_match('/^SELECT `[lo]gName` AS `name`, `(?:lgServerID|ogProviderID)` AS `owner` FROM `(LDAP|OIDC)Groups` WHERE `[lo]gID` = :id$/', $sql, $part)) {
+                $group = "FOG\\Plugins\\{$part[1]}\\Items\\{$part[1]}Group";
+                foreach (\FOG\Base\FOGController::$stored[$group] as $row) {
+                    if ($row['id'] === $bind['id']) {
+                        $this->_rows[] = ['name' => $row['name'], 'owner' => $row['serverID'] ?? $row['providerID']];
+                    }
+                }
+            }
+            return $this;
+        }
+        public function fetch()
+        {
+            return $this;
+        }
+        public function get()
+        {
+            return $this->_rows;
+        }
+    }
+    $db = \FOG\Base\FOGBase::$DB = \FOG\Base\FOGController::$DB = new GroupMapDb();
+
     foreach (['LDAP' => 'serverID', 'OIDC' => 'providerID'] as $ns => $owner) {
         $own = strtolower($ns) . 'groupID';
         foreach (['Role' => 'roleID', 'UserGroup' => 'usergroupID'] as $kind => $field) {
@@ -137,6 +177,47 @@ namespace {
         $check("$group: held roles can be renamed", 0 === $edit(5, 'name', 'everyone'));
         $check("$group: a new role is asked about before the row is stored", 403 === $edit(5, 'added', [1]));
         $check("$group: saved unchanged, it grants nothing new", 0 === $edit(3, 'name', 'admins'));
+        $check("$group: a row that is gone is no rename", 0 === $edit(99, 'name', 'everyone'));
+
+        // Core gives an empty row and empty lists for a failed read.
+        $refuses = static function ($row) {
+            $before = \FOG\Base\FOGController::$saved;
+            try {
+                $row->save();
+            } catch (\Exception $e) {
+                return $before === \FOG\Base\FOGController::$saved;
+            }
+            return false;
+        };
+        $row = (new $group(3))->set('name', 'everyone');
+        $stored = \FOG\Base\FOGController::$stored;
+        \FOG\Base\FOGController::$stored[$group] = [];
+        $db->fails = true;
+        $check("$group: FOG cannot read the stored row: refused", $refuses($row));
+        $db->fails = false;
+        \FOG\Base\FOGController::$stored = $stored;
+        foreach (['roles', 'usergroups'] as $list) {
+            eval("class {$ns}Unread$list extends $group {
+                public function get(\$key)
+                {
+                    if ('$list' === \$key) {
+                        \\FOG\\Base\\FOGBase::\$DB->error = 'gone away';
+                        return [];
+                    }
+                    if ('roles' === \$key || 'usergroups' === \$key) {
+                        \\FOG\\Base\\FOGBase::\$DB->error = false;
+                    }
+                    return parent::get(\$key);
+                }
+            }");
+            $class = $ns . 'Unread' . $list;
+            $row = new $class();
+            foreach (['id' => 5, 'name' => 'everyone', $owner => 1, 'roles' => [2], 'usergroups' => [2]] as $key => $value) {
+                $row->set($key, $value);
+            }
+            $check("$group: FOG cannot read the $list: refused", $refuses($row));
+        }
+        $db->error = false;
     }
 
     // The settings page needs a request to run, so its order is read here:

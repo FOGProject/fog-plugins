@@ -128,7 +128,8 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
      * @param string $table  optional table override
      *
      * @throws \Exception code 409 when an account cannot have the link, or
-     *                    no administrator could sign in afterward
+     *                    no administrator could sign in afterward, and when
+     *                    the database cannot answer
      *
      * @return array
      */
@@ -142,11 +143,15 @@ class OIDCIdentityManager extends \FOG\Base\FOGManagerController
         $idAt = array_search('id', (array)$fields, true);
         foreach ((array)$values as $row) {
             // A field that is not named keeps the value of the stored link.
-            $stored = new \FOG\Plugins\OIDC\Items\OIDCIdentity(false === $idAt ? 0 : (int)$row[$idAt]);
+            $stored = \FOG\Plugins\OIDC\Util\OIDCDatabase::readRows(
+                'SELECT `oiProviderID` AS `providerId`, `oiSubject` AS `subject`, `oiUserID` AS `userId` '
+                . 'FROM `oidcIdentity` WHERE `oiID` = :id',
+                ['id' => false === $idAt ? 0 : (int)$row[$idAt]]
+            );
             $link = [];
             foreach (['providerId', 'subject', 'userId', 'id'] as $field) {
                 $at = array_search($field, (array)$fields, true);
-                $link[] = false === $at ? $stored->get($field) : $row[$at];
+                $link[] = false === $at ? $stored[0][$field] ?? '' : $row[$at];
             }
             \FOG\Plugins\OIDC\Items\OIDCIdentity::assertOneAccount(...$link);
             // The rows before this one are not stored yet.

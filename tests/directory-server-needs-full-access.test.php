@@ -45,6 +45,7 @@ namespace {
     require $root . '/ldap/src/Util/LDAPDatabase.php';
     require $root . '/ldap/src/Items/LDAPIdentity.php';
     require $root . '/ldap/src/Items/LDAP.php';
+    require $root . '/oidc/src/Util/OIDCDatabase.php';
     require $root . '/oidc/src/Items/OIDC.php';
     require $root . '/oidc/src/Items/OIDCIdentity.php';
 
@@ -70,6 +71,7 @@ namespace {
     /** Only says that LDAPServers has its domain column, and its rows. */
     class DirectoryServerDb
     {
+        public $error = false;
         private $_rows = [];
         public function query($sql)
         {

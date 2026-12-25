@@ -676,14 +676,13 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ->set('authsource', self::AUTH_SOURCE);
         $prior = self::_priorGrants((int)$tmpUser->get('id'));
         $given = ['roles' => array_map('strval', $roleIds), 'usergroups' => array_map('strval', $groupIds)];
-        $held = ['roles' => (array)$tmpUser->get('roles'), 'usergroups' => (array)$tmpUser->get('usergroups')];
-        if (array_filter(self::_toTake($prior, $held, $given))) {
-            try {
+        try {
+            if (array_filter(self::_toTake($prior, self::_held($tmpUser), $given))) {
                 return self::_syncLess($tmpUser, $given);
-            } catch (\Exception $e) {
-                self::_logRefusal($e instanceof \PDOException ? 'database error' : $e->getMessage());
-                return null;
             }
+        } catch (\Exception $e) {
+            self::_logRefusal($e instanceof \PDOException ? 'database error' : $e->getMessage());
+            return null;
         }
         self::_syncTargets($tmpUser, $roleIds, $groupIds, $prior);
         $tmpUser->save();

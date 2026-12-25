@@ -1084,8 +1084,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
         );
         $prior = self::_priorGrants((int)$user->get('id'));
         $given = ['roles' => array_map('strval', $targets['roles']), 'usergroups' => array_map('strval', $targets['usergroups'])];
-        $held = ['roles' => (array)$user->get('roles'), 'usergroups' => (array)$user->get('usergroups')];
-        if (array_filter(self::_toTake($prior, $held, $given))) {
+        if (array_filter(self::_toTake($prior, self::_held($user), $given))) {
             $user = self::_applyLess((int)$user->get('id'), $given);
         } else {
             self::_syncTargets($user, $targets['roles'], $targets['usergroups'], $prior);
