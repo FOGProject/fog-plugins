@@ -685,7 +685,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 return self::_syncLess($tmpUser, $given);
             }
             self::_syncTargets($tmpUser, $roleIds, $groupIds, $prior);
-            $tmpUser->save();
+            if (!$tmpUser->save()) {
+                throw new \Exception('database error');
+            }
         } catch (\Exception $e) {
             self::_logRefusal($e instanceof \PDOException ? 'database error' : $e->getMessage());
             return null;
@@ -2183,7 +2185,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if ($done['kept']) {
             error_log(
                 'FOG LDAP: FOG account ' . $userId . ' is in no mapped group and keeps ' . implode(', ', $done['kept'])
-                . ', because no other administrator is left'
+                . ', because no other administrator is left, or none who can use the web interface'
             );
         }
         unset($done['kept']);
@@ -2294,21 +2296,6 @@ class LDAPPluginHook extends \FOG\Base\Hook
         return $found;
     }
     /**
-     * Whether FOG has an administrator after a change, also one who can use
-     * the web interface.
-     *
-     * No when core cannot read it.
-     *
-     * @param array $changes the change, for Authorization::adminExistsGiven()
-     *
-     * @return bool
-     */
-    private static function _adminRemains(array $changes)
-    {
-        return \FOG\Auth\Authorization::adminExistsGiven($changes)
-            && \FOG\Auth\Authorization::adminExistsGiven(['interactiveOnly' => true] + $changes);
-    }
-    /**
      * Which roles and user groups an account can lose, so that FOG still has
      * an administrator.
      *
@@ -2340,21 +2327,22 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * Whether FOG has an administrator before a change of one account and none
      * after it, or none who can use the web interface.
      *
-     * @param int   $userId the account
-     * @param array $before what it has: roles and usergroups
-     * @param array $after  what it would have, likewise
+     * @param int        $userId the account
+     * @param array      $before what it has: roles and usergroups
+     * @param array|null $after  what it would have, likewise, or null when it
+     *                           could not be used at all
      *
      * @return bool
      */
-    private static function _losesAdmin($userId, array $before, array $after)
+    private static function _losesAdmin($userId, array $before, $after)
     {
         foreach ([[], ['interactiveOnly' => true]] as $test) {
             $exists = [];
             foreach ([$before, $after] as $has) {
-                $exists[] = \FOG\Auth\Authorization::adminExistsGiven($test + [
+                $exists[] = \FOG\Auth\Authorization::adminExistsGiven($test + (null === $has ? ['excludeUsers' => [$userId]] : [
                     'userRoles' => [$userId => $has['roles']],
                     'userGroups' => [$userId => $has['usergroups']]
-                ]);
+                ]));
             }
             if ([true, false] === $exists) {
                 return true;
@@ -2432,7 +2420,12 @@ class LDAPPluginHook extends \FOG\Base\Hook
             list($done, $keep, $kept) = self::_whatGoes($userId, $held, $take);
             $done['kept'] = $kept;
             $credentials = self::_credentials($userId);
-            $stop = self::_adminRemains(['excludeUsers' => [$userId]]);
+            // What the account has after this, also what was given by hand.
+            $left = [
+                'roles' => array_values(array_diff($held['roles'], $done['roles'])),
+                'usergroups' => array_values(array_diff($held['usergroups'], $done['usergroups']))
+            ];
+            $stop = !self::_losesAdmin($userId, $left, null);
             if (!$stop && ($user->get('api') || array_filter($credentials))) {
                 $done['kept'][] = 'its API access and remembered sign-ins';
             }

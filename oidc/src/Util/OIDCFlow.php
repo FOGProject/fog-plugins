@@ -933,6 +933,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param array $claims   the verified claims
      * @param User  $user     the account being signed in
      *
+     * @throws \Exception when the account cannot be stored
      * @return void
      */
     private static function _refreshProfile($provider, array $claims, $user)
@@ -955,8 +956,8 @@ class OIDCFlow extends \FOG\Base\FOGBase
             $user->set('api', $api);
             $changed = true;
         }
-        if ($changed) {
-            $user->save();
+        if ($changed && !$user->save()) {
+            throw new \Exception(_('The database could not be read'));
         }
     }
     /**
@@ -1075,8 +1076,8 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param array $claims   the verified claims
      * @param User  $user     the account being signed in
      *
-     * @throws \Exception when the group mappings cannot be read, or nothing
-     *                    can be taken away now
+     * @throws \Exception when the group mappings cannot be read, nothing can
+     *                    be taken away now, or the account cannot be stored
      * @return User the saved account
      */
     private static function _applyGrants($provider, array $claims, $user)
@@ -1091,7 +1092,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
             $user = self::_applyLess((int)$user->get('id'), $given);
         } else {
             self::_syncTargets($user, $targets['roles'], $targets['usergroups'], $prior);
-            $user->save();
+            if (!$user->save()) {
+                throw new \Exception(_('The database could not be read'));
+            }
             self::_recordGrants($user, $targets['roles'], $targets['usergroups'], $prior);
         }
         // The permission cache is per-request and was populated before the

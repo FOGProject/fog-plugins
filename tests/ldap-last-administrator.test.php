@@ -104,7 +104,7 @@ namespace {
     };
 
     // What happened from the lock on.
-    $fromLock =static function () {
+    $fromLock = static function () {
         return array_slice($GLOBALS['lockLog'], (int)array_search('lock', $GLOBALS['lockLog'], true));
     };
 
@@ -228,6 +228,47 @@ namespace {
         $given([['role', '3']], [], [], $apiOnly);
         $servers[1]['groups']['cn=staff,dc=x']['member'] = ['uid=lee,dc=x'];
         $is('so it does without a mapped group', 0 === $enter('kim') && $holds(['5'], ['8']) && [] === $records());
+        // Kim has API access, and leaves every mapped group.
+        $leaves = static function (array $prior, array $kim, array $lee) use ($given) {
+            $given($prior, [], [], $lee);
+            $GLOBALS['servers'][1]['groups']['cn=staff,dc=x']['member'] = ['uid=lee,dc=x'];
+            TableUser::$rows[3] = $kim + TableUser::$rows[3];
+            TableDb::$credentials = ['apiTokens' => [30 => 3], 'oauthClients' => [31 => 3], 'userAuths' => [32 => 3]];
+        };
+        $api = static function () {
+            return [TableUser::$rows[3]['api'], array_filter(TableDb::$credentials)];
+        };
+        $still = ['1', ['apiTokens' => [30 => 3], 'oauthClients' => [31 => 3], 'userAuths' => [32 => 3]]];
+        $says = static function ($what) {
+            return ["FOG LDAP: FOG account 3 is in no mapped group and keeps $what, because no other administrator is left, or none who can use the web interface"] === $GLOBALS['errorLog'];
+        };
+        foreach (['with a role of LDAP' => [['role', '3']], 'without one' => []] as $label => $prior) {
+            $leaves($prior, [], $apiOnly);
+            $is("no administrator, $label: the API access and remembered sign-ins stop", 0 === $enter('kim') && ['0', []] === $api() && $holds(['5'], ['8']) && [] === $errorLog);
+        }
+        $leaves([], [], []);
+        $is('so they do when FOG has no administrator at all', 0 === $enter('kim') && ['0', []] === $api() && [] === $errorLog);
+        foreach (['nobody else is one' => [], 'the other one is API-only' => $apiOnly] as $label => $lee) {
+            $leaves([], ['roles' => ['1', '5']], $lee);
+            $is("an administrator by hand, $label: they stay", 0 === $enter('kim') && $still === $api() && $says('its API access and remembered sign-ins'));
+            $leaves([['role', '1'], ['role', '3']], [], $lee);
+            $is(
+                "an administrator by LDAP, $label: they stay with the role",
+                0 === $enter('kim') && $still === $api() && $holds(['1', '5'], ['8']) && $says('role 1, its API access and remembered sign-ins')
+            );
+        }
+        $leaves([], ['roles' => ['1', '5']], ['roles' => ['1']]);
+        $is('another administrator is left: they stop', 0 === $enter('kim') && ['0', []] === $api() && [] === $errorLog);
+        foreach (['any', 'interactiveOnly'] as $test) {
+            $leaves([], [], ['roles' => ['1']]);
+            $adminUnread = $test;
+            $is(
+                "the test for $test cannot be read: they stay",
+                0 === $enter('kim') && $still === $api()
+                && ['FOG LDAP: a person is in no mapped group, and the rights of FOG account 3 stay: database error'] === $errorLog
+            );
+        }
+        TableDb::$credentials = [];
         // Core takes no role from anybody then.
         $given([['role', '3']], ['2']);
         $start = $state();
@@ -253,6 +294,10 @@ namespace {
             $start = $state();
             $is("the save throws, and nothing goes: refused, and the log says \"$text\"", 0 === $enter('kim') && $start === $state() && $refused($text));
         }
+        $given([['role', '2']], ['1', '2']);
+        $saveFails = 1;
+        $start = $state();
+        $is('the save fails, and nothing goes: refused, and nothing is recorded', 0 === $enter('kim') && $start === $state() && $refused('database error'));
         $saveThrows = null;
 
         // Each read and each save under the lock fails in turn.

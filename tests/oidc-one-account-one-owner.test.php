@@ -1719,6 +1719,19 @@ namespace {
         ProofUser::$saveThrows = $thrown;
         $check("the save throws, and nothing goes: refused with \"$text\"", !$enters() && [] === ProofUser::$sessions && $text === FOGBase::$message);
     }
+    // A save fails: of the grants, and of the API access that goes off first.
+    $lee = ['roles' => ['1']];
+    foreach (['nothing goes' => [['1', '2'], '0'], 'the API access goes' => [['1', '2'], '1'], 'also a role goes' => [['1'], '1']] as $label => list($gives, $api)) {
+        $admin([['role', '2']], $gives, [], $lee);
+        ProofUser::$rows[7]['api'] = $api;
+        ProofUser::$saveFails = 1;
+        $start = $state();
+        $check(
+            "the first save fails, $label: refused, and nothing is recorded",
+            !$enters() && $start === $state() && [] === ProofUser::$sessions && 'The database could not be read' === FOGBase::$message
+        );
+        $check('the next sign-in stores all', $enters() && $holds(array_merge($gives, ['5']), ['8']) && '0' === ProofUser::$rows[7]['api']);
+    }
     // Each read and each save under the lock fails in turn.
     foreach (['failAfter' => 7, 'saveFails' => 2] as $what => $least) {
         for ($i = 0; $i < 30; $i++) {
