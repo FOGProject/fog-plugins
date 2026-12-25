@@ -237,10 +237,15 @@ namespace {
         }
         /** The number of the save that fails. */
         public static $saveFails = 0;
+        /** What each save throws, or null. */
+        public static $saveThrows;
         public function save()
         {
             if (0 === --self::$saveFails) {
                 return false;
+            }
+            if (self::$saveThrows) {
+                throw self::$saveThrows;
             }
             if ((int)($this->data['id'] ?? 0) < 1) {
                 $this->data['id'] = self::insert($this->data, $this->plain);
@@ -358,12 +363,17 @@ namespace {
         public static $locks = [];
         /** The roles and user groups that make an administrator, or null for $admins. */
         public static $by;
+        /** The test that cannot be read: 'any', 'interactiveOnly' or null. */
+        public static $unread;
         public static function can($perm)
         {
             return '*' === $perm && self::$full;
         }
         public static function adminExistsGiven($changes = [])
         {
+            if ((empty($changes['interactiveOnly']) ? 'any' : 'interactiveOnly') === self::$unread) {
+                throw new \PDOException('gone away');
+            }
             foreach (self::$by ? ProofUser::$rows : [] as $id => $row) {
                 if (empty($row['disabled'])
                     && (empty($changes['interactiveOnly']) || '1' !== $row['apionly'])
@@ -402,14 +412,14 @@ namespace {
         public static $onLock;
         public static function lockAdminGuard()
         {
-            self::$locks[] = 'lock';
+            self::$locks[] = FOGBase::$DB->log[] = 'lock';
             if (self::$onLock) {
                 (self::$onLock)();
             }
         }
         public static function unlockAdminGuard()
         {
-            self::$locks[] = 'unlock';
+            self::$locks[] = FOGBase::$DB->log[] = 'unlock';
         }
     }
     class_alias($old ? 'ProofOldAuthorization' : 'ProofAuthorization', 'FOG\Auth\Authorization');
@@ -490,7 +500,8 @@ namespace {
                     $this->_rows[] = ['target' => $group];
                 }
             } elseif (preg_match('/^SELECT `(ruaRoleID|ugmGroupID)` AS `id` FROM `(?:roleUserAssoc` WHERE `ruaUserID|userGroupMembers` WHERE `ugmUserID)` = :user$/', $sql, $m)) {
-                foreach (ProofUser::$rows[$bind['user']]['ruaRoleID' === $m[1] ? 'roles' : 'usergroups'] as $id) {
+                // A new account has neither yet.
+                foreach (ProofUser::$rows[$bind['user']]['ruaRoleID' === $m[1] ? 'roles' : 'usergroups'] ?? [] as $id) {
                     $this->_rows[] = ['id' => $id];
                 }
             } elseif ('SELECT `opEnabled` AS `enabled` FROM `OIDCProviders` WHERE `opID` = :id' === $sql) {
@@ -691,6 +702,7 @@ namespace {
         ProofOldAuthorization::$locks = [];
         ProofOldAuthorization::$by = ProofAuthorization::$onLock = null;
         ProofUser::$saveFails = 0;
+        ProofUser::$saveThrows = ProofOldAuthorization::$unread = null;
         \FOG\Base\FOGManagerController::$uninstalled = [];
         FOGBase::$DB = FOGController::$DB = \FOG\Base\FOGManagerController::$DB
             = $old ? new ProofDb() : new ProofNewDb();
@@ -1666,7 +1678,46 @@ namespace {
         $admin([['role', '2']], ['1', '2']);
         $check('nothing goes: no lock', $enters() && [] === ProofOldAuthorization::$locks && $holds(['1', '2', '5'], ['8']));
         $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
-        $check('something goes: the lock', $enters() && ['lock'] === ProofOldAuthorization::$locks && $holds(['2', '5'], ['8']));
+        $order = static function () {
+            return array_values(array_intersect(FOGBase::$DB->log, ['lock', 'START TRANSACTION', 'COMMIT', 'ROLLBACK', 'unlock']));
+        };
+        $check(
+            'something goes: the lock, until the COMMIT',
+            $enters() && ['lock', 'START TRANSACTION', 'COMMIT', 'unlock'] === $order() && $holds(['2', '5'], ['8'])
+        );
+        $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        ProofUser::$saveFails = 2;
+        $check('or until the ROLLBACK', !$enters() && ['lock', 'START TRANSACTION', 'ROLLBACK', 'unlock'] === $order());
+        $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        \FOG\Plugins\OIDC\Util\OIDCDatabase::holdAdminLock();
+        $check('a lock that the request has stays', $enters() && 1 === array_sum(array_map(static function ($what) {
+            return 'lock' === $what ? 1 : -1;
+        }, ProofOldAuthorization::$locks)) && $holds(['2', '5'], ['8']));
+    }
+    // Nobody but an API-only account is an administrator.
+    $admin([['role', '3'], ['usergroup', '9']], ['2'], [], ['roles' => ['1'], 'apionly' => '1']);
+    $check('what makes no administrator goes, also when none can use the web interface', $enters() && $holds(['2', '5'], ['8']) && [] === $GLOBALS['errorLog']);
+    // Core takes no role from anybody then.
+    $admin([['role', '3']], ['2']);
+    $start = $state();
+    $check(
+        'FOG has no administrator at all: core refuses',
+        !$enters() && $start === $state() && [] === ProofUser::$sessions && 'core: no administrator would remain' === FOGBase::$message
+    );
+    foreach (['any', 'interactiveOnly'] as $test) {
+        $admin([['role', '3']], ['2'], [], ['roles' => ['1']]);
+        ProofOldAuthorization::$unread = $test;
+        $start = $state();
+        $check(
+            "the test for $test cannot be read: refused, and nothing changes",
+            !$enters() && $start === $state() && [] === ProofUser::$sessions && 'The database could not be read' === FOGBase::$message
+        );
+    }
+    // A save that takes nothing.
+    foreach (['The database could not be read' => new \PDOException('SELECT secret'), 'core says no' => new \Exception('core says no')] as $text => $thrown) {
+        $admin([['role', '2']], ['1', '2']);
+        ProofUser::$saveThrows = $thrown;
+        $check("the save throws, and nothing goes: refused with \"$text\"", !$enters() && [] === ProofUser::$sessions && $text === FOGBase::$message);
     }
     // Each read and each save under the lock fails in turn.
     foreach (['failAfter' => 7, 'saveFails' => 2] as $what => $least) {

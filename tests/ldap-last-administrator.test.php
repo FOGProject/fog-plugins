@@ -46,6 +46,8 @@ namespace {
         $GLOBALS['groupRows'] = array_map($target, $groups);
         $GLOBALS['before'] = $GLOBALS['groupCodes'] = [];
         $GLOBALS['failAfter'] = $GLOBALS['saveFails'] = $GLOBALS['unread'] = null;
+        $GLOBALS['saveThrows'] = $GLOBALS['adminUnread'] = null;
+        $GLOBALS['lockLog'] = [];
         $GLOBALS['asked'] = 0;
         $GLOBALS['onLock'] = static function () {
             $GLOBALS['asked']++;
@@ -101,9 +103,22 @@ namespace {
         return $account ? (int)$account->get('id') : 0;
     };
 
-    foreach (['password' => $signIn, 'Kerberos' => $kerberos] as $how => $enter) {
+    // What happened from the lock on.
+    $fromLock =static function () {
+        return array_slice($GLOBALS['lockLog'], (int)array_search('lock', $GLOBALS['lockLog'], true));
+    };
+
+    foreach (['password' => $signIn, 'Kerberos' => $kerberos] as $how => $way) {
         $is = static function ($label, $ok) use ($check, $how) {
             $check("$how: $label", $ok);
+        };
+        // An exception here is an error page.
+        $enter = static function ($name) use ($way) {
+            try {
+                return $way($name);
+            } catch (\Exception $e) {
+                return 'uncaught: ' . $e->getMessage();
+            }
         };
         $given([['role', '1'], ['role', '3']], ['2']);
         $is('the last administrator signs in', 3 === $enter('kim'));
@@ -169,7 +184,76 @@ namespace {
         $given([['role', '2']], ['1', '2']);
         $is('nothing goes: no lock', 3 === $enter('kim') && 0 === $asked && $holds(['1', '2', '5'], ['8']));
         $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
-        $is('something goes: the lock', 3 === $enter('kim') && 1 === $asked && $holds(['2', '5'], ['8']));
+        $is(
+            'something goes: the lock, until the COMMIT',
+            3 === $enter('kim') && 1 === $asked && $holds(['2', '5'], ['8']) && ['lock', 'COMMIT', 'unlock'] === $fromLock()
+        );
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $saveFails = 2;
+        $is('or until the ROLLBACK', 0 === $enter('kim') && ['lock', 'ROLLBACK', 'unlock'] === $fromLock());
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        \FOG\Plugins\LDAP\Util\LDAPDatabase::holdAdminLock();
+        $is(
+            'a lock that the request has stays',
+            3 === $enter('kim') && $holds(['2', '5'], ['8']) && 1 === count(array_keys($fromLock(), 'lock')) - count(array_keys($fromLock(), 'unlock'))
+        );
+        // The person is in no mapped group any more.
+        $given([['role', '1']], [], [], ['roles' => ['1']]);
+        $servers[1]['groups']['cn=staff,dc=x']['member'] = ['uid=lee,dc=x'];
+        $is('no mapped group: the lock, until the COMMIT', 0 === $enter('kim') && $holds(['5'], ['8']) && ['lock', 'COMMIT', 'unlock'] === $fromLock());
+        $given([['role', '1']], [], [], ['roles' => ['1']]);
+        $servers[1]['groups']['cn=staff,dc=x']['member'] = ['uid=lee,dc=x'];
+        $onLock = static function () {
+            TableUser::$rows[3]['authsource'] = '';
+        };
+        $is('the account went back to local meanwhile: nothing goes', 0 === $enter('kim') && $holds(['1', '5'], ['8']) && [['role', '1']] === $records());
+        $given([['role', '2']], ['2']);
+        $before = ['START TRANSACTION' => static function () {
+            TableUser::$rows[3]['authsource'] = '';
+        }];
+        $is('also before the link is stored: refused', 0 === $enter('kim') && [] === TableDb::$links);
+        // Kim is the only administrator, and API-only.
+        $given([['role', '1'], ['role', '3']], []);
+        $servers[1]['groups']['cn=staff,dc=x']['member'] = ['uid=lee,dc=x'];
+        TableUser::$rows[3]['apiOnly'] = '1';
+        $is('the last administrator of the API stays one too', 0 === $enter('kim') && $holds(['1', '5'], ['8']) && [['role', '1']] === $records());
+
+        // Nobody but an API-only account is an administrator.
+        $apiOnly = ['roles' => ['1'], 'apiOnly' => '1'];
+        $given([['role', '3'], ['usergroup', '9']], ['2'], [], $apiOnly);
+        $is(
+            'what makes no administrator goes, also when none can use the web interface',
+            3 === $enter('kim') && $holds(['2', '5'], ['8']) && [['role', '2']] === $records() && [] === $errorLog
+        );
+        $given([['role', '3']], [], [], $apiOnly);
+        $servers[1]['groups']['cn=staff,dc=x']['member'] = ['uid=lee,dc=x'];
+        $is('so it does without a mapped group', 0 === $enter('kim') && $holds(['5'], ['8']) && [] === $records());
+        // Core takes no role from anybody then.
+        $given([['role', '3']], ['2']);
+        $start = $state();
+        $is('FOG has no administrator at all: core refuses', 0 === $enter('kim') && $start === $state() && $refused('core: no administrator would remain'));
+        foreach (['any', 'interactiveOnly'] as $test) {
+            $given([['role', '3']], ['2'], [], ['roles' => ['1']]);
+            $adminUnread = $test;
+            $start = $state();
+            $is("the test for $test cannot be read: refused, and nothing changes", 0 === $enter('kim') && $start === $state() && $refused('database error'));
+        }
+
+        // The only local administrator is disabled.
+        $local = ['authsource' => '', 'roles' => ['1'], 'disabled' => '1'];
+        $given([['role', '1']], ['1'], [], $local);
+        $is('the only local administrator is disabled: the others sign in', 3 === $enter('kim') && $holds(['1', '5'], ['8']) && [] === $errorLog);
+        $given([['role', '1'], ['role', '3']], ['1'], [], $local);
+        $is('also when a role goes', 3 === $enter('kim') && $holds(['1', '5'], ['8']) && [] === $errorLog);
+
+        // A save that takes nothing.
+        foreach (['database error' => new \PDOException('SELECT secret'), 'core says no' => new \Exception('core says no')] as $text => $thrown) {
+            $given([['role', '2']], ['1', '2']);
+            $saveThrows = $thrown;
+            $start = $state();
+            $is("the save throws, and nothing goes: refused, and the log says \"$text\"", 0 === $enter('kim') && $start === $state() && $refused($text));
+        }
+        $saveThrows = null;
 
         // Each read and each save under the lock fails in turn.
         foreach (['failAfter' => 8, 'saveFails' => 2] as $what => $least) {

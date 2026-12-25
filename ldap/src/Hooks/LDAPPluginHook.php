@@ -588,7 +588,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
      *
      * @return \FOG\Items\User|null the saved account, or null when the group
      *                              mappings or the fallback role cannot be
-     *                              read
+     *                              read, or the account cannot be stored
      */
     private static function _syncAccount($tmpUser, array $answers)
     {
@@ -672,20 +672,24 @@ class LDAPPluginHook extends \FOG\Base\Hook
         }
         $tmpUser
             ->set('display', $display)
-            ->set('api', $api)
-            ->set('authsource', self::AUTH_SOURCE);
+            ->set('api', $api);
+        // Core checks for a local administrator when somebody sets this, also
+        // to the same value.
+        if (self::AUTH_SOURCE !== $tmpUser->get('authsource')) {
+            $tmpUser->set('authsource', self::AUTH_SOURCE);
+        }
         $prior = self::_priorGrants((int)$tmpUser->get('id'));
         $given = ['roles' => array_map('strval', $roleIds), 'usergroups' => array_map('strval', $groupIds)];
         try {
             if (array_filter(self::_toTake($prior, self::_held($tmpUser), $given))) {
                 return self::_syncLess($tmpUser, $given);
             }
+            self::_syncTargets($tmpUser, $roleIds, $groupIds, $prior);
+            $tmpUser->save();
         } catch (\Exception $e) {
             self::_logRefusal($e instanceof \PDOException ? 'database error' : $e->getMessage());
             return null;
         }
-        self::_syncTargets($tmpUser, $roleIds, $groupIds, $prior);
-        $tmpUser->save();
         self::_recordGrants($tmpUser, $roleIds, $groupIds, $prior);
         return $tmpUser;
     }
@@ -705,9 +709,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $userId = (int)$tmpUser->get('id');
         $user = null;
         $kept = [];
-        LDAPDatabase::holdAdminLock();
-        LDAPDatabase::inTransaction(static function () use ($userId, $tmpUser, $given, &$user, &$kept) {
-            $user = self::_lockedAccount($userId);
+        LDAPDatabase::underAdminLock(static function () use ($userId, $tmpUser, $given, &$user, &$kept) {
+            self::_lockAccount($userId);
+            $user = self::_byId($userId);
             $prior = self::_priorGrants($userId);
             if (null === $prior) {
                 throw new \Exception('database error');
@@ -720,7 +724,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 // no administrator is left then. So what is new comes first.
                 $user->set($kind, $all[$kind]);
             }
-            foreach (['display', 'api', 'authsource'] as $key) {
+            // The lock read the source of the account, and it is LDAP.
+            foreach (['display', 'api'] as $key) {
                 $user->set($key, $tmpUser->get($key));
             }
             if (!$user->save()) {
@@ -1920,14 +1925,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if ($userId > 0) {
             // Another sign-in to this account waits here, and then reads the
             // links that this one stored.
-            $locked = LDAPDatabase::readRows(
-                'SELECT `uId` FROM `users` WHERE `uId` = :id '
-                . 'AND `uAuthSource` = :source FOR UPDATE',
-                ['id' => $userId, 'source' => self::AUTH_SOURCE]
-            );
-            if (!$locked) {
-                throw new \Exception('the account changed during this sign-in');
-            }
+            self::_lockAccount($userId);
         }
         $links = LDAPIdentity::related($userId, $ids);
         if ($userId < 1 && array_filter(array_column($links, 'user'))) {
@@ -2327,29 +2325,52 @@ class LDAPPluginHook extends \FOG\Base\Hook
         foreach ($take as $kind => $ids) {
             foreach ($ids as $id) {
                 $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
-                if (self::_adminRemains([
-                    'userRoles' => [$userId => $without['roles']],
-                    'userGroups' => [$userId => $without['usergroups']]
-                ])) {
-                    $left = $without;
-                    $gone[$kind][] = (int)$id;
-                } else {
+                if (self::_losesAdmin($userId, $left, $without)) {
                     $keep[$kind][] = $id;
                     $kept[] = ('roles' === $kind ? 'role ' : 'user group ') . $id;
+                } else {
+                    $left = $without;
+                    $gone[$kind][] = (int)$id;
                 }
             }
         }
         return [$gone, $keep, $kept];
     }
     /**
-     * Reads an account again and locks its row, inside a transaction.
+     * Whether FOG has an administrator before a change of one account and none
+     * after it, or none who can use the web interface.
+     *
+     * @param int   $userId the account
+     * @param array $before what it has: roles and usergroups
+     * @param array $after  what it would have, likewise
+     *
+     * @return bool
+     */
+    private static function _losesAdmin($userId, array $before, array $after)
+    {
+        foreach ([[], ['interactiveOnly' => true]] as $test) {
+            $exists = [];
+            foreach ([$before, $after] as $has) {
+                $exists[] = \FOG\Auth\Authorization::adminExistsGiven($test + [
+                    'userRoles' => [$userId => $has['roles']],
+                    'userGroups' => [$userId => $has['usergroups']]
+                ]);
+            }
+            if ([true, false] === $exists) {
+                return true;
+            }
+        }
+        return false;
+    }
+    /**
+     * Locks the row of an account, inside a transaction.
      *
      * @param int $userId the account
      *
      * @throws \Exception when LDAP does not own it any more
-     * @return \FOG\Items\User
+     * @return void
      */
-    private static function _lockedAccount($userId)
+    private static function _lockAccount($userId)
     {
         $locked = LDAPDatabase::readRows(
             'SELECT `uId` FROM `users` WHERE `uId` = :id '
@@ -2359,7 +2380,6 @@ class LDAPPluginHook extends \FOG\Base\Hook
         if (!$locked) {
             throw new \Exception('the account changed during this sign-in');
         }
-        return self::_byId($userId);
     }
     /**
      * The roles and user groups that an account has.
@@ -2403,13 +2423,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
     private static function _takeRights($userId)
     {
         $done = [];
-        LDAPDatabase::holdAdminLock();
-        LDAPDatabase::inTransaction(static function () use ($userId, &$done) {
-            $user = self::_lockedAccount($userId);
+        LDAPDatabase::underAdminLock(static function () use ($userId, &$done) {
+            self::_lockAccount($userId);
+            $user = self::_byId($userId);
             $prior = self::_priorGrants($userId);
             $held = self::_held($user);
             $take = self::_toTake($prior, $held, ['roles' => [], 'usergroups' => []]);
-            list($done, $keep, $done['kept']) = self::_whatGoes($userId, $held, $take);
+            list($done, $keep, $kept) = self::_whatGoes($userId, $held, $take);
+            $done['kept'] = $kept;
             $credentials = self::_credentials($userId);
             $stop = self::_adminRemains(['excludeUsers' => [$userId]]);
             if (!$stop && ($user->get('api') || array_filter($credentials))) {

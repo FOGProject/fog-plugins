@@ -236,6 +236,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
             $logout = self::_logoutMaterial($provider, $config, $token);
             $user = self::_resolveUser($provider, $claims);
             self::_signIn($provider, $claims, $user, $logout);
+        } catch (\PDOException $e) {
+            // Its text has the query, and the person sees the text.
+            self::_fail(_('The database could not be read'));
         } catch (\Exception $e) {
             self::_fail($e->getMessage());
         }
@@ -1112,47 +1115,40 @@ class OIDCFlow extends \FOG\Base\FOGBase
     {
         $user = null;
         $kept = [];
-        OIDCDatabase::holdAdminLock();
-        try {
-            OIDCDatabase::inTransaction(static function () use ($userId, $given, &$user, &$kept) {
-                $unread = new \Exception(_('The database could not be read'));
-                $rows = OIDCDatabase::readRows(
-                    'SELECT `uId` FROM `users` WHERE `uId` = :id FOR UPDATE',
-                    ['id' => $userId]
-                );
-                if (!$rows) {
-                    throw new \Exception(_('The FOG account for this identity no longer exists'));
-                }
-                $user = new \FOG\Items\User($userId);
-                $prior = self::_priorGrants($userId);
-                if (!$user->isValid() || null === $prior) {
-                    throw $unread;
-                }
-                $held = self::_held($user);
-                $all = [];
-                foreach ($given as $kind => $ids) {
-                    $all[$kind] = array_values(array_unique(array_merge($held[$kind], $ids)));
-                    // Core deletes before it inserts, and refuses the delete
-                    // when no administrator is left then. So what is new
-                    // comes first.
-                    $user->set($kind, $all[$kind]);
-                }
-                if (!$user->save()) {
-                    throw $unread;
-                }
-                list($keep, $kept) = self::_whatStays($userId, $all, self::_toTake($prior, $held, $given));
-                $roleIds = array_merge($given['roles'], $keep['roles']);
-                $groupIds = array_merge($given['usergroups'], $keep['usergroups']);
-                self::_syncTargets($user, $roleIds, $groupIds, $prior);
-                if (!$user->save()) {
-                    throw $unread;
-                }
-                self::_recordGrants($user, $roleIds, $groupIds, $prior);
-            });
-        } catch (\PDOException $e) {
-            // Its text has the query, and the person sees the text.
-            throw new \Exception(_('The database could not be read'));
-        }
+        OIDCDatabase::underAdminLock(static function () use ($userId, $given, &$user, &$kept) {
+            $unread = new \Exception(_('The database could not be read'));
+            $rows = OIDCDatabase::readRows(
+                'SELECT `uId` FROM `users` WHERE `uId` = :id FOR UPDATE',
+                ['id' => $userId]
+            );
+            if (!$rows) {
+                throw new \Exception(_('The FOG account for this identity no longer exists'));
+            }
+            $user = new \FOG\Items\User($userId);
+            $prior = self::_priorGrants($userId);
+            if (!$user->isValid() || null === $prior) {
+                throw $unread;
+            }
+            $held = self::_held($user);
+            $all = [];
+            foreach ($given as $kind => $ids) {
+                $all[$kind] = array_values(array_unique(array_merge($held[$kind], $ids)));
+                // Core deletes before it inserts, and refuses the delete when
+                // no administrator is left then. So what is new comes first.
+                $user->set($kind, $all[$kind]);
+            }
+            if (!$user->save()) {
+                throw $unread;
+            }
+            list($keep, $kept) = self::_whatStays($userId, $all, self::_toTake($prior, $held, $given));
+            $roleIds = array_merge($given['roles'], $keep['roles']);
+            $groupIds = array_merge($given['usergroups'], $keep['usergroups']);
+            self::_syncTargets($user, $roleIds, $groupIds, $prior);
+            if (!$user->save()) {
+                throw $unread;
+            }
+            self::_recordGrants($user, $roleIds, $groupIds, $prior);
+        });
         if ($kept) {
             error_log(
                 'FOG OIDC: FOG account ' . $userId . ' keeps ' . implode(', ', $kept)
@@ -1196,21 +1192,41 @@ class OIDCFlow extends \FOG\Base\FOGBase
         foreach ($take as $kind => $ids) {
             foreach ($ids as $id) {
                 $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
-                $changes = [
-                    'userRoles' => [$userId => $without['roles']],
-                    'userGroups' => [$userId => $without['usergroups']]
-                ];
-                if (\FOG\Auth\Authorization::adminExistsGiven($changes)
-                    && \FOG\Auth\Authorization::adminExistsGiven(['interactiveOnly' => true] + $changes)
-                ) {
-                    $left = $without;
-                } else {
+                if (self::_losesAdmin($userId, $left, $without)) {
                     $keep[$kind][] = $id;
                     $kept[] = ('roles' === $kind ? 'role ' : 'user group ') . $id;
+                } else {
+                    $left = $without;
                 }
             }
         }
         return [$keep, $kept];
+    }
+    /**
+     * Whether FOG has an administrator before a change of one account and none
+     * after it, or none who can use the web interface.
+     *
+     * @param int   $userId the account
+     * @param array $before what it has: roles and usergroups
+     * @param array $after  what it would have, likewise
+     *
+     * @return bool
+     */
+    private static function _losesAdmin($userId, array $before, array $after)
+    {
+        foreach ([[], ['interactiveOnly' => true]] as $test) {
+            $exists = [];
+            foreach ([$before, $after] as $has) {
+                $exists[] = \FOG\Auth\Authorization::adminExistsGiven($test + [
+                    'userRoles' => [$userId => $has['roles']],
+                    'userGroups' => [$userId => $has['usergroups']]
+                ]);
+            }
+            if ([true, false] === $exists) {
+                return true;
+            }
+        }
+        return false;
     }
     /**
      * The roles and user groups that an account has.

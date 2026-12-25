@@ -552,7 +552,7 @@ if (null === $sync) {
         || false === strpos($flat, "array_merge(\$prior['usergroups']??[],")
     ) {
         fail(
-            'OIDCFlow::_syncTargets() no longer reads the recorded grants;'
+            'the sign-in no longer takes the managed set from the recorded grants;'
             . ' deriving the managed set from the mapping tables means'
             . ' deleting a mapping never revokes what it granted'
         );

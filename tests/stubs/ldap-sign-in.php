@@ -216,6 +216,11 @@ namespace FOG\Auth {
         const ADMIN_GUARD_LOCK = "CONCAT('fog_admin_guard_', MD5(DATABASE()))";
         public static function adminExistsGiven(array $changes)
         {
+            // $GLOBALS['adminUnread'] is the test that cannot be read: 'any'
+            // or 'interactiveOnly'. In a transaction core throws then.
+            if ((empty($changes['interactiveOnly']) ? 'any' : 'interactiveOnly') === ($GLOBALS['adminUnread'] ?? '')) {
+                throw new \PDOException('gone away');
+            }
             // With $GLOBALS['adminBy'] it is each account that works and has
             // one of these roles or user groups in the users table.
             if (isset($GLOBALS['adminBy'])) {
@@ -241,10 +246,14 @@ namespace FOG\Auth {
             }
             return [] !== $admins;
         }
-        /** $GLOBALS['onLock'] is what another request did before the lock. */
+        /**
+         * $GLOBALS['onLock'] is what another request did before the lock.
+         * $GLOBALS['lockLog'] gets each lock, unlock and end of a transaction.
+         */
         public static function lockAdminGuard()
         {
             isset($GLOBALS['onLock']) && $GLOBALS['onLock']();
+            $GLOBALS['lockLog'][] = 'lock';
         }
         public static function can($permission)
         {
@@ -252,6 +261,7 @@ namespace FOG\Auth {
         }
         public static function unlockAdminGuard()
         {
+            $GLOBALS['lockLog'][] = 'unlock';
         }
         /** With $GLOBALS['notFull'] the caller does not hold full access. */
         public static function assertPermission($permission, $refusal)
@@ -526,6 +536,8 @@ namespace {
             'usergroups' => 'SELECT `ugmGroupID` FROM `userGroupMembers`'
         ];
         private $_read = [];
+        /** Core marks a field that somebody set, also to the same value. */
+        private $_dirty = [];
         public function get($key)
         {
             // Core gives an empty list for a failed read.
@@ -539,7 +551,7 @@ namespace {
         }
         public function set($key, $value)
         {
-            $this->_read[$key] = true;
+            $this->_read[$key] = $this->_dirty[$key] = true;
             $this->data[$key] = $value;
             return $this;
         }
@@ -578,6 +590,21 @@ namespace {
             if (isset($GLOBALS['saveFails']) && 0 === --$GLOBALS['saveFails']) {
                 return false;
             }
+            // $GLOBALS['saveThrows'] is what each save throws.
+            if (isset($GLOBALS['saveThrows'])) {
+                throw $GLOBALS['saveThrows'];
+            }
+            // Core refuses a sign-in source when there are local
+            // administrators and each of them is disabled.
+            if (isset($GLOBALS['adminBy'], $this->_dirty['authsource']) && $this->isValid() && '' !== $this->data['authsource']) {
+                $local = array_filter(self::$rows, static function ($row) {
+                    return '' === $row['authsource'] && array_intersect($GLOBALS['adminBy']['roles'], $row['roles']);
+                });
+                if ($local && count($local) === count(array_filter(array_column($local, 'disabled')))) {
+                    throw new \Exception('core: no local administrator would remain');
+                }
+            }
+            $this->_dirty = [];
             if (!$this->isValid()) {
                 $this->data['id'] = self::insert($this->data, $this->plain);
             }
@@ -714,6 +741,9 @@ namespace {
             $this->error = false;
             $this->errorCode = 0;
             $this->_rows = [];
+            if (in_array($sql, ['COMMIT', 'ROLLBACK'], true)) {
+                $GLOBALS['lockLog'][] = $sql;
+            }
             if (!empty($GLOBALS['broken'])) {
                 return $this->_fail('gone away', 2006);
             }
