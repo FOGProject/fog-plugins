@@ -427,11 +427,11 @@ namespace FOG\Base {
          */
         public static $classes = [];
         /**
-         * The scheme of the current boot, as core's FOGBase holds it.
+         * The database handle. Null unless a test sets a fake.
          *
-         * @var string
+         * @var object|null
          */
-        public static $httpproto = 'http';
+        public static $DB;
         /**
          * Initialize.
          */
@@ -493,12 +493,12 @@ namespace FOG\Base {
      *
      * Hook::getClass() above answers a name from that registry, and for a
      * long time that was the only way a plugin reached a collaborator -- so a
-     * test could write `Hook::$classes['LocationAssociationManager'] =
-     * $manager` and then assert on $manager->batches, because the plugin was
-     * handed that very object.
+     * test could write `Hook::$classes['DirectoryGroupsManager'] =
+     * $manager` and then read what the plugin did to $manager, because the
+     * plugin was handed that very object.
      *
-     * Plugins now write `new \FOG\Plugins\Location\Managers\
-     * LocationAssociationManager()` (fogproject ADR 0043), which PHP resolves
+     * Plugins now write `new \FOG\Plugins\DirectoryGroups\Managers\
+     * DirectoryGroupsManager()` (fogproject ADR 0043), which PHP resolves
      * for real and which cannot hand back somebody else's instance. So the
      * autoloader at the foot of this file materialises the missing class as a
      * subclass of THIS, whose every method forwards into the registered
@@ -759,21 +759,6 @@ namespace FOG\Util {
      */
     class SharedHostValues
     {
-        /**
-         * What forHostRows() returns, keyed by friendly key.
-         *
-         * @var array
-         */
-        public static $rows = [];
-        /**
-         * Returns the fixture.
-         *
-         * @return array
-         */
-        public static function forHostRows(...$args)
-        {
-            return self::$rows;
-        }
         /**
          * Renders the info as text a test can assert on.
          *

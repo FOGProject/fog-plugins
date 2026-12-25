@@ -110,8 +110,8 @@ foreach ($scripts as $script) {
 
 // Every plugin that has a list has a list script. A glob that stops matching
 // must not pass.
-if ($compared < 17) {
-    $failures[] = "compared $compared list scripts, expected at least 17";
+if ($compared < 15) {
+    $failures[] = "compared $compared list scripts, expected at least 15";
 }
 
 // Fields the plugin's own hook, or core's sensitive-field tier, drops.
@@ -153,8 +153,8 @@ foreach (glob($root . '/*/js/fog.*.export.js') as $script) {
             . ', but the export has ' . implode(',', $want);
     }
 }
-if ($exports < 11) {
-    $failures[] = "compared $exports export scripts, expected at least 11";
+if ($exports < 9) {
+    $failures[] = "compared $exports export scripts, expected at least 9";
 }
 
 if ($failures) {

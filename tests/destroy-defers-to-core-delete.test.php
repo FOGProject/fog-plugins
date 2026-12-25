@@ -3,8 +3,8 @@
  * A plugin's destroy() leaves its cleanup to core when core has one delete
  * path, and keeps it when core does not (fogproject#3158).
  *
- * Six plugin classes override destroy() to delete their link rows before
- * the row itself: LDAP, LDAPGroup, OU, Location, WindowsKey and OIDCGroup.
+ * Four plugin classes override destroy() to delete their link rows before
+ * the row itself: LDAP, LDAPGroup, WindowsKey and OIDCGroup.
  *
  * THE RISK.
  *  - On a core with Recently Deleted (fogproject#3158, unit 6), core's
@@ -37,12 +37,10 @@
 
 $root = dirname(__DIR__);
 
-// The six classes, the class name core is asked about, and the plugin file.
+// The four classes, the class name core is asked about, and the plugin file.
 $cases = [
     'LDAP' => ['ldap', 'ldap/src/Items/LDAP.php', '\\FOG\\Plugins\\LDAP\\Items\\LDAP'],
     'LDAPGroup' => ['ldapgroup', 'ldap/src/Items/LDAPGroup.php', '\\FOG\\Plugins\\LDAP\\Items\\LDAPGroup'],
-    'OU' => ['ou', 'ou/src/Items/OU.php', '\\FOG\\Plugins\\OU\\Items\\OU'],
-    'Location' => ['location', 'location/src/Items/Location.php', '\\FOG\\Plugins\\Location\\Items\\Location'],
     'WindowsKey' => [
         'windowskey', 'windowskey/src/Items/WindowsKey.php', '\\FOG\\Plugins\\WindowsKey\\Items\\WindowsKey'
     ],
@@ -95,11 +93,11 @@ if (false !== getenv('DEFER_CORE')) {
         $out[$name] = DeferLog::$calls;
     }
     DeferLog::$calls = [];
-    (new $cases['OU'][2](6))->destroy('name');
-    $out['OU by name'] = DeferLog::$calls;
+    (new $cases['WindowsKey'][2](6))->destroy('name');
+    $out['WindowsKey by name'] = DeferLog::$calls;
     DeferLog::$calls = [];
-    (new $cases['OU'][2](7))->destroy('ouID');
-    $out['OU by id column'] = DeferLog::$calls;
+    (new $cases['WindowsKey'][2](7))->destroy('wkID');
+    $out['WindowsKey by id column'] = DeferLog::$calls;
     echo json_encode($out);
     exit(0);
 }
@@ -128,8 +126,6 @@ $cleanup = [
         'deletemass:ldapgroupusergroupassociation', 'core-destroy:71:id', 'core-destroy:5:id'],
     'LDAPGroup' => ['deletemass:ldapgrouproleassociation', 'deletemass:ldapgroupusergroupassociation',
         'core-destroy:5:id'],
-    'OU' => ['deletemass:ouassociation', 'core-destroy:5:id'],
-    'Location' => ['deletemass:locationassociation', 'core-destroy:5:id'],
     'WindowsKey' => ['deletemass:windowskeyassociation', 'core-destroy:5:id'],
     'OIDCGroup' => ['deletemass:oidcgrouproleassociation', 'deletemass:oidcgroupusergroupassociation',
         'core-destroy:5:id']
@@ -168,20 +164,20 @@ foreach ($cleanup as $name => $want) {
 
 // A destroy() by another key is never routed through deletemass().
 foreach (['old' => $old, 'new' => $new, 'unregistered' => $unregistered] as $core => $result) {
-    if (($result['OU by name'] ?? null) !== ['deletemass:ouassociation', 'core-destroy:6:name']) {
-        $fails[] = "$core core: a destroy by name keeps the cleanup: " . json_encode($result['OU by name'] ?? null);
+    if (($result['WindowsKey by name'] ?? null) !== ['deletemass:windowskeyassociation', 'core-destroy:6:name']) {
+        $fails[] = "$core core: a destroy by name keeps the cleanup: " . json_encode($result['WindowsKey by name'] ?? null);
     }
 }
 
 // A destroy by the id column name is a destroy by id, as core sees it.
 $byColumn = [
-    'old' => ['deletemass:ouassociation', 'core-destroy:7:ouID'],
-    'new' => ['ask:ou', 'core-destroy:7:ouID'],
-    'unregistered' => ['ask:ou', 'deletemass:ouassociation', 'core-destroy:7:ouID']
+    'old' => ['deletemass:windowskeyassociation', 'core-destroy:7:wkID'],
+    'new' => ['ask:windowskey', 'core-destroy:7:wkID'],
+    'unregistered' => ['ask:windowskey', 'deletemass:windowskeyassociation', 'core-destroy:7:wkID']
 ];
 foreach (['old' => $old, 'new' => $new, 'unregistered' => $unregistered] as $core => $result) {
-    if (($result['OU by id column'] ?? null) !== $byColumn[$core]) {
-        $fails[] = "$core core: a destroy by the id column: " . json_encode($result['OU by id column'] ?? null);
+    if (($result['WindowsKey by id column'] ?? null) !== $byColumn[$core]) {
+        $fails[] = "$core core: a destroy by the id column: " . json_encode($result['WindowsKey by id column'] ?? null);
     }
 }
 

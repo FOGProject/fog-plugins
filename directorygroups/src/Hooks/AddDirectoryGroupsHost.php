@@ -286,7 +286,7 @@ class AddDirectoryGroupsHost extends \FOG\Base\Hook
     /**
      * Contributes the ou to the host list's Mass Edit form.
      *
-     * ADR 0038 decision 13. This replaces AddOUGroup, whose only job was
+     * ADR 0038 decision 13. This replaces a group hook whose only job was
      * to set one ou across a group's members. That hook was a copy, not a
      * grant: it read the membership at the instant the button was pressed and
      * wrote a row per member, so a host added to the group afterward got
@@ -393,7 +393,7 @@ class AddDirectoryGroupsHost extends \FOG\Base\Hook
      * The action arrives already reduced to leave/set/clear, so there is no
      * sentinel to parse and no way for an empty control to be mistaken for
      * "clear it" -- which is the failure the three-state model exists to stop
-     * and the one AddOUGroup could not avoid.
+     * and the one the old group hook could not avoid.
      *
      * @param mixed $arguments The arguments to change.
      *
