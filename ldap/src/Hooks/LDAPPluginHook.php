@@ -674,10 +674,93 @@ class LDAPPluginHook extends \FOG\Base\Hook
             ->set('display', $display)
             ->set('api', $api)
             ->set('authsource', self::AUTH_SOURCE);
-        $prior = self::_syncTargets($tmpUser, $roleIds, $groupIds);
+        $prior = self::_priorGrants((int)$tmpUser->get('id'));
+        $given = ['roles' => array_map('strval', $roleIds), 'usergroups' => array_map('strval', $groupIds)];
+        $held = ['roles' => (array)$tmpUser->get('roles'), 'usergroups' => (array)$tmpUser->get('usergroups')];
+        if (array_filter(self::_toTake($prior, $held, $given))) {
+            try {
+                return self::_syncLess($tmpUser, $given);
+            } catch (\Exception $e) {
+                self::_logRefusal($e instanceof \PDOException ? 'database error' : $e->getMessage());
+                return null;
+            }
+        }
+        self::_syncTargets($tmpUser, $roleIds, $groupIds, $prior);
         $tmpUser->save();
         self::_recordGrants($tmpUser, $roleIds, $groupIds, $prior);
         return $tmpUser;
+    }
+    /**
+     * Stores a sign-in that takes something away, but never the last
+     * administrator.
+     *
+     * @param \FOG\Items\User $tmpUser the account, with the fields to store
+     * @param array           $given   what the directory gives now: roles and
+     *                                 usergroups
+     *
+     * @throws \Exception when nothing was changed
+     * @return \FOG\Items\User the saved account
+     */
+    private static function _syncLess($tmpUser, array $given)
+    {
+        $userId = (int)$tmpUser->get('id');
+        $user = null;
+        $kept = [];
+        LDAPDatabase::holdAdminLock();
+        LDAPDatabase::inTransaction(static function () use ($userId, $tmpUser, $given, &$user, &$kept) {
+            $user = self::_lockedAccount($userId);
+            $prior = self::_priorGrants($userId);
+            if (null === $prior) {
+                throw new \Exception('database error');
+            }
+            $held = self::_held($user);
+            $all = [];
+            foreach ($given as $kind => $ids) {
+                $all[$kind] = array_values(array_unique(array_merge($held[$kind], $ids)));
+                // Core deletes before it inserts, and refuses the delete when
+                // no administrator is left then. So what is new comes first.
+                $user->set($kind, $all[$kind]);
+            }
+            foreach (['display', 'api', 'authsource'] as $key) {
+                $user->set($key, $tmpUser->get($key));
+            }
+            if (!$user->save()) {
+                throw new \Exception('database error');
+            }
+            list(, $keep, $kept) = self::_whatGoes($userId, $all, self::_toTake($prior, $held, $given));
+            $roleIds = array_merge($given['roles'], $keep['roles']);
+            $groupIds = array_merge($given['usergroups'], $keep['usergroups']);
+            self::_syncTargets($user, $roleIds, $groupIds, $prior);
+            if (!$user->save()) {
+                throw new \Exception('database error');
+            }
+            self::_recordGrants($user, $roleIds, $groupIds, $prior);
+        });
+        if ($kept) {
+            error_log(
+                'FOG LDAP: FOG account ' . $userId . ' keeps ' . implode(', ', $kept)
+                . ', because no other administrator is left'
+            );
+        }
+        return $user;
+    }
+    /**
+     * What LDAP gave, the account still has, and the directory does not give
+     * now.
+     *
+     * @param array|null $prior the result of _priorGrants()
+     * @param array      $held  what the account has: roles and usergroups
+     * @param array      $given what the directory gives, likewise
+     *
+     * @return array likewise
+     */
+    private static function _toTake($prior, array $held, array $given)
+    {
+        $take = [];
+        foreach ($given as $kind => $ids) {
+            $take[$kind] = array_diff(array_intersect($prior[$kind] ?? [], $held[$kind]), $ids);
+        }
+        return $take;
     }
     /**
      * Asks servers about a person.
@@ -2229,6 +2312,85 @@ class LDAPPluginHook extends \FOG\Base\Hook
             && \FOG\Auth\Authorization::adminExistsGiven(['interactiveOnly' => true] + $changes);
     }
     /**
+     * Which roles and user groups an account can lose, so that FOG still has
+     * an administrator.
+     *
+     * @param int   $userId the account
+     * @param array $left   what the account has: roles and usergroups
+     * @param array $take   what it would lose, likewise
+     *
+     * @return array what goes and what stays, likewise; and what stays, as text
+     */
+    private static function _whatGoes($userId, array $left, array $take)
+    {
+        $gone = $keep = ['roles' => [], 'usergroups' => []];
+        $kept = [];
+        foreach ($take as $kind => $ids) {
+            foreach ($ids as $id) {
+                $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
+                if (self::_adminRemains([
+                    'userRoles' => [$userId => $without['roles']],
+                    'userGroups' => [$userId => $without['usergroups']]
+                ])) {
+                    $left = $without;
+                    $gone[$kind][] = (int)$id;
+                } else {
+                    $keep[$kind][] = $id;
+                    $kept[] = ('roles' === $kind ? 'role ' : 'user group ') . $id;
+                }
+            }
+        }
+        return [$gone, $keep, $kept];
+    }
+    /**
+     * Reads an account again and locks its row, inside a transaction.
+     *
+     * @param int $userId the account
+     *
+     * @throws \Exception when LDAP does not own it any more
+     * @return \FOG\Items\User
+     */
+    private static function _lockedAccount($userId)
+    {
+        $locked = LDAPDatabase::readRows(
+            'SELECT `uId` FROM `users` WHERE `uId` = :id '
+            . 'AND `uAuthSource` = :source FOR UPDATE',
+            ['id' => $userId, 'source' => self::AUTH_SOURCE]
+        );
+        if (!$locked) {
+            throw new \Exception('the account changed during this sign-in');
+        }
+        return self::_byId($userId);
+    }
+    /**
+     * The roles and user groups that an account has.
+     *
+     * Core gives an empty list for a failed read too, so FOG first asks which
+     * rows there are.
+     *
+     * @param \FOG\Items\User $user the account
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array roles and usergroups
+     */
+    private static function _held($user)
+    {
+        $held = [];
+        foreach (
+            [
+                'roles' => 'SELECT `ruaRoleID` AS `id` FROM `roleUserAssoc` WHERE `ruaUserID` = :user',
+                'usergroups' => 'SELECT `ugmGroupID` AS `id` FROM `userGroupMembers` WHERE `ugmUserID` = :user'
+            ] as $kind => $sql
+        ) {
+            $rows = LDAPDatabase::readRows($sql, ['user' => (int)$user->get('id')]);
+            $held[$kind] = array_map('strval', (array)$user->get($kind));
+            if (array_diff(array_column($rows, 'id'), $held[$kind])) {
+                throw new \Exception('database error');
+            }
+        }
+        return $held;
+    }
+    /**
      * Takes the rights that LDAP gave, but never the last administrator.
      *
      * The tokens are disabled and not deleted, as an administrator does it.
@@ -2244,37 +2406,11 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $done = [];
         LDAPDatabase::holdAdminLock();
         LDAPDatabase::inTransaction(static function () use ($userId, &$done) {
-            $locked = LDAPDatabase::readRows(
-                'SELECT `uId` FROM `users` WHERE `uId` = :id '
-                . 'AND `uAuthSource` = :source FOR UPDATE',
-                ['id' => $userId, 'source' => self::AUTH_SOURCE]
-            );
-            if (!$locked) {
-                throw new \Exception('the account changed during this sign-in');
-            }
-            $user = self::_byId($userId);
+            $user = self::_lockedAccount($userId);
             $prior = self::_priorGrants($userId);
-            $left = $keep = $done = [];
-            foreach (['roles', 'usergroups'] as $kind) {
-                $left[$kind] = array_map('strval', (array)$user->get($kind));
-                $keep[$kind] = $done[$kind] = [];
-            }
-            $done['kept'] = [];
-            foreach (['roles', 'usergroups'] as $kind) {
-                foreach (array_intersect($prior[$kind] ?? [], $left[$kind]) as $id) {
-                    $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
-                    if (self::_adminRemains([
-                        'userRoles' => [$userId => $without['roles']],
-                        'userGroups' => [$userId => $without['usergroups']]
-                    ])) {
-                        $left = $without;
-                        $done[$kind][] = (int)$id;
-                    } else {
-                        $keep[$kind][] = $id;
-                        $done['kept'][] = ('roles' === $kind ? 'role ' : 'user group ') . $id;
-                    }
-                }
-            }
+            $held = self::_held($user);
+            $take = self::_toTake($prior, $held, ['roles' => [], 'usergroups' => []]);
+            list($done, $keep, $done['kept']) = self::_whatGoes($userId, $held, $take);
             $credentials = self::_credentials($userId);
             $stop = self::_adminRemains(['excludeUsers' => [$userId]]);
             if (!$stop && ($user->get('api') || array_filter($credentials))) {
@@ -2282,10 +2418,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
             }
             $done['api'] = $stop && (bool)$user->get('api');
             // When the records could not be read, the roles and the user groups
-            // stay until the next sign-in. A second read could take them all.
-            if (null !== $prior) {
-                self::_syncTargets($user, $keep['roles'], $keep['usergroups'], $prior);
-            }
+            // stay until the next sign-in.
+            self::_syncTargets($user, $keep['roles'], $keep['usergroups'], $prior);
             if ($done['api']) {
                 // This also stops the token on the account itself.
                 $user->set('api', '0');
@@ -2602,15 +2736,13 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * @param User  $userObj  the user being authenticated
      * @param array $roleIds  the role ids this login earns
      * @param array $groupIds the user group ids this login earns
-     * @param array|null $prior the result of _priorGrants(), when the caller
-     *                          has it
+     * @param array|null $prior the result of _priorGrants(). With null this
+     *                          login takes nothing away
      *
-     * @return array|null the result of _priorGrants(), for _recordGrants().
-     *                    With null this login took nothing away
+     * @return void
      */
-    private static function _syncTargets($userObj, array $roleIds, array $groupIds, ?array $prior = null)
+    private static function _syncTargets($userObj, array $roleIds, array $groupIds, $prior)
     {
-        $prior = $prior ?? self::_priorGrants((int)$userObj->get('id'));
         $managedRoles = array_merge(
             $prior['roles'] ?? [],
             array_map('strval', $roleIds)
@@ -2629,7 +2761,6 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $groups = array_diff($current, $managedGroups);
         $groups = array_merge($groups, array_map('strval', $groupIds));
         $userObj->set('usergroups', array_values(array_unique($groups)));
-        return $prior;
     }
     /**
      * Maps this plugin's legacy uType sentinels back onto core's 0/1.

@@ -539,7 +539,18 @@ if (null === $sync) {
     fail('OIDCFlow::_syncTargets() is missing');
 } else {
     $flat = preg_replace('#\s+#', '', $sync);
-    if (false === strpos($flat, '_priorGrants(')) {
+    // The callers read the record and hand it over.
+    $reads = true;
+    foreach (['_applyGrants', '_applyLess'] as $caller) {
+        $reads = $reads && preg_match(
+            '#\$prior=self::_priorGrants\(.*self::_syncTargets\([^;]*,\$prior\);#',
+            preg_replace('#\s+#', '', (string)methodBody($flowSrc, $caller))
+        );
+    }
+    if (!$reads
+        || false === strpos($flat, "array_merge(\$prior['roles']??[],")
+        || false === strpos($flat, "array_merge(\$prior['usergroups']??[],")
+    ) {
         fail(
             'OIDCFlow::_syncTargets() no longer reads the recorded grants;'
             . ' deriving the managed set from the mapping tables means'

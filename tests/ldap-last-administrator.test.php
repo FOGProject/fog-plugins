@@ -1,0 +1,198 @@
+<?php
+/**
+ * A sign-in does not take the rights of the last administrator.
+ *
+ * A person leaves the group that gives the administrator role, and stays in
+ * another mapped group. The sign-in took the role away without a look at who
+ * else could administer FOG (fogproject#3706).
+ *
+ * Runs the real LDAPPluginHook on the stand-ins of tests/stubs/ldap-sign-in.php,
+ * on the current core and on FOG 1.6.
+ *
+ * Usage: php tests/ldap-last-administrator.test.php
+ * Exit status 0 = pass, 1 = fail.
+ */
+
+namespace {
+    require __DIR__ . '/stubs/ldap-sign-in.php';
+
+    use FOG\Plugins\LDAP\Hooks\LDAPPluginHook;
+
+    $fails = 0;
+    $n = 0;
+    $check = static function ($label, $ok) use (&$fails, &$n) {
+        $n++;
+        if (!$ok) {
+            $fails++;
+            echo "FAIL: $label\n";
+        }
+    };
+
+    // Role 1 and user group 7 make an administrator.
+    $adminBy = ['roles' => ['1'], 'usergroups' => ['7']];
+    $directory = $dc(1, null, ['kim' => $id('1')], [
+        'useGroupMatch' => '1', 'grpSearchDN' => 'dc=x', 'grpNamAttr' => 'cn', 'grpMemberAttr' => 'member', 'nestedGroups' => 'off'
+    ]);
+    $directory['groups'] = ['cn=staff,dc=x' => ['cn' => ['staff'], 'member' => ['uid=kim,dc=x']]];
+    // Kim (3) has role 5 and user group 8 by hand, and the rest from LDAP. Lee
+    // (4) is another account.
+    $given = static function (array $prior, array $roles, array $groups = [], array $lee = []) use ($directory) {
+        $target = static function ($id) {
+            return ['target' => $id];
+        };
+        $GLOBALS['servers'] = [1 => $directory];
+        $GLOBALS['mapped'] = [1 => ['staff']];
+        $GLOBALS['roleRows'] = array_map($target, $roles);
+        $GLOBALS['groupRows'] = array_map($target, $groups);
+        $GLOBALS['before'] = $GLOBALS['groupCodes'] = [];
+        $GLOBALS['failAfter'] = $GLOBALS['saveFails'] = $GLOBALS['unread'] = null;
+        $GLOBALS['asked'] = 0;
+        $GLOBALS['onLock'] = static function () {
+            $GLOBALS['asked']++;
+        };
+        TableDb::$links = TableDb::$pasts = [];
+        TableDb::$grants = [3 => []];
+        $held = ['role' => ['5'], 'usergroup' => ['8']];
+        foreach ($prior as $grant) {
+            TableDb::$grants[3][] = $grant;
+            $held[$grant[0]][] = $grant[1];
+        }
+        $account = ['authsource' => 'ldap', 'password' => 'x', 'display' => '', 'api' => '1', 'roles' => [], 'usergroups' => []];
+        TableUser::$rows = [
+            3 => ['id' => 3, 'name' => 'kim', 'roles' => $held['role'], 'usergroups' => $held['usergroup']] + $account,
+            4 => $lee + ['id' => 4, 'name' => 'lee'] + $account
+        ];
+        newRequest();
+        $lock = new ReflectionProperty(\FOG\Plugins\LDAP\Util\LDAPDatabase::class, '_held');
+        $lock->setAccessible(true);
+        $lock->setValue(null, false);
+    };
+    $holds = static function (array $roles, array $groups) {
+        $has = [TableUser::$rows[3]['roles'], TableUser::$rows[3]['usergroups']];
+        array_walk($has, 'sort');
+        return [$roles, $groups] === $has;
+    };
+    $records = static function () {
+        $rows = TableDb::$grants[3] ?? [];
+        sort($rows);
+        return $rows;
+    };
+    $state = static function () {
+        return [TableUser::$rows, TableDb::$grants];
+    };
+    $keeps = static function ($what) {
+        return ["FOG LDAP: FOG account 3 keeps $what, because no other administrator is left"] === $GLOBALS['errorLog'];
+    };
+    $refused = static function ($why) {
+        return ["FOG LDAP: a directory user was refused: $why"] === $GLOBALS['errorLog'];
+    };
+    $kerberos = static function ($name) {
+        $GLOBALS['errorLog'] = $GLOBALS['serverLog'] = [];
+        $account = LDAPPluginHook::provisionFromDirectory($name, static function ($LDAP) use ($name) {
+            return [
+                'matched' => $LDAP->kerberosLookup($name),
+                'display' => static function () {
+                    return '';
+                },
+                'refusal' => [$LDAP, 'otherNameRefusal'],
+                'lists' => [$LDAP, 'listsController']
+            ];
+        });
+        return $account ? (int)$account->get('id') : 0;
+    };
+
+    foreach (['password' => $signIn, 'Kerberos' => $kerberos] as $how => $enter) {
+        $is = static function ($label, $ok) use ($check, $how) {
+            $check("$how: $label", $ok);
+        };
+        $given([['role', '1'], ['role', '3']], ['2']);
+        $is('the last administrator signs in', 3 === $enter('kim'));
+        $is('keeps the role, loses the other one and gets the new one', $holds(['1', '2', '5'], ['8']));
+        $is('and the role keeps its record', [['role', '1'], ['role', '2']] === $records());
+        $is('the log says it', $keeps('role 1'));
+        $is('the rest of the account is stored', '0' === (string)TableUser::$rows[3]['api']);
+        // Another administrator is there now.
+        TableUser::$rows[4]['roles'] = ['1'];
+        $is('the next sign-in takes it', 3 === $enter('kim') && $holds(['2', '5'], ['8']) && [['role', '2']] === $records() && [] === $errorLog);
+
+        foreach (['disabled', 'apiOnly'] as $flag) {
+            $given([['role', '1']], ['2'], [], ['roles' => ['1'], $flag => '1']);
+            $is("the other administrator is $flag", 3 === $enter('kim') && $holds(['1', '2', '5'], ['8']) && $keeps('role 1'));
+        }
+
+        // The same rights come from somewhere else in this sign-in.
+        $given([['role', '1']], ['2'], ['7']);
+        $is(
+            'a user group gives the same rights: the role goes',
+            3 === $enter('kim') && $holds(['2', '5'], ['7', '8']) && [['role', '2'], ['usergroup', '7']] === $records() && [] === $errorLog
+        );
+        $given([['usergroup', '7']], ['1']);
+        $is(
+            'a role gives the same rights: the user group goes',
+            3 === $enter('kim') && $holds(['1', '5'], ['8']) && [['role', '1']] === $records() && [] === $errorLog
+        );
+
+        $given([['usergroup', '7'], ['usergroup', '9']], ['2']);
+        $is(
+            'an administrator through a user group only',
+            3 === $enter('kim') && $holds(['2', '5'], ['7', '8']) && [['role', '2'], ['usergroup', '7']] === $records() && $keeps('user group 7')
+        );
+        $given([['role', '1'], ['usergroup', '7']], ['2']);
+        $is('one of the two is enough', 3 === $enter('kim') && $holds(['2', '5'], ['7', '8']) && $keeps('user group 7'));
+
+        // Kim and lee sign in at once, and both lose the role.
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $onLock = static function () {
+            TableUser::$rows[4]['roles'] = ['2'];
+        };
+        $is('two at once: the second one keeps the role', 3 === $enter('kim') && $holds(['1', '2', '5'], ['8']) && $keeps('role 1'));
+
+        // What another request did before the lock.
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $onLock = static function () {
+            TableUser::$rows[3]['roles'][] = '6';
+        };
+        $is('a role given by hand meanwhile stays', 3 === $enter('kim') && $holds(['2', '5', '6'], ['8']) && [['role', '2']] === $records());
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $onLock = static function () {
+            TableUser::$rows[3]['authsource'] = '';
+        };
+        $is('the account went back to local meanwhile: refused', 0 === $enter('kim') && $holds(['1', '5'], ['8']) && $refused('the account changed during this sign-in'));
+
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $onLock = static function () {
+            throw new \Exception('busy', 409);
+        };
+        $start = $state();
+        $is('the lock is busy: refused, and nothing changes', 0 === $enter('kim') && $start === $state() && $refused('busy'));
+
+        $given([['role', '2']], ['1', '2']);
+        $is('nothing goes: no lock', 3 === $enter('kim') && 0 === $asked && $holds(['1', '2', '5'], ['8']));
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $is('something goes: the lock', 3 === $enter('kim') && 1 === $asked && $holds(['2', '5'], ['8']));
+
+        // Each read and each save under the lock fails in turn.
+        foreach (['failAfter' => 8, 'saveFails' => 2] as $what => $least) {
+            for ($i = 0; $i < 30; $i++) {
+                $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+                $onLock = static function () use ($what, $i) {
+                    $GLOBALS[$what] = 'saveFails' === $what ? $i + 1 : $i;
+                };
+                $start = $state();
+                $got = $enter('kim');
+                if (3 === $got && $holds(['2', '5'], ['8'])) {
+                    break;
+                }
+                $is("$what $i: refused, and nothing changes", 0 === $got && $start === $state() && 1 === count(preg_grep('/was refused: /', $errorLog)));
+            }
+            $is("$what: each one was tried", $i >= $least && $i < 30);
+        }
+    }
+
+    if (!$old) {
+        exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);
+        $check('the same on FOG 1.6: ' . implode("\n", $out), 0 === $status);
+    }
+    echo $fails ? "$fails of $n checks failed\n" : "ok  $n checks passed\n";
+    exit($fails ? 1 : 0);
+}

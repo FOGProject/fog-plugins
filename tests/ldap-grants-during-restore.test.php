@@ -33,6 +33,8 @@ namespace {
     $given = static function (array $prior, array $gives) use ($directory) {
         $GLOBALS['servers'] = [1 => $directory];
         $GLOBALS['mapped'] = [1 => ['staff']];
+        // Somebody else is an administrator.
+        $GLOBALS['admins'] = [99];
         $GLOBALS['roleRows'] = array_map(static function ($role) {
             return ['target' => $role];
         }, $gives);

@@ -253,7 +253,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      */
     private static function _signIn($provider, array $claims, $user, array $logout)
     {
-        self::_applyGrants($provider, $claims, $user);
+        $user = self::_applyGrants($provider, $claims, $user);
 
         /*
          * An identity already in this session must not decide the new
@@ -1072,8 +1072,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param array $claims   the verified claims
      * @param User  $user     the account being signed in
      *
-     * @throws \Exception when the group mappings cannot be read
-     * @return void
+     * @throws \Exception when the group mappings cannot be read, or nothing
+     *                    can be taken away now
+     * @return User the saved account
      */
     private static function _applyGrants($provider, array $claims, $user)
     {
@@ -1081,14 +1082,164 @@ class OIDCFlow extends \FOG\Base\FOGBase
             (int)$provider->get('id'),
             self::_claimGroups($provider, $claims)
         );
-        $prior = self::_syncTargets($user, $targets['roles'], $targets['usergroups']);
-        $user->save();
-        self::_recordGrants($user, $targets['roles'], $targets['usergroups'], $prior);
+        $prior = self::_priorGrants((int)$user->get('id'));
+        $given = ['roles' => array_map('strval', $targets['roles']), 'usergroups' => array_map('strval', $targets['usergroups'])];
+        $held = ['roles' => (array)$user->get('roles'), 'usergroups' => (array)$user->get('usergroups')];
+        if (array_filter(self::_toTake($prior, $held, $given))) {
+            $user = self::_applyLess((int)$user->get('id'), $given);
+        } else {
+            self::_syncTargets($user, $targets['roles'], $targets['usergroups'], $prior);
+            $user->save();
+            self::_recordGrants($user, $targets['roles'], $targets['usergroups'], $prior);
+        }
         // The permission cache is per-request and was populated before the
         // roles changed. This request goes on to establish the session, so
         // anything it asks about permissions has to see what was just
         // written, not what the user held on the way in.
         \FOG\Auth\Authorization::resetCache();
+        return $user;
+    }
+    /**
+     * Applies grants that take something away, but never the last
+     * administrator.
+     *
+     * @param int   $userId the account
+     * @param array $given  what the provider gives now: roles and usergroups
+     *
+     * @throws \Exception when nothing was changed
+     * @return User the saved account
+     */
+    private static function _applyLess($userId, array $given)
+    {
+        $user = null;
+        $kept = [];
+        OIDCDatabase::holdAdminLock();
+        try {
+            OIDCDatabase::inTransaction(static function () use ($userId, $given, &$user, &$kept) {
+                $unread = new \Exception(_('The database could not be read'));
+                $rows = OIDCDatabase::readRows(
+                    'SELECT `uId` FROM `users` WHERE `uId` = :id FOR UPDATE',
+                    ['id' => $userId]
+                );
+                if (!$rows) {
+                    throw new \Exception(_('The FOG account for this identity no longer exists'));
+                }
+                $user = new \FOG\Items\User($userId);
+                $prior = self::_priorGrants($userId);
+                if (!$user->isValid() || null === $prior) {
+                    throw $unread;
+                }
+                $held = self::_held($user);
+                $all = [];
+                foreach ($given as $kind => $ids) {
+                    $all[$kind] = array_values(array_unique(array_merge($held[$kind], $ids)));
+                    // Core deletes before it inserts, and refuses the delete
+                    // when no administrator is left then. So what is new
+                    // comes first.
+                    $user->set($kind, $all[$kind]);
+                }
+                if (!$user->save()) {
+                    throw $unread;
+                }
+                list($keep, $kept) = self::_whatStays($userId, $all, self::_toTake($prior, $held, $given));
+                $roleIds = array_merge($given['roles'], $keep['roles']);
+                $groupIds = array_merge($given['usergroups'], $keep['usergroups']);
+                self::_syncTargets($user, $roleIds, $groupIds, $prior);
+                if (!$user->save()) {
+                    throw $unread;
+                }
+                self::_recordGrants($user, $roleIds, $groupIds, $prior);
+            });
+        } catch (\PDOException $e) {
+            // Its text has the query, and the person sees the text.
+            throw new \Exception(_('The database could not be read'));
+        }
+        if ($kept) {
+            error_log(
+                'FOG OIDC: FOG account ' . $userId . ' keeps ' . implode(', ', $kept)
+                . ', because no other administrator is left'
+            );
+        }
+        return $user;
+    }
+    /**
+     * What the provider gave, the account still has, and the provider does not
+     * give now.
+     *
+     * @param array|null $prior the result of _priorGrants()
+     * @param array      $held  what the account has: roles and usergroups
+     * @param array      $given what the provider gives, likewise
+     *
+     * @return array likewise
+     */
+    private static function _toTake($prior, array $held, array $given)
+    {
+        $take = [];
+        foreach ($given as $kind => $ids) {
+            $take[$kind] = array_diff(array_intersect($prior[$kind] ?? [], $held[$kind]), $ids);
+        }
+        return $take;
+    }
+    /**
+     * Which roles and user groups an account must keep, so that FOG still has
+     * an administrator, also one who can use the web interface.
+     *
+     * @param int   $userId the account
+     * @param array $left   what the account has: roles and usergroups
+     * @param array $take   what it would lose, likewise
+     *
+     * @return array what stays, likewise; and the same as text
+     */
+    private static function _whatStays($userId, array $left, array $take)
+    {
+        $keep = ['roles' => [], 'usergroups' => []];
+        $kept = [];
+        foreach ($take as $kind => $ids) {
+            foreach ($ids as $id) {
+                $without = [$kind => array_values(array_diff($left[$kind], [$id]))] + $left;
+                $changes = [
+                    'userRoles' => [$userId => $without['roles']],
+                    'userGroups' => [$userId => $without['usergroups']]
+                ];
+                if (\FOG\Auth\Authorization::adminExistsGiven($changes)
+                    && \FOG\Auth\Authorization::adminExistsGiven(['interactiveOnly' => true] + $changes)
+                ) {
+                    $left = $without;
+                } else {
+                    $keep[$kind][] = $id;
+                    $kept[] = ('roles' === $kind ? 'role ' : 'user group ') . $id;
+                }
+            }
+        }
+        return [$keep, $kept];
+    }
+    /**
+     * The roles and user groups that an account has.
+     *
+     * Core gives an empty list for a failed read too, so FOG first asks which
+     * rows there are.
+     *
+     * @param User $user the account
+     *
+     * @throws \Exception when the database cannot answer
+     * @return array roles and usergroups
+     */
+    private static function _held($user)
+    {
+        $held = [];
+        foreach (
+            [
+                'roles' => 'SELECT `ruaRoleID` AS `id` FROM `roleUserAssoc` WHERE `ruaUserID` = :user',
+                'usergroups' => 'SELECT `ugmGroupID` AS `id` FROM `userGroupMembers` WHERE `ugmUserID` = :user'
+            ] as $kind => $sql
+        ) {
+            $rows = OIDCDatabase::readRows($sql, ['user' => (int)$user->get('id')]);
+            $held[$kind] = array_map('strval', (array)$user->get($kind));
+            if (array_diff(array_column($rows, 'id'), $held[$kind])) {
+                throw new \Exception(_('The database could not be read'));
+            }
+        }
+        return $held;
     }
     /**
      * The group values this token carries.
@@ -1367,13 +1518,13 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param User  $user     the user being signed in
      * @param array $roleIds  the role ids this sign-in earns
      * @param array $groupIds the user group ids this sign-in earns
+     * @param array|null $prior the result of _priorGrants(). With null this
+     *                          sign-in takes nothing away
      *
-     * @return array|null the result of _priorGrants(), for _recordGrants().
-     *                    With null this sign-in took nothing away
+     * @return void
      */
-    private static function _syncTargets($user, array $roleIds, array $groupIds)
+    private static function _syncTargets($user, array $roleIds, array $groupIds, $prior)
     {
-        $prior = self::_priorGrants((int)$user->get('id'));
         $managedRoles = array_merge(
             $prior['roles'] ?? [],
             array_map('strval', $roleIds)
@@ -1392,7 +1543,6 @@ class OIDCFlow extends \FOG\Base\FOGBase
         $groups = array_diff($current, $managedGroups);
         $groups = array_merge($groups, array_map('strval', $groupIds));
         $user->set('usergroups', array_values(array_unique($groups)));
-        return $prior;
     }
     /**
      * Fetches and decodes a JSON document from the provider.
