@@ -17,6 +17,7 @@
  *   - the database update and the uninstall drop the table of release 1.6.42;
  *   - a sign-in deletes only the grant records that it used, so a role that
  *     comes back from Recently Deleted meanwhile keeps its record;
+ *   - a sign-in does not take the rights of the last administrator;
  *   - FOG 1.6, which has fewer of the core helpers, behaves the same.
  *
  * Usage: php tests/oidc-one-account-one-owner.test.php
@@ -178,14 +179,31 @@ namespace {
         {
             $this->data = self::$rows[(int)$id] ?? [];
             if ($id && self::isUnread('uId')) {
-                $this->data = ['id' => $id];
+                // The two lists have their own read.
+                $this->data = ['id' => $id] + array_intersect_key($this->data, self::LISTS);
             }
         }
         /** Core swallows a failed read, and gives an account that is not valid. */
         private static function isUnread($column)
         {
-            $part = FOGBase::$DB->unread ?? '';
-            return '' !== $part && 1 === preg_match($part, "SELECT * FROM `users` WHERE `$column`");
+            return FOGBase::$DB && FOGBase::$DB->isUnread("SELECT * FROM `users` WHERE `$column`");
+        }
+        /** The two lists that core reads at the first use: list => query. */
+        const LISTS = [
+            'roles' => 'SELECT `ruaRoleID` FROM `roleUserAssoc`',
+            'usergroups' => 'SELECT `ugmGroupID` FROM `userGroupMembers`'
+        ];
+        private $_read = [];
+        public function get($key)
+        {
+            // Core gives an empty list for a failed read.
+            if (isset(self::LISTS[$key], $this->data['id']) && !isset($this->_read[$key])) {
+                $this->_read[$key] = true;
+                if (FOGBase::$DB && FOGBase::$DB->isUnread(self::LISTS[$key])) {
+                    $this->data[$key] = [];
+                }
+            }
+            return parent::get($key);
         }
         /** Whether utf8_general_ci has the two for one name. */
         public static function same($one, $two)
@@ -194,6 +212,10 @@ namespace {
                 return rtrim(strtr(mb_strtolower($name), ["\u{E9}" => 'e', "\u{F6}" => 'o', "\u{F4}" => 'o']), ' ');
             };
             return $plain($one) === $plain($two);
+        }
+        public function isValid()
+        {
+            return parent::isValid() && '' !== (string)$this->get('name');
         }
         public function isAPIOnly()
         {
@@ -210,12 +232,36 @@ namespace {
         }
         public function set($key, $value, $override = false)
         {
+            $this->_read[$key] = true;
             return parent::set($key, $value);
         }
+        /** The number of the save that fails. */
+        public static $saveFails = 0;
+        /** What each save throws, or null. */
+        public static $saveThrows;
         public function save()
         {
+            if (0 === --self::$saveFails) {
+                return false;
+            }
+            if (self::$saveThrows) {
+                throw self::$saveThrows;
+            }
             if ((int)($this->data['id'] ?? 0) < 1) {
                 $this->data['id'] = self::insert($this->data, $this->plain);
+            }
+            // Core deletes what goes before it inserts what comes, and refuses
+            // the delete when no administrator is left at that moment.
+            foreach (ProofOldAuthorization::$by ? ['roles' => 'userRoles', 'usergroups' => 'userGroups'] : [] as $list => $change) {
+                $row = &self::$rows[$this->data['id']];
+                $stays = array_values(array_intersect($row[$list], $this->data[$list]));
+                if (count($stays) < count($row[$list])
+                    && !ProofOldAuthorization::adminExistsGiven([$change => [$this->data['id'] => $stays]])
+                ) {
+                    throw new \Exception('core: no administrator would remain');
+                }
+                $row[$list] = $this->data[$list];
+                unset($row);
             }
             self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data;
             return true;
@@ -315,12 +361,31 @@ namespace {
         public static $full = true;
         public static $admins = [];
         public static $locks = [];
+        /** The roles and user groups that make an administrator, or null for $admins. */
+        public static $by;
+        /** The test that cannot be read: 'any', 'interactiveOnly' or null. */
+        public static $unread;
         public static function can($perm)
         {
             return '*' === $perm && self::$full;
         }
         public static function adminExistsGiven($changes = [])
         {
+            if ((empty($changes['interactiveOnly']) ? 'any' : 'interactiveOnly') === self::$unread) {
+                throw new \PDOException('gone away');
+            }
+            foreach (self::$by ? ProofUser::$rows : [] as $id => $row) {
+                if (empty($row['disabled'])
+                    && (empty($changes['interactiveOnly']) || '1' !== $row['apionly'])
+                    && (array_intersect(self::$by['roles'], $changes['userRoles'][$id] ?? $row['roles'])
+                    || array_intersect(self::$by['usergroups'], $changes['userGroups'][$id] ?? $row['usergroups']))
+                ) {
+                    return true;
+                }
+            }
+            if (self::$by) {
+                return false;
+            }
             foreach (array_diff(self::$admins, $changes['excludeUsers'] ?? []) as $id) {
                 $row = ProofUser::$rows[$id];
                 if (!empty($changes['interactiveOnly']) && '1' === $row['apionly']) {
@@ -343,13 +408,18 @@ namespace {
                 throw new \Exception($message, 403);
             }
         }
+        /** What another request does before the lock. */
+        public static $onLock;
         public static function lockAdminGuard()
         {
-            self::$locks[] = 'lock';
+            self::$locks[] = FOGBase::$DB->log[] = 'lock';
+            if (self::$onLock) {
+                (self::$onLock)();
+            }
         }
         public static function unlockAdminGuard()
         {
-            self::$locks[] = 'unlock';
+            self::$locks[] = FOGBase::$DB->log[] = 'unlock';
         }
     }
     class_alias($old ? 'ProofOldAuthorization' : 'ProofAuthorization', 'FOG\Auth\Authorization');
@@ -382,7 +452,19 @@ namespace {
         public $unread = '';
         /** What another request does before a query that starts with the key. */
         public $meanwhile = [];
+        /** The read after the first so many ones fails, or null. */
+        public $failAfter;
+        /** The user groups that the groups of the claim give. */
+        public $givesGroups = [];
         private $_rows = [];
+        /** Whether a read fails. ProofUser asks it for the reads of core. */
+        public function isUnread($sql)
+        {
+            if (null !== $this->failAfter && 0 === strpos($sql, 'SELECT') && 0 === $this->failAfter--) {
+                return true;
+            }
+            return '' !== $this->unread && 1 === preg_match($this->unread, $sql);
+        }
         public function query($sql, $data = [], $bind = [])
         {
             foreach ($this->meanwhile as $start => $run) {
@@ -398,7 +480,7 @@ namespace {
                 return false !== strpos($sql, $part);
             };
             $grant = [$bind['user'] ?? 0, $bind['type'] ?? '', (string)($bind['target'] ?? '')];
-            if ('' !== $this->unread && preg_match($this->unread, $sql)) {
+            if ($this->isUnread($sql)) {
                 $this->error = 'gone away';
                 if (self::$throwOnQueryError) {
                     throw new \PDOException('gone away');
@@ -413,6 +495,26 @@ namespace {
                 foreach ($this->gives as $role) {
                     $this->_rows[] = ['target' => $role];
                 }
+            } elseif ($has('FROM `oidcGroupUserGroupAssoc`')) {
+                foreach ($this->givesGroups as $group) {
+                    $this->_rows[] = ['target' => $group];
+                }
+            } elseif (preg_match('/^SELECT `(ruaRoleID|ugmGroupID)` AS `id` FROM `(?:roleUserAssoc` WHERE `ruaUserID|userGroupMembers` WHERE `ugmUserID)` = :user$/', $sql, $m)) {
+                // A new account has neither yet.
+                foreach (ProofUser::$rows[$bind['user']]['ruaRoleID' === $m[1] ? 'roles' : 'usergroups'] ?? [] as $id) {
+                    $this->_rows[] = ['id' => $id];
+                }
+            } elseif ('SELECT `opEnabled` AS `enabled` FROM `OIDCProviders` WHERE `opID` = :id' === $sql) {
+                foreach (FOGController::$stored[OIDC::class] as $row) {
+                    if ($row['id'] === $bind['id']) {
+                        $this->_rows[] = ['enabled' => $row['enabled']];
+                    }
+                }
+            } elseif ('SELECT `oiProviderID` AS `providerId`, `oiSubject` AS `subject`, `oiUserID` AS `userId` FROM `oidcIdentity` WHERE `oiID` = :id' === $sql) {
+                $row = FOGController::$stored[OIDCIdentity::class][$bind['id']] ?? null;
+                $this->_rows = $row ? [array_intersect_key($row, ['providerId' => 1, 'subject' => 1, 'userId' => 1])] : [];
+            } elseif ('SELECT `uId` FROM `users` WHERE `uId` = :id FOR UPDATE' === $sql) {
+                $this->_rows = isset(ProofUser::$rows[$bind['id']]) ? [['uId' => $bind['id']]] : [];
             } elseif (0 === strpos($sql, 'SELECT `ougTargetType`')) {
                 foreach ($this->grants as $row) {
                     if ($row[0] === $bind['user']) {
@@ -516,9 +618,9 @@ namespace {
                     }
                 }
             } elseif ('START TRANSACTION' === $sql) {
-                $this->before = [ProofUser::$rows, FOGController::$saved];
+                $this->before = [ProofUser::$rows, FOGController::$saved, $this->grants];
             } elseif ('ROLLBACK' === $sql) {
-                list(ProofUser::$rows, FOGController::$saved) = $this->before;
+                list(ProofUser::$rows, FOGController::$saved, $this->grants) = $this->before;
             }
             return $this;
         }
@@ -541,14 +643,21 @@ namespace {
     {
         public function transaction(callable $work)
         {
-            $this->query('START TRANSACTION');
+            $throwing = self::$throwOnQueryError;
+            // Each statement throws inside it.
+            ProofDb::$throwOnQueryError = true;
             try {
-                $work();
-            } catch (\Throwable $e) {
-                $this->query('ROLLBACK');
-                throw $e;
+                $this->query('START TRANSACTION');
+                try {
+                    $work();
+                } catch (\Throwable $e) {
+                    $this->query('ROLLBACK');
+                    throw $e;
+                }
+                $this->query('COMMIT');
+            } finally {
+                ProofDb::$throwOnQueryError = $throwing;
             }
-            $this->query('COMMIT');
         }
     }
 
@@ -591,6 +700,9 @@ namespace {
         ProofOldAuthorization::$full = true;
         ProofOldAuthorization::$admins = [5, 6];
         ProofOldAuthorization::$locks = [];
+        ProofOldAuthorization::$by = ProofAuthorization::$onLock = null;
+        ProofUser::$saveFails = 0;
+        ProofUser::$saveThrows = ProofOldAuthorization::$unread = null;
         \FOG\Base\FOGManagerController::$uninstalled = [];
         FOGBase::$DB = FOGController::$DB = \FOG\Base\FOGManagerController::$DB
             = $old ? new ProofDb() : new ProofNewDb();
@@ -757,7 +869,7 @@ namespace {
         ProofUser::$before = static function () use ($subject, $providerId) {
             ProofUser::$rows[8] = ['name' => 'new', 'authsource' => 'oidc', 'id' => 8] + ProofUser::$rows[5];
             FOGController::$saved[] = [OIDCIdentity::class, ['providerId' => $providerId, 'subject' => $subject, 'userId' => 8]];
-            FOGBase::$DB->before = [ProofUser::$rows, FOGController::$saved];
+            FOGBase::$DB->before = [ProofUser::$rows, FOGController::$saved, FOGBase::$DB->grants];
             ProofUser::$before = null;
         };
         return $callback('sub-new', 'new');
@@ -1441,6 +1553,208 @@ namespace {
     })());
     FOGBase::$DB->unread = '/^SELECT.*`oidcIdentity`/s';
     $check('FOG cannot read the links: the page of the user has no tab', '' === $tabOf() && 1 === count(preg_grep('/Identity Provider Links/', $GLOBALS['errorLog'])));
+
+    // The roles and user groups of the person (fogproject#3711). Core gives an
+    // empty list, and FOG 1.6 then deletes what is not in the new one.
+    foreach (['roleUserAssoc', 'userGroupMembers'] as $table) {
+        foreach (["SELECT `\\w+` FROM", 'SELECT `\w+` AS `id` FROM'] as $read) {
+            $given([], ['1']);
+            FOGBase::$DB->unread = "/^$read `$table`/";
+            $check(
+                "FOG cannot read $table, $read: refused, and nothing given by hand goes",
+                !$enters() && [] === ProofUser::$sessions && $holds(['5'], ['8']) && 'The database could not be read' === FOGBase::$message
+            );
+        }
+    }
+    // Eve is the last administrator, through the provider. Core gives an empty
+    // row for a failed read.
+    $reset();
+    ProofUser::$rows[6]['authsource'] = 'oidc';
+    ProofOldAuthorization::$admins = [6];
+    $link('sub-eve', 6);
+    $provider = (new OIDC(1))->set('enabled', '0');
+    FOGController::$stored[OIDC::class] = [];
+    FOGBase::$DB->unread = '/`OIDCProviders`/';
+    $check('FOG cannot read the provider: it is not disabled', '' !== (static function () use ($provider) {
+        try {
+            $provider->assertAssignable();
+        } catch (Exception $e) {
+            return $e->getMessage();
+        }
+        return '';
+    })());
+    // Bob has the subject. An import gives it to the link of eve, and does not
+    // name the provider.
+    $reset();
+    ProofUser::$rows[5]['authsource'] = ProofUser::$rows[6]['authsource'] = 'oidc';
+    $link('S', 5);
+    $second = $link('T', 6);
+    $import = static function () use ($second) {
+        \FOG\Base\FOGManagerController::$inserted = [];
+        try {
+            (new \FOG\Plugins\OIDC\Managers\OIDCIdentityManager())->insertBatch(['id', 'subject', 'userId'], [[$second, 'S', 6]]);
+        } catch (Exception $e) {
+            return [] === \FOG\Base\FOGManagerController::$inserted;
+        }
+        return false;
+    };
+    $check('an import of the subject of somebody else is refused', $import());
+    FOGController::$stored[OIDCIdentity::class] = [];
+    FOGBase::$DB->unread = '/`oiID` = :id$/';
+    $check('and when FOG cannot read the stored link', $import());
+
+    /*
+     * 13. A sign-in does not take the rights of the last administrator
+     * (fogproject#3706). Role 1 and user group 7 make one. Bob (5) is another
+     * account.
+     */
+    $admin = static function (array $prior, array $gives, array $groups = [], array $bob = []) use ($given) {
+        $given($prior, $gives);
+        FOGBase::$DB->givesGroups = $groups;
+        ProofOldAuthorization::$by = ['roles' => ['1'], 'usergroups' => ['7']];
+        ProofUser::$rows[5] = $bob + ProofUser::$rows[5];
+    };
+    // FOG 1.6 has no lock, so there it happens when the transaction starts.
+    $meanwhile = static function (callable $run) use ($old) {
+        if ($old) {
+            FOGBase::$DB->meanwhile = ['START TRANSACTION' => $run];
+        } else {
+            ProofAuthorization::$onLock = $run;
+        }
+    };
+    $keeps = static function ($what) {
+        return ["FOG OIDC: FOG account 7 keeps $what, because no other administrator is left"] === $GLOBALS['errorLog'];
+    };
+    $state = static function () {
+        return [ProofUser::$rows, FOGBase::$DB->grants];
+    };
+    $admin([['role', '1'], ['role', '3']], ['2']);
+    $check('the last administrator signs in', $enters() && [['new', 'oidc']] === ProofUser::$sessions);
+    $check('and keeps the role with its record', $holds(['1', '2', '5'], ['8']) && [['role', '1'], ['role', '2']] === $records() && $keeps('role 1'));
+    ProofUser::$rows[5]['roles'] = ['1'];
+    $GLOBALS['errorLog'] = [];
+    $check('with another administrator it goes', $enters() && $holds(['2', '5'], ['8']) && [['role', '2']] === $records() && [] === $GLOBALS['errorLog']);
+    foreach (['disabled', 'apionly'] as $flag) {
+        $admin([['role', '1']], ['2'], [], ['roles' => ['1'], $flag => '1']);
+        $check("the other administrator is $flag", $enters() && $holds(['1', '2', '5'], ['8']) && $keeps('role 1'));
+    }
+    $admin([['role', '1']], ['2'], ['7']);
+    $check(
+        'a user group gives the same rights: the role goes',
+        $enters() && $holds(['2', '5'], ['7', '8']) && [['role', '2'], ['usergroup', '7']] === $records() && [] === $GLOBALS['errorLog']
+    );
+    $admin([['usergroup', '7']], ['1']);
+    $check(
+        'a role gives the same rights: the user group goes',
+        $enters() && $holds(['1', '5'], ['8']) && [['role', '1']] === $records() && [] === $GLOBALS['errorLog']
+    );
+    $admin([['usergroup', '7'], ['usergroup', '9']], ['2']);
+    $check(
+        'an administrator through a user group only',
+        $enters() && $holds(['2', '5'], ['7', '8']) && [['role', '2'], ['usergroup', '7']] === $records() && $keeps('user group 7')
+    );
+    $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+    $meanwhile(static function () {
+        ProofUser::$rows[5]['roles'] = ['2'];
+    });
+    $check('two at once: the second one keeps the role', $enters() && $holds(['1', '2', '5'], ['8']) && $keeps('role 1'));
+    $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+    $meanwhile(static function () {
+        ProofUser::$rows[7]['roles'][] = '6';
+    });
+    $check('a role given by hand meanwhile stays', $enters() && $holds(['2', '5', '6'], ['8']) && [['role', '2']] === $records());
+    $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+    $meanwhile(static function () {
+        unset(ProofUser::$rows[7]);
+    });
+    $check('the account is gone meanwhile: refused', !$enters() && !isset(ProofUser::$rows[7]) && [] === ProofUser::$sessions);
+    if (!$old) {
+        $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $meanwhile(static function () {
+            throw new \Exception('busy', 409);
+        });
+        $start = $state();
+        $check('the lock is busy: refused, and nothing changes', !$enters() && $start === $state() && 'busy' === FOGBase::$message && [] === ProofUser::$sessions);
+        $admin([['role', '2']], ['1', '2']);
+        $check('nothing goes: no lock', $enters() && [] === ProofOldAuthorization::$locks && $holds(['1', '2', '5'], ['8']));
+        $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $order = static function () {
+            return array_values(array_intersect(FOGBase::$DB->log, ['lock', 'START TRANSACTION', 'COMMIT', 'ROLLBACK', 'unlock']));
+        };
+        $check(
+            'something goes: the lock, until the COMMIT',
+            $enters() && ['lock', 'START TRANSACTION', 'COMMIT', 'unlock'] === $order() && $holds(['2', '5'], ['8'])
+        );
+        $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        ProofUser::$saveFails = 2;
+        $check('or until the ROLLBACK', !$enters() && ['lock', 'START TRANSACTION', 'ROLLBACK', 'unlock'] === $order());
+        $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        \FOG\Plugins\OIDC\Util\OIDCDatabase::holdAdminLock();
+        $check('a lock that the request has stays', $enters() && 1 === array_sum(array_map(static function ($what) {
+            return 'lock' === $what ? 1 : -1;
+        }, ProofOldAuthorization::$locks)) && $holds(['2', '5'], ['8']));
+    }
+    // Nobody but an API-only account is an administrator.
+    $admin([['role', '3'], ['usergroup', '9']], ['2'], [], ['roles' => ['1'], 'apionly' => '1']);
+    $check('what makes no administrator goes, also when none can use the web interface', $enters() && $holds(['2', '5'], ['8']) && [] === $GLOBALS['errorLog']);
+    // Core takes no role from anybody then.
+    $admin([['role', '3']], ['2']);
+    $start = $state();
+    $check(
+        'FOG has no administrator at all: core refuses',
+        !$enters() && $start === $state() && [] === ProofUser::$sessions && 'core: no administrator would remain' === FOGBase::$message
+    );
+    foreach (['any', 'interactiveOnly'] as $test) {
+        $admin([['role', '3']], ['2'], [], ['roles' => ['1']]);
+        ProofOldAuthorization::$unread = $test;
+        $start = $state();
+        $check(
+            "the test for $test cannot be read: refused, and nothing changes",
+            !$enters() && $start === $state() && [] === ProofUser::$sessions && 'The database could not be read' === FOGBase::$message
+        );
+    }
+    // A save that takes nothing.
+    foreach (['The database could not be read' => new \PDOException('SELECT secret'), 'core says no' => new \Exception('core says no')] as $text => $thrown) {
+        $admin([['role', '2']], ['1', '2']);
+        ProofUser::$saveThrows = $thrown;
+        $check("the save throws, and nothing goes: refused with \"$text\"", !$enters() && [] === ProofUser::$sessions && $text === FOGBase::$message);
+    }
+    // A save fails: of the grants, and of the API access that goes off first.
+    $lee = ['roles' => ['1']];
+    foreach (['nothing goes' => [['1', '2'], '0'], 'the API access goes' => [['1', '2'], '1'], 'also a role goes' => [['1'], '1']] as $label => list($gives, $api)) {
+        $admin([['role', '2']], $gives, [], $lee);
+        ProofUser::$rows[7]['api'] = $api;
+        ProofUser::$saveFails = 1;
+        $start = $state();
+        $check(
+            "the first save fails, $label: refused, and nothing is recorded",
+            !$enters() && $start === $state() && [] === ProofUser::$sessions && 'The database could not be read' === FOGBase::$message
+        );
+        $check('the next sign-in stores all', $enters() && $holds(array_merge($gives, ['5']), ['8']) && '0' === ProofUser::$rows[7]['api']);
+    }
+    // Each read and each save under the lock fails in turn.
+    foreach (['failAfter' => 7, 'saveFails' => 2] as $what => $least) {
+        for ($i = 0; $i < 30; $i++) {
+            $admin([['role', '1']], ['2'], [], ['roles' => ['1']]);
+            $meanwhile(static function () use ($what, $i) {
+                if ('saveFails' === $what) {
+                    ProofUser::$saveFails = $i + 1;
+                } else {
+                    FOGBase::$DB->failAfter = $i;
+                }
+            });
+            $start = $state();
+            $in = $enters();
+            if ($in && $holds(['2', '5'], ['8'])) {
+                break;
+            }
+            $check(
+                "$what $i: refused, and nothing changes",
+                !$in && $start === $state() && [] === ProofUser::$sessions && 'The database could not be read' === FOGBase::$message
+            );
+        }
+        $check("$what: each one was tried", $i >= $least && $i < 30);
+    }
 
     if (!$old) {
         exec(escapeshellarg(PHP_BINARY) . ' ' . escapeshellarg(__FILE__) . ' old-core 2>&1', $out, $status);

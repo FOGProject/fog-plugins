@@ -13,6 +13,8 @@
 
 namespace FOG\Plugins\OIDC\Items;
 
+use FOG\Plugins\OIDC\Util\OIDCDatabase;
+
 /**
  * A group name from an identity provider, and what it grants.
  *
@@ -135,7 +137,8 @@ class OIDCGroup extends \FOG\Base\FOGController
      *
      * The core bulk edit asks this before its transaction.
      *
-     * @throws \Exception code 403 when the caller may not assign the roles
+     * @throws \Exception code 403 when the caller may not assign the roles,
+     *                    and when the database cannot answer
      *
      * @return void
      */
@@ -150,15 +153,23 @@ class OIDCGroup extends \FOG\Base\FOGController
         }
         // A rename points every role of the group at other people, so it is
         // a new grant of all of them.
-        $stored = new self((int)$this->get('id'));
-        if ($stored->isValid()
-            && ((string)$stored->get('name') !== (string)$this->get('name')
-            || (int)$stored->get('providerID') !== (int)$this->get('providerID'))
+        $stored = OIDCDatabase::readRows(
+            'SELECT `ogName` AS `name`, `ogProviderID` AS `owner` FROM `OIDCGroups` WHERE `ogID` = :id',
+            ['id' => (int)$this->get('id')]
+        );
+        if ($stored
+            && ((string)$stored[0]['name'] !== (string)$this->get('name')
+            || (int)$stored[0]['owner'] !== (int)$this->get('providerID'))
         ) {
-            self::assertMayGrant(
-                (array)$this->get('roles'),
-                (array)$this->get('usergroups')
-            );
+            $grants = [];
+            foreach (['roles', 'usergroups'] as $kind) {
+                $grants[] = (array)$this->get($kind);
+                // Core gives an empty list for a failed read too.
+                if (self::$DB->error) {
+                    throw new \Exception(_('The database could not be read'));
+                }
+            }
+            self::assertMayGrant(...$grants);
         }
     }
     /**

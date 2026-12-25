@@ -33,6 +33,8 @@ namespace {
     $given = static function (array $prior, array $gives) use ($directory) {
         $GLOBALS['servers'] = [1 => $directory];
         $GLOBALS['mapped'] = [1 => ['staff']];
+        // Somebody else is an administrator.
+        $GLOBALS['admins'] = [99];
         $GLOBALS['roleRows'] = array_map(static function ($role) {
             return ['target' => $role];
         }, $gives);
@@ -166,6 +168,19 @@ namespace {
             );
         }
         $throws = false;
+        $unread = null;
+    }
+    // The roles and user groups of the person (fogproject#3711). Core gives an
+    // empty list, and FOG 1.6 then deletes what is not in the new one.
+    foreach (['roleUserAssoc', 'userGroupMembers'] as $table) {
+        foreach (['SELECT `\w+` FROM', 'SELECT `\w+` AS `id` FROM'] as $read) {
+            $given([], ['1']);
+            $unread = "/^$read `$table`/";
+            $check(
+                "FOG cannot read $table, $read: refused, and nothing given by hand goes",
+                0 === $signIn('kim') && $holds(['5'], ['8']) && [] === $records() && 1 === count(preg_grep('/was refused: /', $errorLog))
+            );
+        }
         $unread = null;
     }
     // The first read of the mapped groups fails, and the next one works. Then

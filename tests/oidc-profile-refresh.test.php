@@ -152,7 +152,7 @@ if (preg_match('/if\s*\(\s*\'\'\s*===\s*\$display\s*\)\s*\{\s*\$display\s*=\s*\(
 // Only write when something moved, so an unchanged sign-in leaves no history
 // row. Pinned because the cheap version -- save() unconditionally -- looks
 // identical and writes on every login.
-if (preg_match('/if\s*\(\s*\$changed\s*\)\s*\{\s*\$user->save\(\)/', $s)) {
+if (preg_match('/if\s*\(\s*\$changed\s*&&\s*!\s*\$user->save\(\)\s*\)/', $s)) {
     ok('saves only when a value actually changed');
 } else {
     bad('saves unconditionally -- every sign-in writes a row and a history entry');

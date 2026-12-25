@@ -216,6 +216,29 @@ namespace FOG\Auth {
         const ADMIN_GUARD_LOCK = "CONCAT('fog_admin_guard_', MD5(DATABASE()))";
         public static function adminExistsGiven(array $changes)
         {
+            // $GLOBALS['adminUnread'] is the test that cannot be read: 'any'
+            // or 'interactiveOnly'. In a transaction core throws then.
+            if ((empty($changes['interactiveOnly']) ? 'any' : 'interactiveOnly') === ($GLOBALS['adminUnread'] ?? '')) {
+                throw new \PDOException('gone away');
+            }
+            // With $GLOBALS['adminBy'] it is each account that works and has
+            // one of these roles or user groups in the users table.
+            if (isset($GLOBALS['adminBy'])) {
+                foreach (\TableUser::$rows as $id => $row) {
+                    if (in_array($id, $changes['excludeUsers'] ?? [], true)
+                        || !empty($row['disabled'])
+                        || (!empty($changes['interactiveOnly']) && !empty($row['apiOnly']))
+                    ) {
+                        continue;
+                    }
+                    if (array_intersect($GLOBALS['adminBy']['roles'], $changes['userRoles'][$id] ?? $row['roles'])
+                        || array_intersect($GLOBALS['adminBy']['usergroups'], $changes['userGroups'][$id] ?? $row['usergroups'])
+                    ) {
+                        return true;
+                    }
+                }
+                return false;
+            }
             $admins = array_diff($GLOBALS['admins'] ?? [], $changes['excludeUsers'] ?? []);
             // With $GLOBALS['adminRole'] an account is one through that role.
             foreach (isset($GLOBALS['adminRole']) ? $changes['userRoles'] ?? [] : [] as $user => $roles) {
@@ -223,10 +246,14 @@ namespace FOG\Auth {
             }
             return [] !== $admins;
         }
-        /** $GLOBALS['onLock'] is what another request did before the lock. */
+        /**
+         * $GLOBALS['onLock'] is what another request did before the lock.
+         * $GLOBALS['lockLog'] gets each lock, unlock and end of a transaction.
+         */
         public static function lockAdminGuard()
         {
             isset($GLOBALS['onLock']) && $GLOBALS['onLock']();
+            $GLOBALS['lockLog'][] = 'lock';
         }
         public static function can($permission)
         {
@@ -234,6 +261,7 @@ namespace FOG\Auth {
         }
         public static function unlockAdminGuard()
         {
+            $GLOBALS['lockLog'][] = 'unlock';
         }
         /** With $GLOBALS['notFull'] the caller does not hold full access. */
         public static function assertPermission($permission, $refusal)
@@ -502,12 +530,28 @@ namespace {
             // Core swallows a failed read, and only the id is left.
             $this->data = $id && TableDb::isUnread('SELECT * FROM `users` WHERE `uId`') ? ['id' => $id] : self::$rows[$id] ?? [];
         }
+        /** The two lists that core reads at the first use: list => query. */
+        const LISTS = [
+            'roles' => 'SELECT `ruaRoleID` FROM `roleUserAssoc`',
+            'usergroups' => 'SELECT `ugmGroupID` FROM `userGroupMembers`'
+        ];
+        private $_read = [];
+        /** Core marks a field that somebody set, also to the same value. */
+        private $_dirty = [];
         public function get($key)
         {
+            // Core gives an empty list for a failed read.
+            if (isset(self::LISTS[$key], $this->data['id']) && !isset($this->_read[$key])) {
+                $this->_read[$key] = true;
+                if (TableDb::isUnread(self::LISTS[$key])) {
+                    $this->data[$key] = [];
+                }
+            }
             return $this->data[$key] ?? '';
         }
         public function set($key, $value)
         {
+            $this->_read[$key] = $this->_dirty[$key] = true;
             $this->data[$key] = $value;
             return $this;
         }
@@ -542,8 +586,40 @@ namespace {
             if (!empty($GLOBALS['broken'])) {
                 return false;
             }
+            // $GLOBALS['saveFails'] is the number of the save that fails.
+            if (isset($GLOBALS['saveFails']) && 0 === --$GLOBALS['saveFails']) {
+                return false;
+            }
+            // $GLOBALS['saveThrows'] is what each save throws.
+            if (isset($GLOBALS['saveThrows'])) {
+                throw $GLOBALS['saveThrows'];
+            }
+            // Core refuses a sign-in source when there are local
+            // administrators and each of them is disabled.
+            if (isset($GLOBALS['adminBy'], $this->_dirty['authsource']) && $this->isValid() && '' !== $this->data['authsource']) {
+                $local = array_filter(self::$rows, static function ($row) {
+                    return '' === $row['authsource'] && array_intersect($GLOBALS['adminBy']['roles'], $row['roles']);
+                });
+                if ($local && count($local) === count(array_filter(array_column($local, 'disabled')))) {
+                    throw new \Exception('core: no local administrator would remain');
+                }
+            }
+            $this->_dirty = [];
             if (!$this->isValid()) {
                 $this->data['id'] = self::insert($this->data, $this->plain);
+            }
+            // Core deletes what goes before it inserts what comes, and refuses
+            // the delete when no administrator is left at that moment.
+            foreach (isset($GLOBALS['adminBy']) ? ['roles' => 'userRoles', 'usergroups' => 'userGroups'] : [] as $list => $change) {
+                $row = &self::$rows[$this->data['id']];
+                $stays = array_values(array_intersect($row[$list], $this->data[$list]));
+                if (count($stays) < count($row[$list])
+                    && !\FOG\Auth\Authorization::adminExistsGiven([$change => [$this->data['id'] => $stays]])
+                ) {
+                    throw new \Exception('core: no administrator would remain');
+                }
+                $row[$list] = $this->data[$list];
+                unset($row);
             }
             // A column that nobody set keeps what the table has.
             self::$rows[$this->data['id']] = ['name' => self::cut($this->data['name'])] + $this->data
@@ -665,6 +741,9 @@ namespace {
             $this->error = false;
             $this->errorCode = 0;
             $this->_rows = [];
+            if (in_array($sql, ['COMMIT', 'ROLLBACK'], true)) {
+                $GLOBALS['lockLog'][] = $sql;
+            }
             if (!empty($GLOBALS['broken'])) {
                 return $this->_fail('gone away', 2006);
             }
@@ -903,6 +982,12 @@ namespace {
                 if ($row && $bind['source'] === $row['authsource']) {
                     $this->_rows = [['uId' => $bind['id']]];
                 }
+            } elseif (preg_match('/^SELECT `(ruaRoleID|ugmGroupID)` AS `id` FROM `(?:roleUserAssoc` WHERE `ruaUserID|userGroupMembers` WHERE `ugmUserID)` = :user$/', $sql, $part)) {
+                foreach (TableUser::$rows[$bind['user']]['ruaRoleID' === $part[1] ? 'roles' : 'usergroups'] ?? [] as $id) {
+                    $this->_rows[] = ['id' => $id];
+                }
+            } elseif (false !== strpos($sql, 'ldapGroupUserGroupAssoc')) {
+                $this->_rows = $GLOBALS['groupRows'] ?? [];
             } elseif (false !== strpos($sql, 'ldapGroupRoleAssoc')) {
                 $GLOBALS['granted'][] = $bind['server'];
                 $this->_rows = $GLOBALS['roleRowsOf'][$bind['server']] ?? $GLOBALS['roleRows'] ?? [];

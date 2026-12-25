@@ -498,7 +498,9 @@ namespace {
         }
     }
     $check('the reads of core were among them', $tried > 1000);
-    // The fallback role, for a server without group matching.
+    // The fallback role, for a server without group matching. Somebody else is
+    // an administrator.
+    $admins = [99];
     foreach ([false, true] as $isUnread) {
         $given([1 => $dc(1, 'example1', ['kim' => $one])], ['kim' => 'ldap'], [1, $one, 3]);
         TableUser::$rows[3]['roles'] = ['1', '5'];

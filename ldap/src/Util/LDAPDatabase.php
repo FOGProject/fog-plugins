@@ -52,6 +52,31 @@ class LDAPDatabase extends \FOG\Base\FOGBase
         register_shutdown_function([\FOG\Auth\Authorization::class, 'unlockAdminGuard']);
     }
     /**
+     * Runs the writes in one transaction, under the administrator lock.
+     *
+     * Core counts the calls, so a lock that the request already has stays.
+     * FOG 1.6 has no such lock.
+     *
+     * @param callable $work the writes
+     *
+     * @throws \Throwable what the work threw, or code 409 when another request
+     *                    keeps the lock
+     * @return void
+     */
+    public static function underAdminLock(callable $work)
+    {
+        if (!method_exists(\FOG\Auth\Authorization::class, 'lockAdminGuard')) {
+            self::inTransaction($work);
+            return;
+        }
+        \FOG\Auth\Authorization::lockAdminGuard();
+        try {
+            self::inTransaction($work);
+        } finally {
+            \FOG\Auth\Authorization::unlockAdminGuard();
+        }
+    }
+    /**
      * Runs the work under the administrator lock, or not at all.
      *
      * For a page that anybody can open: it does not wait for the lock, and
