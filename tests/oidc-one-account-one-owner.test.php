@@ -1367,7 +1367,7 @@ namespace {
     $check('nothing reads or writes the old table', [] === $names() && FOGBase::$DB->oldTable);
 
     $steps = (new \FOG\Plugins\OIDC\Managers\OIDCManager())->schema();
-    $check('no step moved', 12 === count($steps) && array_keys($steps) === range(0, 11));
+    $check('no step moved', 13 === count($steps) && array_keys($steps) === range(0, 12));
     // Runs the steps from a count, as core does.
     $update = static function ($applied) use ($steps) {
         foreach (array_slice($steps, $applied) as $step) {
@@ -1385,7 +1385,7 @@ namespace {
         $rows = ProofUser::$rows;
         FOGBase::$DB->log = [];
         $check("the update from $release ends", $update($from[0]));
-        $check("and drops the requests and nothing else ($release)", !FOGBase::$DB->oldTable && ['DROP TABLE IF EXISTS `oidcLinkRequest`'] === FOGBase::$DB->log);
+        $check("and drops the requests and nothing else ($release)", !FOGBase::$DB->oldTable && ['DROP TABLE IF EXISTS `oidcLinkRequest`', $steps[12]] === FOGBase::$DB->log);
         $check("the links and accounts stay ($release)", ['sub-bob=5'] === $links() && $rows === ProofUser::$rows && $home === $callback());
     }
 

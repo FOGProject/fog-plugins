@@ -450,7 +450,7 @@ $cases = [
 foreach ($cases as $setting => $want) {
     \FOG\Base\FOGController::$settings['FOG_WEB_ROOT'] = $setting;
     $gotBase = \FOG\Plugins\OIDC\Items\OIDC::webrootBase();
-    $gotUri = \FOG\Plugins\OIDC\Items\OIDC::redirectUri();
+    $gotUri = \FOG\Plugins\OIDC\Items\OIDC::redirectUri(new \FOG\Plugins\OIDC\Items\OIDC());
     if ($gotBase !== $want[0] || $gotUri !== $want[1]) {
         fail(
             sprintf(

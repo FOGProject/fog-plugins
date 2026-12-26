@@ -122,11 +122,7 @@ class AddOIDCRoutes extends \FOG\Base\Hook
                     _('Sign in with %s'),
                     $provider->get('name')
                 ),
-                'url' => sprintf(
-                    '%sext/oidc/start?provider=%d',
-                    OIDC::webrootBase(),
-                    (int)$id
-                ),
+                'url' => OIDC::buttonUrl($provider),
                 'icon' => $provider->get('icon')
             ];
         }

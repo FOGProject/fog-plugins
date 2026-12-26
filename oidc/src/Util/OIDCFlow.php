@@ -149,6 +149,8 @@ class OIDCFlow extends \FOG\Base\FOGBase
                 'state' => self::_randomString(),
                 'nonce' => self::_randomString(),
                 'verifier' => $verifier,
+                // The token exchange must send this same value again.
+                'redirectUri' => OIDC::redirectUri($provider),
                 'created' => time()
             ];
             $_SESSION[self::SESSION_KEY] = $flow;
@@ -156,7 +158,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
             $query = [
                 'response_type' => 'code',
                 'client_id' => $provider->get('clientId'),
-                'redirect_uri' => OIDC::redirectUri(),
+                'redirect_uri' => $flow['redirectUri'],
                 'scope' => $provider->get('scopes'),
                 'state' => $flow['state'],
                 'nonce' => $flow['nonce'],
@@ -420,7 +422,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
         ) {
             return '';
         }
-        return OIDC::startUrl($id);
+        return OIDC::startUrl($provider);
     }
     /**
      * The provider logout URL for this session, or '' for none.
@@ -458,7 +460,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
         }
         $query = [
             'id_token_hint' => (string)$stored['idToken'],
-            'post_logout_redirect_uri' => OIDC::postLogoutUri(),
+            'post_logout_redirect_uri' => OIDC::postLogoutUri($provider),
             // Sent alongside id_token_hint because some providers key the
             // post-logout redirect allow-list on the client rather than on
             // the token, and it is ignored by the ones that do not.
@@ -579,7 +581,8 @@ class OIDCFlow extends \FOG\Base\FOGBase
                 [
                     'grant_type' => 'authorization_code',
                     'code' => $code,
-                    'redirect_uri' => OIDC::redirectUri(),
+                    // A flow from before the upgrade has no stored value.
+                    'redirect_uri' => $flow['redirectUri'] ?? OIDC::redirectUri($provider),
                     'client_id' => $provider->get('clientId'),
                     'client_secret' => $provider->get('clientSecret'),
                     'code_verifier' => $flow['verifier']

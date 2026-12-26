@@ -71,6 +71,61 @@ class OIDCManagement extends \FOG\Base\FOGPage
      */
     private $_labelClass = 'col-sm-3 col-form-label';
     /**
+     * The field for the other addresses of this server.
+     *
+     * @param string $value the value to show
+     *
+     * @return string
+     */
+    private static function _otherHostsInput($value)
+    {
+        return self::makeTextarea(
+            'form-control oidcotherhosts-input',
+            'otherHosts',
+            'fog.example.com',
+            'otherHosts',
+            $value
+        )
+        . '<small class="form-text text-muted">'
+        . _('Host names that people also open this server with, one per line, as the browser shows them. Add a port only if the browser shows one. Enter an international name in its xn-- form. A sign-in that starts on one of these names comes back to it. After you save a change, reload this page and register the new URIs that it shows at your provider. Leave empty to use the FOG web host only.')
+        . '</small>';
+    }
+    /**
+     * Read-only fields with the URLs to register at the provider.
+     *
+     * One for each address of this server. They do not depend on the address
+     * that the administrator has open.
+     *
+     * @param string $name       the name and id of the first field
+     * @param string $path       the path of the URL, relative to the webroot
+     * @param string $otherHosts the saved other addresses
+     * @param string $extra      more attributes for the first field
+     *
+     * @return string
+     */
+    private static function _urlInputs($name, $path, $otherHosts, $extra = '')
+    {
+        $html = '';
+        foreach (OIDC::urlsToRegister($path, $otherHosts) as $i => $url) {
+            $id = $name . ($i ? $i + 1 : '');
+            $html .= self::makeInput(
+                'form-control' . ($i ? ' mt-2' : ''),
+                $id,
+                '',
+                'text',
+                $id,
+                $url,
+                false,
+                false,
+                -1,
+                -1,
+                $i ? '' : $extra,
+                true
+            );
+        }
+        return $html;
+    }
+    /**
      * Builds the create-form fields (shared by add() and addModal()).
      *
      * @return array
@@ -85,6 +140,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
         $userClaim = filter_input(INPUT_POST, 'userClaim');
         $groupClaim = filter_input(INPUT_POST, 'groupClaim');
         $icon = filter_input(INPUT_POST, 'icon');
+        $otherHosts = filter_input(INPUT_POST, 'otherHosts');
 
         return [
             self::makeLabel($this->_labelClass, 'name', _('Name'))
@@ -184,25 +240,17 @@ class OIDCManagement extends \FOG\Base\FOGPage
             ),
             self::makeLabel(
                 $this->_labelClass,
+                'otherHosts',
+                _('Other addresses of this server')
+            ) => self::_otherHostsInput($otherHosts),
+            self::makeLabel(
+                $this->_labelClass,
                 'redirectUri',
                 _('Redirect URI')
                 . '<br/>('
                 . _('register this at your provider')
                 . ')'
-            ) => self::makeInput(
-                'form-control',
-                'redirectUri',
-                '',
-                'text',
-                'redirectUri',
-                OIDC::redirectUri(),
-                false,
-                false,
-                -1,
-                -1,
-                '',
-                true
-            )
+            ) => self::_urlInputs('redirectUri', OIDC::CALLBACK_PATH, '')
         ];
     }
     /**
@@ -277,6 +325,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
                     ->set('userClaim', filter_input(INPUT_POST, 'userClaim'))
                     ->set('groupClaim', filter_input(INPUT_POST, 'groupClaim'))
                     ->set('icon', trim((string)filter_input(INPUT_POST, 'icon')))
+                    ->set('otherHosts', filter_input(INPUT_POST, 'otherHosts'))
                     ->set('enabled', '0')
                     ->set('jitProvision', '0')
                     ->set('allowapi', '0')
@@ -434,24 +483,20 @@ class OIDCManagement extends \FOG\Base\FOGPage
             ),
             self::makeLabel(
                 $this->_labelClass,
+                'otherHosts',
+                _('Other addresses of this server')
+            ) => self::_otherHostsInput($get('otherHosts')),
+            self::makeLabel(
+                $this->_labelClass,
                 'redirectUri',
                 _('Redirect URI')
                 . '<br/>('
                 . _('register this at your provider')
                 . ')'
-            ) => self::makeInput(
-                'form-control',
+            ) => self::_urlInputs(
                 'redirectUri',
-                '',
-                'text',
-                'redirectUri',
-                OIDC::redirectUri(),
-                false,
-                false,
-                -1,
-                -1,
-                '',
-                true
+                OIDC::CALLBACK_PATH,
+                $this->obj->get('otherHosts')
             ),
             self::makeLabel($this->_labelClass, 'enabled', _('Enabled'))
             => self::makeInput(
@@ -562,19 +607,12 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 . '<br/>('
                 . _('register this too, if you enable single logout')
                 . ')'
-            ) => self::makeInput(
-                'form-control',
+            ) => self::_urlInputs(
                 'postLogoutUri',
-                '',
-                'text',
-                'postLogoutUri',
-                OIDC::postLogoutUri(),
-                false,
-                false,
-                -1,
-                -1,
-                $rules['postLogoutUri'],
-                true
+                // The path of OIDC::postLogoutUri().
+                'management/index.php',
+                $this->obj->get('otherHosts'),
+                $rules['postLogoutUri']
             )
         ];
 
@@ -692,6 +730,12 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 'autoRedirect',
                 isset($_POST['autoRedirect']) ? '1' : '0'
             );
+
+        // Set only for a change, as in OIDC::save().
+        $hosts = OIDC::normalizeHosts(filter_input(INPUT_POST, 'otherHosts'));
+        if ($hosts !== (string)$this->obj->get('otherHosts')) {
+            $this->obj->set('otherHosts', $hosts);
+        }
 
         // The secret is only written when the admin actually typed one. An
         // empty field and the placeholder both mean "unchanged"; without
