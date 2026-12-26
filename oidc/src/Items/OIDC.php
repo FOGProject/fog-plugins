@@ -247,10 +247,12 @@ class OIDC extends \FOG\Base\FOGController
             );
         }
 
-        $this->set(
-            'otherHosts',
-            self::normalizeHosts($this->get('otherHosts'))
-        );
+        // Set only for a change. Core writes each field that was set, and the
+        // table has no such column until schema step 12 has run.
+        $hosts = self::normalizeHosts($this->get('otherHosts'));
+        if ($hosts !== (string)$this->get('otherHosts')) {
+            $this->set('otherHosts', $hosts);
+        }
 
         // Last, so it compares the values that are stored.
         $this->assertAssignable();
@@ -453,11 +455,13 @@ class OIDC extends \FOG\Base\FOGController
      *
      * https because the callback carries the authorization code.
      *
+     * @param OIDC $provider the provider that gets it
+     *
      * @return string
      */
-    public static function redirectUri()
+    public static function redirectUri(self $provider)
     {
-        return self::absoluteUrl(self::CALLBACK_PATH);
+        return self::absoluteUrl(self::CALLBACK_PATH, self::_hostsOf($provider));
     }
     /**
      * Where a provider sends the browser after ending its own session.
@@ -483,11 +487,13 @@ class OIDC extends \FOG\Base\FOGController
      * setting rather than leaving an admin to work out why logout ends
      * somewhere unexpected.
      *
+     * @param OIDC $provider the provider that gets it
+     *
      * @return string
      */
-    public static function postLogoutUri()
+    public static function postLogoutUri(self $provider)
     {
-        return self::absoluteUrl('management/index.php');
+        return self::absoluteUrl('management/index.php', self::_hostsOf($provider));
     }
     /**
      * The login page no provider setting can redirect away from.
@@ -502,11 +508,28 @@ class OIDC extends \FOG\Base\FOGController
      * and printed beside the forced-redirect setting so the admin turning
      * it on is told the way back before they need it.
      *
+     * No provider gets this URL, so it stays on an address that any enabled
+     * provider lists. If the lists cannot be read, it is on FOG_WEB_HOST.
+     *
      * @return string
      */
     public static function localLoginUrl()
     {
-        return self::absoluteUrl('management/login.php');
+        $hosts = [];
+        try {
+            // '1' and not 1: on a table from before schema step 8 the column
+            // is an ENUM, and a number there is the position of a member.
+            $rows = OIDCDatabase::readRows(
+                "SELECT `opOtherHosts` AS `hosts` FROM `OIDCProviders` WHERE `opEnabled` = '1'",
+                []
+            );
+            foreach ($rows as $row) {
+                $hosts = array_merge($hosts, explode("\n", (string)$row['hosts']));
+            }
+        } catch (\Throwable $e) {
+            $hosts = [];
+        }
+        return self::absoluteUrl('management/login.php', $hosts);
     }
     /**
      * The URL that begins a sign-in with one provider.
@@ -514,33 +537,81 @@ class OIDC extends \FOG\Base\FOGController
      * Absolute, because core's LOGIN_PAGE_REDIRECT seam refuses anything
      * that is not an absolute http(s) URL -- what a hook left in a variable
      * is not a good enough answer for a Location header. The login-page
-     * button uses a relative form of the same path and does not need this.
+     * button uses buttonUrl().
      *
-     * @param int $id the provider id
+     * @param OIDC $provider the provider
      *
      * @return string
      */
-    public static function startUrl($id)
+    public static function startUrl(self $provider)
     {
-        return self::absoluteUrl(
-            sprintf('ext/oidc/start?provider=%d', (int)$id)
-        );
+        return self::absoluteUrl(self::_startPath($provider), self::_hostsOf($provider));
+    }
+    /**
+     * The URL of a provider's button on the login page.
+     *
+     * Relative when the sign-in stays on the address that the person has
+     * open. On any other address it is startUrl(): the provider sends the
+     * browser back to FOG_WEB_HOST, and the session cookie of the start has
+     * to be there.
+     *
+     * @param OIDC $provider the provider
+     *
+     * @return string
+     */
+    public static function buttonUrl(self $provider)
+    {
+        $asked = strtolower((string)self::$httphost);
+        if ('' !== $asked
+            && $asked !== strtolower(self::_host(self::_hostsOf($provider)))
+        ) {
+            return self::startUrl($provider);
+        }
+        return self::webrootBase() . self::_startPath($provider);
+    }
+    /**
+     * The path that begins a sign-in, relative to the webroot.
+     *
+     * @param OIDC $provider the provider
+     *
+     * @return string
+     */
+    private static function _startPath(self $provider)
+    {
+        return sprintf('ext/oidc/start?provider=%d', (int)$provider->get('id'));
+    }
+    /**
+     * The other addresses that the URLs for a provider may use.
+     *
+     * Its own only: each URL must be registered at this provider, and its
+     * page shows no name of another one. A disabled provider has none.
+     *
+     * @param OIDC $provider the provider
+     *
+     * @return array
+     */
+    private static function _hostsOf(self $provider)
+    {
+        return '1' === (string)$provider->get('enabled')
+            ? explode("\n", (string)$provider->get('otherHosts'))
+            : [];
     }
     /**
      * An absolute https URL for a path inside this FOG install.
      *
-     * The host is FOG_WEB_HOST, or the host of the request when an enabled
-     * provider lists exactly that one (see _host()). The session cookie
-     * belongs to the name that the person opened, so a sign-in has to come
-     * back to it.
+     * The host is FOG_WEB_HOST, or the host of the request when it is
+     * exactly one of the saved addresses given (see _host()). The session
+     * cookie belongs to the name that the person opened, so a sign-in has to
+     * come back to it.
      *
-     * @param string $path a path relative to the webroot
+     * @param string $path  a path relative to the webroot
+     * @param array  $hosts the saved addresses that the URL may use
      *
      * @return string
      */
-    public static function absoluteUrl($path)
+    public static function absoluteUrl($path, array $hosts)
     {
-        return self::_urlAt(self::_host(), $path);
+        return self::_urlAt(self::_host($hosts), $path);
     }
     /**
      * The URLs of a path to register at a provider: the one for FOG_WEB_HOST
@@ -577,34 +648,24 @@ class OIDC extends \FOG\Base\FOGController
      * The host for the URLs of this request.
      *
      * The browser chooses the Host header, so it counts only when it is
-     * exactly a saved other address of an enabled provider. In every other
-     * case, also when the list cannot be read, it is FOG_WEB_HOST.
+     * exactly one of the saved addresses. In every other case it is
+     * FOG_WEB_HOST, in its own spelling.
+     *
+     * @param array $hosts the saved addresses, in lower case
      *
      * @return string
      */
-    private static function _host()
+    private static function _host(array $hosts)
     {
         $main = self::_webHost();
         $asked = strtolower((string)self::$httphost);
-        if ('' === $asked || $asked === strtolower($main)) {
+        if ('' === $asked
+            || $asked === strtolower($main)
+            || !in_array($asked, $hosts, true)
+        ) {
             return $main;
         }
-        try {
-            // '1' and not 1: on a table from before schema step 8 the column
-            // is an ENUM, and a number there is the position of a member.
-            $rows = OIDCDatabase::readRows(
-                "SELECT `opOtherHosts` AS `hosts` FROM `OIDCProviders` WHERE `opEnabled` = '1'",
-                []
-            );
-        } catch (\Throwable $e) {
-            return $main;
-        }
-        foreach ($rows as $row) {
-            if (in_array($asked, explode("\n", (string)$row['hosts']), true)) {
-                return $asked;
-            }
-        }
-        return $main;
+        return $asked;
     }
     /**
      * An absolute https URL for a path inside this FOG install, on one host.

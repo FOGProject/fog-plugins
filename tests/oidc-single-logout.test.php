@@ -290,7 +290,7 @@ if ('' === $logoutUrl) {
      */
     if (false !== strpos(
         $logoutUrl,
-        "'post_logout_redirect_uri'=>OIDC::postLogoutUri(),"
+        "'post_logout_redirect_uri'=>OIDC::postLogoutUri(\$provider),"
     )) {
         ok('it returns the browser to FOG\'s login page');
     } else {
@@ -339,7 +339,7 @@ if ('' === $logoutUrl) {
  * used by _fail() and by the single-logout-off fallback, where bouncing to
  * the provider really would loop or silently sign the person back in.
  */
-$postLogout = methodBody($model, 'publicstaticfunctionpostLogoutUri()');
+$postLogout = methodBody($model, 'publicstaticfunctionpostLogoutUri(');
 if ('' === $postLogout) {
     bad('OIDC::postLogoutUri() is missing');
 } elseif (false !== strpos($postLogout, "'management/index.php'")) {
@@ -371,7 +371,7 @@ if ($postLogout === $localLogin && '' !== $postLogout) {
  * even by a slash -- breaks every existing install's sign-in with a
  * provider-side error.
  */
-$redirectUri = methodBody($model, 'publicstaticfunctionredirectUri()');
+$redirectUri = methodBody($model, 'publicstaticfunctionredirectUri(');
 if (false !== strpos($redirectUri, 'self::CALLBACK_PATH')) {
     ok('redirectUri() still builds from CALLBACK_PATH');
 } else {

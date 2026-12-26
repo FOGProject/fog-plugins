@@ -3,19 +3,23 @@
  * A FOG server with more than one address: which host goes in a URL.
  *
  * The browser chooses the Host header. It goes in a URL only when it is
- * exactly a saved other address of an enabled provider. In every other case
- * the host is FOG_WEB_HOST.
+ * exactly a saved other address of the enabled provider that the URL is for.
+ * In every other case the host is FOG_WEB_HOST. The local login page is for no
+ * provider, so there an address of any enabled one counts.
  *
  * Runs the real OIDC, OIDCFlow, OIDCManager, OIDCManagement and the login and
  * logout hooks against stand-ins for core, the provider and the database:
  *
  *   - the start, the token exchange, the logout and the login page use a
  *     listed host, and FOG_WEB_HOST for each trick with a host that is not;
+ *   - a sign-in from the button on the login page comes back to the address
+ *     that has its session, on every address;
  *   - the token exchange sends the redirect URI of the start;
  *   - a bad value is refused, and names itself, from the page, the REST API
  *     and an import;
  *   - the page prints the same URLs whichever address is open;
- *   - the update adds the column, and until then the host is FOG_WEB_HOST.
+ *   - the update adds the column. Until then the host is FOG_WEB_HOST, and a
+ *     save that does not change the field does not write it.
  *
  * Usage: php tests/oidc-other-addresses.test.php
  * Exit status 0 = pass, 1 = fail.
@@ -99,7 +103,7 @@ namespace {
         [
             'Items/OIDC', 'Util/OIDCDatabase', 'Util/OIDCFlow',
             'Managers/OIDCManager', 'Pages/OIDCManagement',
-            'Hooks/OIDCLoginRedirect', 'Hooks/OIDCLogout'
+            'Hooks/OIDCLoginRedirect', 'Hooks/OIDCLogout', 'Hooks/AddOIDCRoutes'
         ] as $file
     ) {
         require $root . "/oidc/src/$file.php";
@@ -162,6 +166,17 @@ namespace {
         }
     }
 
+    /** A provider that keeps which fields were set: core writes those. */
+    class RecordedProvider extends OIDC
+    {
+        public $wasSet = [];
+        public function set($key, $value)
+        {
+            $this->wasSet[$key] = true;
+            return parent::set($key, $value);
+        }
+    }
+
     $fails = 0;
     $n = 0;
     $check = static function ($label, $ok) use (&$fails, &$n) {
@@ -173,6 +188,7 @@ namespace {
     };
 
     // Provider 1 is the one that signs people in. Provider 2 is disabled.
+    // Provider 3 is enabled, and has its own address.
     $reset = static function ($hosts, $asked) {
         FOGController::$settings = ['FOG_WEB_ROOT' => 'fog', 'FOG_WEB_HOST' => '10.0.0.5'];
         $row = [
@@ -181,7 +197,8 @@ namespace {
         ];
         FOGController::$stored = [OIDC::class => [
             1 => ['id' => 1, 'name' => 'Acme', 'otherHosts' => $hosts] + $row,
-            2 => ['id' => 2, 'name' => 'Old', 'otherHosts' => 'disabled.example', 'enabled' => '0'] + $row
+            2 => ['id' => 2, 'name' => 'Old', 'otherHosts' => 'disabled.example', 'enabled' => '0'] + $row,
+            3 => ['id' => 3, 'name' => 'Third', 'otherHosts' => 'third.example', 'autoRedirect' => '0'] + $row
         ]];
         FOGController::$httphost = $asked;
         FOGController::$DB = FOGBase::$DB = new AddressDb();
@@ -223,9 +240,19 @@ namespace {
         (new \FOG\Plugins\OIDC\Hooks\OIDCLoginRedirect())->loginRedirect(['redirect' => &$redirect]);
         return $redirect;
     };
-    // Every URL that a request makes, on one host.
-    $everywhere = static function ($label, $host) use ($check, $start, $back, $logout, $login, $param) {
+    // The button of each provider on the login page, by provider.
+    $buttons = static function (array $ids) {
+        Route::$ids = ['oidc' => $ids];
+        $providers = [];
+        (new \FOG\Plugins\OIDC\Hooks\AddOIDCRoutes())->loginButtons(['providers' => &$providers]);
+        return array_combine($ids, array_column($providers, 'url'));
+    };
+    // Every URL that a request makes for provider 1, on one host. The local
+    // login page can be on another one.
+    $everywhere = static function ($label, $host, $local = null) use ($check, $start, $back, $logout, $login, $param, $buttons) {
         $at = "https://$host/fog/";
+        $asked = (string)FOGController::$httphost;
+        $stays = '' === $asked || strtolower($asked) === strtolower($host);
         $got = [
             'start' => $start(),
             'exchange' => $back(),
@@ -234,14 +261,16 @@ namespace {
                 'post_logout_redirect_uri'
             ),
             'logout with no provider session' => $logout([]),
-            'login page' => $login()
+            'login page' => $login(),
+            'button' => $buttons([1])[1]
         ];
         $want = [
             'start' => $at . 'ext/oidc/callback',
             'exchange' => $at . 'ext/oidc/callback',
             'logout' => $at . 'management/index.php',
-            'logout with no provider session' => $at . 'management/login.php',
-            'login page' => $at . 'ext/oidc/start?provider=1'
+            'logout with no provider session' => 'https://' . ($local ?? $host) . '/fog/management/login.php',
+            'login page' => $at . 'ext/oidc/start?provider=1',
+            'button' => ($stays ? '/fog/' : $at) . 'ext/oidc/start?provider=1'
         ];
         foreach ($want as $what => $url) {
             $check("$label: $what: " . var_export($got[$what], true), $url === $got[$what]);
@@ -298,13 +327,46 @@ namespace {
     FOGController::$settings['FOG_WEB_HOST'] = 'FOG.example/';
     $everywhere('FOG_WEB_HOST is listed', 'FOG.example');
 
+    $reset($list, 'disabled.example');
+    $check('a disabled provider has no other address', 'https://10.0.0.5/fog/ext/oidc/callback' === OIDC::redirectUri(new OIDC(2)));
+    // The address of another provider, which has it on its own page only.
+    foreach ([$list, '', null] as $hosts) {
+        $reset($hosts, 'third.example');
+        $everywhere('only provider 3 lists it, ' . json_encode($hosts), '10.0.0.5', 'third.example');
+    }
+
     /*
-     * 4. The list cannot be read.
+     * 4. The lists cannot be read. Core gives an empty provider for a failed
+     * read, and the read for the local login page fails by itself.
      */
     foreach ([false, 'throws'] as $answers) {
         $reset($list, 'listed.example');
         FOGController::$DB->answers = $answers;
-        $everywhere('failed read ' . json_encode($answers), '10.0.0.5');
+        $everywhere('failed read ' . json_encode($answers), 'listed.example', '10.0.0.5');
+        $unread = new OIDC(99);
+        foreach ([OIDC::redirectUri($unread), OIDC::postLogoutUri($unread), OIDC::startUrl($unread)] as $url) {
+            $check("a provider that was not read: $url", 0 === strpos($url, 'https://10.0.0.5/'));
+        }
+    }
+
+    /*
+     * The button, end to end. The session cookie belongs to the host of the
+     * start, so the provider must send the browser back to that same host.
+     */
+    foreach (['10.0.0.5', 'listed.example', 'third.example', 'unknown.example'] as $asked) {
+        foreach ([1 => 'listed.example', 3 => 'third.example'] as $id => $own) {
+            $reset($list, $asked);
+            $url = $buttons([1, 3])[$id];
+            $browser = parse_url($url, PHP_URL_HOST) ?: $asked;
+            FOGController::$httphost = $browser;
+            Route::$query = ['provider' => $param($url, 'provider')];
+            $back1 = parse_url((string)$param($run('start'), 'redirect_uri'), PHP_URL_HOST);
+            $check(
+                "the button of provider $id on $asked: starts on $browser, and comes back to $back1",
+                $browser === $back1 && $browser === ($asked === $own ? $own : '10.0.0.5')
+                    && $id === $_SESSION[OIDCFlow::SESSION_KEY]['provider']
+            );
+        }
     }
 
     /*
@@ -425,7 +487,8 @@ namespace {
         $reset('', '');
         $check("$way: 256 characters do not", false !== strpos((string)$save("$longest,ab"), 'too long') && [] === FOGController::$saved);
         $reset('', '');
-        $check("$way: no value is an empty list", null === $save(null) && '' === FOGController::$saved[0][1]['otherHosts']);
+        // Core writes '' for a null in this column.
+        $check("$way: no value is an empty list", null === $save(null) && '' === (string)FOGController::$saved[0][1]['otherHosts']);
     }
     $reset('', '');
     $check('a JSON list is refused', null !== $ways['model'](['listed.example']) && [] === FOGController::$saved);
@@ -471,8 +534,50 @@ namespace {
      * 8. The update from a table without the column (12 steps), and a new
      * table.
      */
+    // Before the update, a save that does not change the field leaves it out.
+    $writes = static function (callable $save) use ($reset) {
+        $reset("a.example\nb.example", '');
+        $row = FOGController::$stored[OIDC::class][1];
+        FOGController::$stored[OIDC::class] = FOGController::$stored[RecordedProvider::class] = [
+            1 => $row,
+            2 => ['otherHosts' => null] + $row,
+            3 => ['otherHosts' => ''] + $row,
+            4 => array_diff_key($row, ['otherHosts' => 1])
+        ];
+        $provider = $save();
+        return [isset($provider->wasSet['otherHosts']), count(FOGController::$saved)];
+    };
+    $edit = static function ($id, $posted) use ($page, $form) {
+        return static function () use ($id, $posted, $page, $form) {
+            $provider = new RecordedProvider($id);
+            $provider->wasSet = [];
+            $GLOBALS['rawPost'] = ['otherHosts' => $posted] + $form;
+            $GLOBALS['tab'] = 'oidc-general';
+            $_POST = ['enabled' => 'on'];
+            $page = $page(0);
+            $page->obj = $provider;
+            $page->editPost();
+            return $provider;
+        };
+    };
+    $rename = static function ($id) {
+        return static function () use ($id) {
+            $provider = new RecordedProvider($id);
+            $provider->wasSet = [];
+            $provider->set('name', 'new')->save();
+            return $provider;
+        };
+    };
+    foreach ([1 => "A.example\r\nb.example", 2 => '', 3 => null, 4 => ''] as $id => $same) {
+        $check("row $id: a save of another field leaves the list out", [false, 1] === $writes($rename($id)));
+        $check("row $id: the page with the same list leaves it out", [false, 1] === $writes($edit($id, $same)));
+        $check("row $id: the page with another list writes it", [true, 1] === $writes($edit($id, 'c.example')));
+    }
+    $check('the page with an empty list clears it', [true, 1] === $writes($edit(1, '')));
+
     $steps = (new OIDCManager())->schema();
-    $reset($list, 'listed.example');
+    // Core leaves out a field that the table does not have.
+    $reset(null, 'listed.example');
     FOGController::$DB->column = false;
     $everywhere('before the update', '10.0.0.5');
     $new = array_slice($steps, 12);

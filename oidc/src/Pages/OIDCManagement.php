@@ -87,7 +87,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
             $value
         )
         . '<small class="form-text text-muted">'
-        . _('Host names that people also open this server with, one per line, as the browser shows them. Add a port only if the browser shows one. A sign-in that starts on one of these names comes back to it. After you save a change, reload this page and register the new URIs that it shows at your provider. Leave empty to use the FOG web host only.')
+        . _('Host names that people also open this server with, one per line, as the browser shows them. Add a port only if the browser shows one. Enter an international name in its xn-- form. A sign-in that starts on one of these names comes back to it. After you save a change, reload this page and register the new URIs that it shows at your provider. Leave empty to use the FOG web host only.')
         . '</small>';
     }
     /**
@@ -716,7 +716,6 @@ class OIDCManagement extends \FOG\Base\FOGPage
             ->set('userClaim', filter_input(INPUT_POST, 'userClaim'))
             ->set('groupClaim', filter_input(INPUT_POST, 'groupClaim'))
             ->set('icon', trim((string)filter_input(INPUT_POST, 'icon')))
-            ->set('otherHosts', filter_input(INPUT_POST, 'otherHosts'))
             ->set('enabled', isset($_POST['enabled']) ? '1' : '0')
             ->set(
                 'jitProvision',
@@ -731,6 +730,12 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 'autoRedirect',
                 isset($_POST['autoRedirect']) ? '1' : '0'
             );
+
+        // Set only for a change, as in OIDC::save().
+        $hosts = OIDC::normalizeHosts(filter_input(INPUT_POST, 'otherHosts'));
+        if ($hosts !== (string)$this->obj->get('otherHosts')) {
+            $this->obj->set('otherHosts', $hosts);
+        }
 
         // The secret is only written when the admin actually typed one. An
         // empty field and the placeholder both mean "unchanged"; without
