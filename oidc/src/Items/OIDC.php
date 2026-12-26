@@ -110,7 +110,11 @@ class OIDC extends \FOG\Base\FOGController
         // FOG's own form (#17). Off by default; see the note on the column
         // in OIDCManager::createSql() for why this one in particular.
         'autoRedirect' => 'opAutoRedirect',
-        'icon' => 'opIcon'
+        'icon' => 'opIcon',
+        // The other host names that people open this server with, one per
+        // line. See absoluteUrl(). Last, because an import file without a
+        // header row is read by position.
+        'otherHosts' => 'opOtherHosts'
     ];
     /**
      * The fields core stores sealed.
@@ -243,6 +247,11 @@ class OIDC extends \FOG\Base\FOGController
             );
         }
 
+        $this->set(
+            'otherHosts',
+            self::normalizeHosts($this->get('otherHosts'))
+        );
+
         // Last, so it compares the values that are stored.
         $this->assertAssignable();
         return parent::save();
@@ -360,13 +369,87 @@ class OIDC extends \FOG\Base\FOGController
         return implode(' ', $scopes);
     }
     /**
+     * Normalize the list of other addresses: lower case, one per line, no
+     * duplicates.
+     *
+     * Each one is a DNS name, an IPv4 address or an IPv6 address in brackets,
+     * with an optional port. Anything else is refused: absoluteUrl() puts a
+     * saved value into the URLs that the browser and the provider get.
+     *
+     * @param string $hosts the list as supplied, by line or by comma
+     *
+     * @throws \Exception
+     * @return string
+     */
+    public static function normalizeHosts($hosts)
+    {
+        if (null !== $hosts && !is_scalar($hosts)) {
+            // A JSON list from the API. A cast would store the word "array".
+            throw new \Exception(
+                _('Enter the other addresses of this server as text, one per line')
+            );
+        }
+        $out = [];
+        foreach (preg_split('#[\r\n,]+#', (string)$hosts) as $host) {
+            $host = trim($host);
+            if ('' === $host) {
+                continue;
+            }
+            if (!self::_isHost(strtolower($host))) {
+                throw new \Exception(
+                    sprintf(
+                        _('This is not a host name or an IP address with an optional port: %s'),
+                        $host
+                    )
+                );
+            }
+            $out[strtolower($host)] = strtolower($host);
+        }
+        $out = implode("\n", $out);
+        if (strlen($out) > 255) {
+            // The column is VARCHAR(255). A cut name is another name.
+            throw new \Exception(
+                sprintf(
+                    _('The list of other addresses is too long: %s'),
+                    str_replace("\n", ', ', $out)
+                )
+            );
+        }
+        return $out;
+    }
+    /**
+     * Whether a value has the form of a host with an optional port.
+     *
+     * @param string $value the value, in lower case
+     *
+     * @return bool
+     */
+    private static function _isHost($value)
+    {
+        if (!preg_match('#^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$#D', $value, $match)
+            || (int)($match[2] ?? 0) > 65535
+        ) {
+            return false;
+        }
+        $host = $match[1];
+        if ('[' === $host[0]) {
+            return false !== filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6);
+        }
+        // A browser reads a name that ends in a number as an IPv4 address.
+        if (preg_match('#(^|\.)[0-9]+$#D', $host)) {
+            return false !== filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4);
+        }
+        $label = '(?!-)[a-z0-9-]{1,63}(?<!-)';
+        return strlen($host) <= 253
+            && 1 === preg_match("#^$label(\.$label)*$#D", $host);
+    }
+    /**
      * The redirect URI this server presents to a provider.
      *
-     * Built from FOG_WEB_HOST and FOG_WEB_ROOT rather than from the request,
-     * on purpose. The value has to be registered at the provider ahead of
-     * time and has to match byte for byte, so it must be one stable string
-     * an admin can copy -- and deriving it from the Host header would make
-     * it whatever the browser last claimed the server was called.
+     * Never the Host header as sent, on purpose. The value has to be
+     * registered at the provider ahead of time and has to match byte for
+     * byte, so it is FOG_WEB_HOST or a saved other address that an admin can
+     * copy from the management page. See absoluteUrl().
      *
      * https because the callback carries the authorization code.
      *
@@ -446,11 +529,10 @@ class OIDC extends \FOG\Base\FOGController
     /**
      * An absolute https URL for a path inside this FOG install.
      *
-     * Built from FOG_WEB_HOST and FOG_WEB_ROOT rather than from the request
-     * for the reason spelled out on redirectUri(): these values are
-     * registered at a provider ahead of time and compared byte for byte, so
-     * they cannot be whatever the browser last claimed the server was
-     * called.
+     * The host is FOG_WEB_HOST, or the host of the request when an enabled
+     * provider lists exactly that one (see _host()). The session cookie
+     * belongs to the name that the person opened, so a sign-in has to come
+     * back to it.
      *
      * @param string $path a path relative to the webroot
      *
@@ -458,7 +540,82 @@ class OIDC extends \FOG\Base\FOGController
      */
     public static function absoluteUrl($path)
     {
-        $host = trim((string)self::getSetting('FOG_WEB_HOST'), '/');
+        return self::_urlAt(self::_host(), $path);
+    }
+    /**
+     * The URLs of a path to register at a provider: the one for FOG_WEB_HOST
+     * first, and then one for each other address.
+     *
+     * The same list whichever address the request came in on.
+     *
+     * @param string $path       a path relative to the webroot
+     * @param string $otherHosts the saved other addresses, one per line
+     *
+     * @return array
+     */
+    public static function urlsToRegister($path, $otherHosts)
+    {
+        $main = self::_webHost();
+        $urls = [self::_urlAt($main, $path)];
+        foreach (array_filter(explode("\n", (string)$otherHosts)) as $host) {
+            if ($host !== strtolower($main)) {
+                $urls[] = self::_urlAt($host, $path);
+            }
+        }
+        return $urls;
+    }
+    /**
+     * FOG_WEB_HOST, as the URLs use it.
+     *
+     * @return string
+     */
+    private static function _webHost()
+    {
+        return trim((string)self::getSetting('FOG_WEB_HOST'), '/');
+    }
+    /**
+     * The host for the URLs of this request.
+     *
+     * The browser chooses the Host header, so it counts only when it is
+     * exactly a saved other address of an enabled provider. In every other
+     * case, also when the list cannot be read, it is FOG_WEB_HOST.
+     *
+     * @return string
+     */
+    private static function _host()
+    {
+        $main = self::_webHost();
+        $asked = strtolower((string)self::$httphost);
+        if ('' === $asked || $asked === strtolower($main)) {
+            return $main;
+        }
+        try {
+            // '1' and not 1: on a table from before schema step 8 the column
+            // is an ENUM, and a number there is the position of a member.
+            $rows = OIDCDatabase::readRows(
+                "SELECT `opOtherHosts` AS `hosts` FROM `OIDCProviders` WHERE `opEnabled` = '1'",
+                []
+            );
+        } catch (\Throwable $e) {
+            return $main;
+        }
+        foreach ($rows as $row) {
+            if (in_array($asked, explode("\n", (string)$row['hosts']), true)) {
+                return $asked;
+            }
+        }
+        return $main;
+    }
+    /**
+     * An absolute https URL for a path inside this FOG install, on one host.
+     *
+     * @param string $host the host, with its port if it has one
+     * @param string $path a path relative to the webroot
+     *
+     * @return string
+     */
+    private static function _urlAt($host, $path)
+    {
         return sprintf(
             'https://%s%s',
             $host,

@@ -115,7 +115,7 @@ namespace {
         'OIDC' => ['issuer' => 'https://idp', 'clientId' => 'fog', 'scopes' => 'openid', 'userClaim' => 'email', 'groupClaim' => 'groups', 'enabled' => '1'],
     ];
     // Values that save() accepts, for the fields that it validates.
-    $valid = ['tlsVerify' => 'never', 'tlsCaCert' => '/ca.pem', 'issuer' => 'https://other', 'scopes' => 'openid email', 'nestedGroups' => 'off'];
+    $valid = ['tlsVerify' => 'never', 'tlsCaCert' => '/ca.pem', 'issuer' => 'https://other', 'scopes' => 'openid email', 'nestedGroups' => 'off', 'otherHosts' => 'fog.example'];
     foreach ($rows as $ns => $row) {
         $item = "FOG\\Plugins\\$ns\\Items\\$ns";
         \FOG\Base\FOGController::$stored[$item] = [1 => ['id' => 1, 'name' => 'a'] + $row];

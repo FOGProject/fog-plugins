@@ -57,7 +57,8 @@ class OIDCManager extends \FOG\Base\FOGManagerController
                 'opAllowAPI',
                 'opSingleLogout',
                 'opAutoRedirect',
-                'opIcon'
+                'opIcon',
+                'opOtherHosts'
             ],
             [
                 'INTEGER',
@@ -76,9 +77,11 @@ class OIDCManager extends \FOG\Base\FOGManagerController
                 'TINYINT(1)',
                 'TINYINT(1)',
                 'TINYINT(1)',
+                'VARCHAR(255)',
                 'VARCHAR(255)'
             ],
             [
+                false,
                 false,
                 false,
                 false,
@@ -147,7 +150,9 @@ class OIDCManager extends \FOG\Base\FOGManagerController
                 // once. management/login.php (fogproject#1175) is the way
                 // back, and the management page names it next to the box.
                 "'0'",
-                "'far fa-id-badge'"
+                "'far fa-id-badge'",
+                // Empty: every URL uses FOG_WEB_HOST.
+                "''"
             ],
             [
                 // No UNIQUE index on opName. FOGController::save() issues an
@@ -156,6 +161,7 @@ class OIDCManager extends \FOG\Base\FOGManagerController
                 // use" into a silent overwrite of the first one rather than
                 // an error. Uniqueness is enforced by the page and by the
                 // model instead, where it can report itself.
+                false,
                 false,
                 false,
                 false,
@@ -338,6 +344,10 @@ class OIDCManager extends \FOG\Base\FOGManagerController
             // 11 - drop oidcLinkRequest. A new identity is never linked to an
             // account that exists, so its requests have no answer.
             \FOG\Items\Schema::dropTable('oidcLinkRequest'),
+            // 12 - the other addresses of this server, per provider. Empty,
+            // so an upgrade changes no URL.
+            "ALTER TABLE `OIDCProviders` ADD COLUMN `opOtherHosts` "
+            . "VARCHAR(255) NOT NULL DEFAULT ''",
         ];
     }
     /**

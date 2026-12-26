@@ -23,6 +23,7 @@
         {data: 'allowapi', visible: false},
         {data: 'singleLogout', visible: false},
         {data: 'autoRedirect', visible: false},
-        {data: 'icon', visible: false}
+        {data: 'icon', visible: false},
+        {data: 'otherHosts', visible: false}
     ]);
 })(jQuery);

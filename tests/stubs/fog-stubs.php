@@ -49,6 +49,12 @@ namespace FOG\Base {
          */
         public static $settings = [];
         /**
+         * The Host header of the request, as core keeps it.
+         *
+         * @var string
+         */
+        public static $httphost = '';
+        /**
          * The database handle. Null unless a test sets a fake.
          *
          * @var object|null
