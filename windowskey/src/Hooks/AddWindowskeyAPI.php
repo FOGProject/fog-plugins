@@ -58,6 +58,7 @@ class AddWindowskeyAPI extends \FOG\Base\Hook
         parent::__construct();
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
+            ['API_CLASS_POLICY', 'declareClassPolicy'],
             ['API_SENSITIVE_FIELDS', 'declareSensitiveFields'],
             ['CUSTOMIZE_DT_COLUMNS', 'customizeDT'],
         ]);
@@ -177,6 +178,19 @@ class AddWindowskeyAPI extends \FOG\Base\Hook
     {
         $arguments['always'][$this->node][] = 'key';
         $arguments['exempt']['windowskeyassociation'][] = 'windowskeyID';
+    }
+    /**
+     * Declares the v2 name of the field whose words run together.
+     *
+     * @param mixed $arguments The arguments to modify.
+     *
+     * @return void
+     */
+    public function declareClassPolicy($arguments)
+    {
+        $arguments['policies']['windowskeyassociation'] = [
+            'v2Fields' => ['windowskeyID' => 'windowsKeyId']
+        ];
     }
     /**
      * This function injects site elements for

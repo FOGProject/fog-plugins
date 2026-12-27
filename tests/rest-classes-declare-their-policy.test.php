@@ -67,14 +67,24 @@ $expect = [
         [
             'ldapusergrant' => ['adminOnly' => true, 'readDeleteOnly' => true],
             'ldapidentity' => ['adminOnly' => true, 'readDeleteOnly' => true],
-            'ldappastlink' => ['adminOnly' => true, 'readDeleteOnly' => true]
+            'ldappastlink' => ['adminOnly' => true, 'readDeleteOnly' => true],
+            'ldap' => [
+                'v2Path' => 'ldap-servers',
+                'v2Fields' => ['allowapi' => 'allowApi'],
+                'v2Values' => ['searchScope' => ['base' => ['0', ''], 'one-level' => ['1'], 'subtree' => ['2']]]
+            ],
+            'ldapgrouproleassociation' => ['v2Fields' => ['ldapgroupID' => 'ldapGroupId']],
+            'ldapgroupusergroupassociation' => ['v2Fields' => ['ldapgroupID' => 'ldapGroupId']]
         ]
     ],
     'oidc' => [
         $oidc,
         [
             'oidcidentity' => ['adminOnly' => true],
-            'oidcusergrant' => ['adminOnly' => true, 'readDeleteOnly' => true]
+            'oidcusergrant' => ['adminOnly' => true, 'readDeleteOnly' => true],
+            'oidc' => ['v2Path' => 'oidc-providers', 'v2Fields' => ['allowapi' => 'allowApi']],
+            'oidcgrouproleassociation' => ['v2Fields' => ['oidcgroupID' => 'oidcGroupId']],
+            'oidcgroupusergroupassociation' => ['v2Fields' => ['oidcgroupID' => 'oidcGroupId']]
         ]
     ]
 ];
@@ -114,9 +124,13 @@ foreach ($expect as $plugin => $row) {
 }
 
 // These are the whole set the plugins add that match no permission node. 'ldapgroup' and 'oidcgroup' match their own node, and
-// the *association classes match by their suffix, so they stay as they are.
+// the *association classes match by their suffix, so they declare no access
+// rule. A declaration of what /api/v2 calls things is no access rule.
 $mustDeclare = ['ldapidentity', 'ldappastlink', 'ldapusergrant', 'oidcidentity', 'oidcusergrant'];
-$all = array_merge(array_keys($ldap[0]), array_keys($oidc[0]));
+$access = static function (array $policy) {
+    return array_diff_key($policy, ['v2Path' => 1, 'v2Fields' => 1, 'v2Added' => 1, 'v2Values' => 1]) !== [];
+};
+$all = array_keys(array_filter(array_merge($ldap[0], $oidc[0]), $access));
 sort($all);
 if ($all !== $mustDeclare) {
     $fails[] = 'the plugins declare ' . json_encode($all) . ', expected '

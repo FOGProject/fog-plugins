@@ -68,7 +68,8 @@ class AddOIDCAPI extends \FOG\Base\Hook
     }
     /**
      * Declares the policy of the REST classes that match no permission
-     * node.
+     * node, and what /api/v2 calls the provider and the fields whose words run
+     * together.
      *
      * 'oidcidentity' links an OIDC subject to a FOG account, and whoever
      * holds the link signs in as that account. So it is admin-only, with
@@ -94,6 +95,16 @@ class AddOIDCAPI extends \FOG\Base\Hook
         $arguments['policies']['oidcusergrant'] = [
             'adminOnly' => true,
             'readDeleteOnly' => true
+        ];
+        $arguments['policies']['oidc'] = [
+            'v2Path' => 'oidc-providers',
+            'v2Fields' => ['allowapi' => 'allowApi']
+        ];
+        $arguments['policies']['oidcgrouproleassociation'] = [
+            'v2Fields' => ['oidcgroupID' => 'oidcGroupId']
+        ];
+        $arguments['policies']['oidcgroupusergroupassociation'] = [
+            'v2Fields' => ['oidcgroupID' => 'oidcGroupId']
         ];
     }
     /**

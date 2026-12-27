@@ -58,7 +58,19 @@ class AddWOLBroadcastAPI extends \FOG\Base\Hook
         parent::__construct();
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
+            ['API_CLASS_POLICY', 'declareClassPolicy'],
         ]);
+    }
+    /**
+     * Declares the path of the WOL broadcasts on /api/v2.
+     *
+     * @param mixed $arguments The arguments to modify.
+     *
+     * @return void
+     */
+    public function declareClassPolicy($arguments)
+    {
+        $arguments['policies'][$this->node] = ['v2Path' => 'wol-broadcasts'];
     }
     /**
      * This function injects site elements for

@@ -168,7 +168,9 @@ class AddLDAPAPI extends \FOG\Base\Hook
         ];
     }
     /**
-     * Declares the policy of the REST classes that match no permission node.
+     * Declares the policy of the REST classes that match no permission node,
+     * and what /api/v2 calls the server: its path, its run-together field and
+     * the values of its search scope.
      *
      * 'ldapusergrant' is the ledger of what this plugin granted to each
      * LDAP user. Only this plugin writes it, at sign in. It is a REST class
@@ -201,6 +203,24 @@ class AddLDAPAPI extends \FOG\Base\Hook
         $arguments['policies']['ldappastlink'] = [
             'adminOnly' => true,
             'readDeleteOnly' => true
+        ];
+        $arguments['policies']['ldap'] = [
+            'v2Path' => 'ldap-servers',
+            'v2Fields' => ['allowapi' => 'allowApi'],
+            // LDAP::_searchMethod() reads any other text as the base.
+            'v2Values' => [
+                'searchScope' => [
+                    'base' => ['0', ''],
+                    'one-level' => ['1'],
+                    'subtree' => ['2']
+                ]
+            ]
+        ];
+        $arguments['policies']['ldapgrouproleassociation'] = [
+            'v2Fields' => ['ldapgroupID' => 'ldapGroupId']
+        ];
+        $arguments['policies']['ldapgroupusergroupassociation'] = [
+            'v2Fields' => ['ldapgroupID' => 'ldapGroupId']
         ];
     }
     /**
