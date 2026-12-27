@@ -419,9 +419,9 @@
 "displayNameOn": {"type":"boolean"},
 "domain": {"maxLength":29,"type":["string","null"]},
 "etag": {"readOnly":true,"type":"string"},
-"grpMemberAttr": {"maxLength":255,"type":"string"},
-"grpNamAttr": {"maxLength":255,"type":"string"},
-"grpSearchDn": {"type":"string"},
+"groupMemberAttr": {"maxLength":255,"type":"string"},
+"groupNameAttr": {"maxLength":255,"type":"string"},
+"groupSearchDn": {"type":"string"},
 "id": {"readOnly":true,"type":"integer"},
 "isLdaps": {"type":"boolean"},
 "kerberos": {"type":"boolean"},
@@ -435,7 +435,7 @@
 "tlsCaCert": {"maxLength":255,"type":"string"},
 "tlsVerify": {"$ref":"#/components/schemas/ExtLdapServerTlsVerify"},
 "useGroupMatch": {"type":"boolean"},
-"userNamAttr": {"maxLength":255,"type":"string"}
+"userNameAttr": {"maxLength":255,"type":"string"}
 },
 "required": ["id"],
 "type": "object"
@@ -451,9 +451,9 @@
 "displayNameAttr": {"maxLength":255,"type":"string"},
 "displayNameOn": {"type":"boolean"},
 "domain": {"maxLength":29,"type":["string","null"]},
-"grpMemberAttr": {"maxLength":255,"type":"string"},
-"grpNamAttr": {"maxLength":255,"type":"string"},
-"grpSearchDn": {"type":"string"},
+"groupMemberAttr": {"maxLength":255,"type":"string"},
+"groupNameAttr": {"maxLength":255,"type":"string"},
+"groupSearchDn": {"type":"string"},
 "isLdaps": {"type":"boolean"},
 "kerberos": {"type":"boolean"},
 "kerberosRealms": {"maxLength":255,"type":"string"},
@@ -466,13 +466,13 @@
 "tlsCaCert": {"maxLength":255,"type":"string"},
 "tlsVerify": {"$ref":"#/components/schemas/ExtLdapServerTlsVerify"},
 "useGroupMatch": {"type":"boolean"},
-"userNamAttr": {"maxLength":255,"type":"string"}
+"userNameAttr": {"maxLength":255,"type":"string"}
 },
 "required": ["name","address","port","searchDn","searchScope","useGroupMatch"],
 "type": "object"
 },
 "ExtLdapServerField": {
-"enum": ["id","name","description","createdBy","createdTime","address","port","searchDn","userNamAttr","grpNamAttr","grpMemberAttr","searchScope","bindDn","grpSearchDn","useGroupMatch","displayNameOn","displayNameAttr","isLdaps","allowApi","nestedGroups","nestedDepth","tlsVerify","tlsCaCert","kerberos","kerberosRealms","domain","etag"],
+"enum": ["id","name","description","createdBy","createdTime","address","port","searchDn","userNameAttr","groupNameAttr","groupMemberAttr","searchScope","bindDn","groupSearchDn","useGroupMatch","displayNameOn","displayNameAttr","isLdaps","allowApi","nestedGroups","nestedDepth","tlsVerify","tlsCaCert","kerberos","kerberosRealms","domain","etag"],
 "type": "string"
 },
 "ExtLdapServerList": {
@@ -502,9 +502,9 @@
 "displayNameOn": {"type":"boolean"},
 "domain": {"maxLength":29,"type":["string","null"]},
 "etag": {"type":"string"},
-"grpMemberAttr": {"maxLength":255,"type":"string"},
-"grpNamAttr": {"maxLength":255,"type":"string"},
-"grpSearchDn": {"type":"string"},
+"groupMemberAttr": {"maxLength":255,"type":"string"},
+"groupNameAttr": {"maxLength":255,"type":"string"},
+"groupSearchDn": {"type":"string"},
 "id": {"readOnly":true,"type":"integer"},
 "isLdaps": {"type":"boolean"},
 "kerberos": {"type":"boolean"},
@@ -518,7 +518,7 @@
 "tlsCaCert": {"maxLength":255,"type":"string"},
 "tlsVerify": {"$ref":"#/components/schemas/ExtLdapServerTlsVerify"},
 "useGroupMatch": {"type":"boolean"},
-"userNamAttr": {"maxLength":255,"type":"string"}
+"userNameAttr": {"maxLength":255,"type":"string"}
 },
 "type": "object"
 },
@@ -536,9 +536,9 @@
 "displayNameOn": {"type":"boolean"},
 "domain": {"maxLength":29,"type":["string","null"]},
 "etag": {"type":"string"},
-"grpMemberAttr": {"maxLength":255,"type":"string"},
-"grpNamAttr": {"maxLength":255,"type":"string"},
-"grpSearchDn": {"type":"string"},
+"groupMemberAttr": {"maxLength":255,"type":"string"},
+"groupNameAttr": {"maxLength":255,"type":"string"},
+"groupSearchDn": {"type":"string"},
 "id": {"readOnly":true,"type":"integer"},
 "isLdaps": {"type":"boolean"},
 "kerberos": {"type":"boolean"},
@@ -552,9 +552,9 @@
 "tlsCaCert": {"maxLength":255,"type":"string"},
 "tlsVerify": {"$ref":"#/components/schemas/ExtLdapServerTlsVerify"},
 "useGroupMatch": {"type":"boolean"},
-"userNamAttr": {"maxLength":255,"type":"string"}
+"userNameAttr": {"maxLength":255,"type":"string"}
 },
-"required": ["name","description","address","port","searchDn","userNamAttr","grpNamAttr","grpMemberAttr","searchScope","bindDn","grpSearchDn","useGroupMatch","displayNameOn","displayNameAttr","isLdaps","allowApi","nestedGroups","nestedDepth","tlsVerify","tlsCaCert","kerberos","kerberosRealms","domain"],
+"required": ["name","description","address","port","searchDn","userNameAttr","groupNameAttr","groupMemberAttr","searchScope","bindDn","groupSearchDn","useGroupMatch","displayNameOn","displayNameAttr","isLdaps","allowApi","nestedGroups","nestedDepth","tlsVerify","tlsCaCert","kerberos","kerberosRealms","domain"],
 "type": "object"
 },
 "ExtLdapServerSearchScope": {
@@ -563,7 +563,7 @@
 "type": "string"
 },
 "ExtLdapServerSortField": {
-"enum": ["id","name","description","createdBy","createdTime","address","port","searchDn","userNamAttr","grpNamAttr","grpMemberAttr","searchScope","bindDn","grpSearchDn","useGroupMatch","displayNameOn","displayNameAttr","isLdaps","allowApi","nestedGroups","nestedDepth","tlsVerify","tlsCaCert","kerberos","kerberosRealms","domain","-id","-name","-description","-createdBy","-createdTime","-address","-port","-searchDn","-userNamAttr","-grpNamAttr","-grpMemberAttr","-searchScope","-bindDn","-grpSearchDn","-useGroupMatch","-displayNameOn","-displayNameAttr","-isLdaps","-allowApi","-nestedGroups","-nestedDepth","-tlsVerify","-tlsCaCert","-kerberos","-kerberosRealms","-domain"],
+"enum": ["id","name","description","createdBy","createdTime","address","port","searchDn","userNameAttr","groupNameAttr","groupMemberAttr","searchScope","bindDn","groupSearchDn","useGroupMatch","displayNameOn","displayNameAttr","isLdaps","allowApi","nestedGroups","nestedDepth","tlsVerify","tlsCaCert","kerberos","kerberosRealms","domain","-id","-name","-description","-createdBy","-createdTime","-address","-port","-searchDn","-userNameAttr","-groupNameAttr","-groupMemberAttr","-searchScope","-bindDn","-groupSearchDn","-useGroupMatch","-displayNameOn","-displayNameAttr","-isLdaps","-allowApi","-nestedGroups","-nestedDepth","-tlsVerify","-tlsCaCert","-kerberos","-kerberosRealms","-domain"],
 "type": "string"
 },
 "ExtLdapServerTlsVerify": {
@@ -1490,7 +1490,7 @@
 "get": {"operationId":"ExtLdapPastLink_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapPastLinkField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapPastLink"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldappastlink"}
 },
 "/ext/ldap-servers": {
-"get": {"operationId":"ExtLdapServer_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"address":{"$ref":"#/components/schemas/TextFilter"},"allowApi":{"$ref":"#/components/schemas/BooleanFilter"},"bindDn":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"displayNameAttr":{"$ref":"#/components/schemas/TextFilter"},"displayNameOn":{"$ref":"#/components/schemas/BooleanFilter"},"domain":{"$ref":"#/components/schemas/TextFilter"},"grpMemberAttr":{"$ref":"#/components/schemas/TextFilter"},"grpNamAttr":{"$ref":"#/components/schemas/TextFilter"},"grpSearchDn":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"isLdaps":{"$ref":"#/components/schemas/BooleanFilter"},"kerberos":{"$ref":"#/components/schemas/BooleanFilter"},"kerberosRealms":{"$ref":"#/components/schemas/TextFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"nestedDepth":{"$ref":"#/components/schemas/IntegerFilter"},"nestedGroups":{"$ref":"#/components/schemas/TextFilter"},"port":{"$ref":"#/components/schemas/IntegerFilter"},"searchDn":{"$ref":"#/components/schemas/TextFilter"},"searchScope":{"$ref":"#/components/schemas/NameFilter"},"tlsCaCert":{"$ref":"#/components/schemas/TextFilter"},"tlsVerify":{"$ref":"#/components/schemas/TextFilter"},"useGroupMatch":{"$ref":"#/components/schemas/BooleanFilter"},"userNamAttr":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.view"]}],"tags":["plugins"],"x-fog-permission":"ldap.view"},
+"get": {"operationId":"ExtLdapServer_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"address":{"$ref":"#/components/schemas/TextFilter"},"allowApi":{"$ref":"#/components/schemas/BooleanFilter"},"bindDn":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"displayNameAttr":{"$ref":"#/components/schemas/TextFilter"},"displayNameOn":{"$ref":"#/components/schemas/BooleanFilter"},"domain":{"$ref":"#/components/schemas/TextFilter"},"groupMemberAttr":{"$ref":"#/components/schemas/TextFilter"},"groupNameAttr":{"$ref":"#/components/schemas/TextFilter"},"groupSearchDn":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"isLdaps":{"$ref":"#/components/schemas/BooleanFilter"},"kerberos":{"$ref":"#/components/schemas/BooleanFilter"},"kerberosRealms":{"$ref":"#/components/schemas/TextFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"nestedDepth":{"$ref":"#/components/schemas/IntegerFilter"},"nestedGroups":{"$ref":"#/components/schemas/TextFilter"},"port":{"$ref":"#/components/schemas/IntegerFilter"},"searchDn":{"$ref":"#/components/schemas/TextFilter"},"searchScope":{"$ref":"#/components/schemas/NameFilter"},"tlsCaCert":{"$ref":"#/components/schemas/TextFilter"},"tlsVerify":{"$ref":"#/components/schemas/TextFilter"},"useGroupMatch":{"$ref":"#/components/schemas/BooleanFilter"},"userNameAttr":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.view"]}],"tags":["plugins"],"x-fog-permission":"ldap.view"},
 "post": {"operationId":"ExtLdapServer_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServer"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.create"]}],"tags":["plugins"],"x-fog-permission":"ldap.create"}
 },
 "/ext/ldap-servers/{id}": {

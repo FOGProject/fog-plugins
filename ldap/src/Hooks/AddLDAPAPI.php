@@ -206,7 +206,13 @@ class AddLDAPAPI extends \FOG\Base\Hook
         ];
         $arguments['policies']['ldap'] = [
             'v2Path' => 'ldap-servers',
-            'v2Fields' => ['allowapi' => 'allowApi'],
+            'v2Fields' => [
+                'allowapi' => 'allowApi',
+                'userNamAttr' => 'userNameAttr',
+                'grpNamAttr' => 'groupNameAttr',
+                'grpMemberAttr' => 'groupMemberAttr',
+                'grpSearchDN' => 'groupSearchDn'
+            ],
             // LDAP::_searchMethod() reads any other text as the base.
             'v2Values' => [
                 'searchScope' => [

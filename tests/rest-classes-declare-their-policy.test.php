@@ -70,7 +70,13 @@ $expect = [
             'ldappastlink' => ['adminOnly' => true, 'readDeleteOnly' => true],
             'ldap' => [
                 'v2Path' => 'ldap-servers',
-                'v2Fields' => ['allowapi' => 'allowApi'],
+                'v2Fields' => [
+                    'allowapi' => 'allowApi',
+                    'userNamAttr' => 'userNameAttr',
+                    'grpNamAttr' => 'groupNameAttr',
+                    'grpMemberAttr' => 'groupMemberAttr',
+                    'grpSearchDN' => 'groupSearchDn'
+                ],
                 'v2Values' => ['searchScope' => ['base' => ['0', ''], 'one-level' => ['1'], 'subtree' => ['2']]]
             ],
             'ldapgrouproleassociation' => ['v2Fields' => ['ldapgroupID' => 'ldapGroupId']],
