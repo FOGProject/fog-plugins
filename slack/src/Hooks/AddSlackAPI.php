@@ -58,6 +58,7 @@ class AddSlackAPI extends \FOG\Base\Hook
         parent::__construct();
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
+            ['API_CLASS_POLICY', 'declareClassPolicy'],
             ['API_SENSITIVE_FIELDS', 'declareSensitiveFields'],
             ['CUSTOMIZE_DT_COLUMNS', 'customizeDT'],
         ]);
@@ -149,6 +150,17 @@ class AddSlackAPI extends \FOG\Base\Hook
                     ];
             }
         }
+    }
+    /**
+     * Declares the path of the Slack accounts on /api/v2.
+     *
+     * @param mixed $arguments The arguments to modify.
+     *
+     * @return void
+     */
+    public function declareClassPolicy($arguments)
+    {
+        $arguments['policies'][$this->node] = ['v2Path' => 'slack-accounts'];
     }
     /**
      * This function injects slack elements for

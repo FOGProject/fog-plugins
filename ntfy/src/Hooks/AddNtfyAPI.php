@@ -60,6 +60,7 @@ class AddNtfyAPI extends \FOG\Base\Hook
         parent::__construct();
         $this->registerInstalled([
             ['API_VALID_CLASSES', 'injectAPIElements'],
+            ['API_CLASS_POLICY', 'declareClassPolicy'],
             ['API_SENSITIVE_FIELDS', 'declareSensitiveFields'],
         ]);
     }
@@ -78,6 +79,17 @@ class AddNtfyAPI extends \FOG\Base\Hook
     public function declareSensitiveFields($arguments)
     {
         $arguments['always'][$this->node][] = 'credentials';
+    }
+    /**
+     * Declares the path of the ntfy topics on /api/v2.
+     *
+     * @param mixed $arguments The arguments to modify.
+     *
+     * @return void
+     */
+    public function declareClassPolicy($arguments)
+    {
+        $arguments['policies'][$this->node] = ['v2Path' => 'ntfy-topics'];
     }
     /**
      * This function injects ntfy elements for
