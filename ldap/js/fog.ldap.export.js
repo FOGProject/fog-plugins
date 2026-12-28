@@ -32,8 +32,10 @@
         {data: 'tlsCaCert', visible: false},
         {data: 'kerberos', visible: false},
         {data: 'kerberosRealms', visible: false},
-        // The last one: the page has no header for it before the update of
-        // the plugin adds the column, and slice() then leaves it out.
-        {data: 'domain', visible: false}
+        // The last two: the page has no header for one before the update of
+        // the plugin adds its column, and slice() then leaves it out. The
+        // update adds them in this order.
+        {data: 'domain', visible: false},
+        {data: 'otherHosts', visible: false}
     ].slice(0, $table.find('thead th').length));
 })(jQuery);

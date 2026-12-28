@@ -111,10 +111,10 @@ namespace {
                 . '/>';
         }
 
-        public static function makeTextarea($class, $name, $placeholder = '', $id = '', $value = '')
+        public static function makeTextarea($class, $name, $placeholder = '', $id = '', $value = '', $required = false, $autocomplete = false, $extra = '')
         {
             return '<textarea class="' . $class . '" name="' . $name . '" id="'
-                . ($id ?: $name) . '">' . \Initiator::e($value) . '</textarea>';
+                . ($id ?: $name) . '"' . ($extra ? " $extra" : '') . '>' . \Initiator::e($value) . '</textarea>';
         }
 
         public static function selectForm(
@@ -227,13 +227,19 @@ namespace FOG\Base {
 namespace FOG\Auth {
     class Authorization
     {
+        /** Whether the caller has full access. A test can take it away. */
+        public static $full = true;
+
         public static function can($perm)
         {
-            return true;
+            return self::$full;
         }
 
         public static function assertPermission($perm, $message = '')
         {
+            if (!self::$full) {
+                throw new \Exception($message, 403);
+            }
         }
 
         public static function adminExistsGiven(array $changes)

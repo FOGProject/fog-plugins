@@ -238,6 +238,66 @@ class LDAPManagement extends \FOG\Base\FOGPage
         return ['on' => $on, 'realms' => $realms];
     }
     /**
+     * Sets the posted other addresses on a server, when they changed.
+     *
+     * A form without the field, from before the update of the plugin, leaves
+     * the list as it is.
+     *
+     * @param LDAP $server the server
+     *
+     * @throws \Exception when an address is not valid
+     * @return void
+     */
+    private static function _setOtherHosts(LDAP $server)
+    {
+        $posted = filter_input(INPUT_POST, 'otherHosts');
+        if (null !== $posted) {
+            $hosts = LDAP::normalizeHosts($posted);
+            if ($hosts !== (string)$server->get('otherHosts')) {
+                $server->set('otherHosts', $hosts);
+            }
+        }
+    }
+    /**
+     * The field for the other addresses, once the table has the column.
+     *
+     * @param string $labelClass the class of the label
+     * @param string $value      the value to show
+     * @param string $rule       the conditional rule of the field
+     *
+     * @return array one label and its field, or none
+     */
+    private static function _otherHostsField($labelClass, $value, $rule)
+    {
+        try {
+            if (!LDAP::hasOtherHosts()) {
+                return [];
+            }
+        } catch (\Throwable $e) {
+            return [];
+        }
+        return [
+            self::makeLabel(
+                $labelClass,
+                'otherHosts',
+                _('Other addresses of this server')
+            ) => self::makeTextarea(
+                'form-control ldapotherhosts-input',
+                'otherHosts',
+                'fog.example.com',
+                'otherHosts',
+                $value,
+                false,
+                false,
+                $rule
+            )
+            . '<small class="form-text text-muted">'
+            // Escaped, or the browser takes <name> for a tag.
+            . \Initiator::e(_('Host names that people also open this FOG server with, one per line, as the browser shows them. Add a port only if the browser shows one. Enter an international name in its xn-- form. A Kerberos sign-in that starts on one of these names stays on it. Each name needs its own HTTP/<name> entry in the keytab, or Windows gives no ticket. Leave empty to use the FOG web host only.'))
+            . '</small>'
+        ];
+    }
+    /**
      * The domain as plain text, once the table has the column. FOG sets it, and
      * only a FOG with the Directory sign-in page uses it.
      *
@@ -306,7 +366,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
      * FOGPage::fieldWhen() (FOG 1.8) gets '', and its form does not change.
      *
      * A field also stays on the screen while it holds a value that the server
-     * can refuse: tlsCaCert, nestedGroups, nestedDepth and kerberosRealms.
+     * can refuse: tlsCaCert, nestedGroups, nestedDepth, kerberosRealms and
+     * otherHosts.
      *
      * The useGroupMatch checkbox has the id "groupmatch".
      *
@@ -356,6 +417,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 [$kerberos, ['kerberosRealms' => $set]],
                 in_array('kerberosRealms', $storedGaps, true) ? [] : $kerberos
             ),
+            'otherHosts' => $when([$kerberos, ['otherHosts' => $set]]),
             'bindDN' => $when(
                 [],
                 in_array('bindDN', $storedGaps, true) ? [] : $kerberos
@@ -530,6 +592,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             null !== filter_input(INPUT_POST, 'kerberos') ? 'checked' : ''
         );
         $kerberosRealms = filter_input(INPUT_POST, 'kerberosRealms');
+        $otherHosts = filter_input(INPUT_POST, 'otherHosts');
         $useGroupMatch = isset($_POST['useGroupMatch']);
         $useMatch = (
             $useGroupMatch ?
@@ -793,7 +856,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
             )
             . '<small class="form-text text-muted">'
             . _('Comma-separated, for example CORP.EXAMPLE.COM')
-            . '</small>',
+            . '</small>'
+        ] + self::_otherHostsField($labelClass, $otherHosts, $rules['otherHosts']) + [
             self::makeLabel(
                 $labelClass,
                 'template',
@@ -1089,6 +1153,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                     ->set('kerberos', $kerberos['on'])
                     ->set('kerberosRealms', $kerberos['realms'])
                     ->set('displayNameAttr', $displayNameAttr);
+                self::_setOtherHosts($LDAP);
                 // The name is unique, and a plain save() would overwrite the
                 // server that took it after the check above. An older core
                 // has no other save.
@@ -1236,6 +1301,10 @@ class LDAPManagement extends \FOG\Base\FOGPage
         $kerberosRealms = (
             filter_input(INPUT_POST, 'kerberosRealms')
             ?? $this->obj->get('kerberosRealms')
+        );
+        $otherHosts = (
+            filter_input(INPUT_POST, 'otherHosts')
+            ?? $this->obj->get('otherHosts')
         );
         $useGroupMatch = (
             isset($_POST['useGroupMatch']) ?: $this->obj->get('useGroupMatch')
@@ -1501,7 +1570,8 @@ class LDAPManagement extends \FOG\Base\FOGPage
             )
             . '<small class="form-text text-muted">'
             . _('Comma-separated, for example CORP.EXAMPLE.COM')
-            . '</small>',
+            . '</small>'
+        ] + self::_otherHostsField($labelClass, $otherHosts, $rules['otherHosts']) + [
             self::makeLabel(
                 $labelClass,
                 'template',
@@ -1798,6 +1868,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
             ->set('kerberos', $kerberos['on'])
             ->set('kerberosRealms', $kerberos['realms'])
             ->set('displayNameAttr', $displayNameAttr);
+        self::_setOtherHosts($this->obj);
         // The edit form no longer renders the stored password back into the
         // field, so an empty submission means "leave it as it is" rather
         // than "clear it". Without this an admin editing any other setting

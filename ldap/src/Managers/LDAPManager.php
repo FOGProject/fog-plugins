@@ -89,7 +89,10 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 'lsKerberosRealms',
                 // The domain that a person signs in with. See schema()
                 // step 35.
-                'lsDomain'
+                'lsDomain',
+                // The other addresses of this FOG server. See schema()
+                // step 38.
+                'lsOtherHosts'
             ],
             [
                 'INTEGER',
@@ -129,7 +132,8 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 'VARCHAR(255)',
                 'TINYINT(1)',
                 'VARCHAR(255)',
-                'VARCHAR(29)'
+                'VARCHAR(29)',
+                'VARCHAR(255)'
             ],
             [
                 false,
@@ -162,7 +166,8 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 false,
                 false,
                 // The domain is NULL when there is none: it is unique.
-                true
+                true,
+                false
             ],
             [
                 false,
@@ -205,7 +210,9 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 // Off: Kerberos sign-in is something an admin turns on.
                 '0',
                 '',
-                false
+                false,
+                // Empty: every URL uses FOG_WEB_HOST.
+                "''"
             ],
             [
                 'lsID',
@@ -1118,6 +1125,12 @@ class LDAPManager extends \FOG\Base\FOGManagerController
                 }
                 return \FOG\Db\SchemaReconciler::applyConstraints('ldap');
             },
+            // 38 - the other addresses of this FOG server, for Kerberos
+            // sign-in. Empty, so an upgrade changes no URL. applyUpdates()
+            // tolerates 1060, so a new install, which has the column from
+            // createSql(), runs it harmlessly.
+            "ALTER TABLE `LDAPServers` ADD COLUMN `lsOtherHosts` "
+            . "VARCHAR(255) NOT NULL DEFAULT ''",
         ];
     }
     /**
