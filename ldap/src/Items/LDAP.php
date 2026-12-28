@@ -727,7 +727,8 @@ class LDAP extends \FOG\Base\FOGController
         parent::__construct($data);
     }
     /**
-     * Whether the column of the domain exists.
+     * Whether the column of the domain exists. The same query answers for the
+     * column of the other addresses, see hasOtherHosts().
      *
      * @throws \Exception when the database cannot answer
      * @return bool

@@ -246,7 +246,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
      * @param LDAP $server the server
      *
      * @throws \Exception when an address is not valid
-     * @return LDAP the server
+     * @return void
      */
     private static function _setOtherHosts(LDAP $server)
     {
@@ -257,7 +257,6 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 $server->set('otherHosts', $hosts);
             }
         }
-        return $server;
     }
     /**
      * The field for the other addresses, once the table has the column.

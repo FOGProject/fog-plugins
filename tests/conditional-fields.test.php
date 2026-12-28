@@ -100,7 +100,7 @@ namespace {
             $column->setValue(null, $has);
         }
 
-        $page =static function ($class, array $stored) {
+        $page = static function ($class, array $stored) {
             $page = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
             $obj = new \ReflectionProperty($class, 'obj');
             // PHP 7.4 and 8.0 need setAccessible(). PHP 8.5 warns about it.

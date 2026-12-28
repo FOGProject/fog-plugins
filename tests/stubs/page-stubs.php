@@ -114,7 +114,7 @@ namespace {
         public static function makeTextarea($class, $name, $placeholder = '', $id = '', $value = '', $required = false, $autocomplete = false, $extra = '')
         {
             return '<textarea class="' . $class . '" name="' . $name . '" id="'
-                . ($id ?: $name) . '"' . ($extra ? " $extra" : '') . '>' .\Initiator::e($value) . '</textarea>';
+                . ($id ?: $name) . '"' . ($extra ? " $extra" : '') . '>' . \Initiator::e($value) . '</textarea>';
         }
 
         public static function selectForm(
