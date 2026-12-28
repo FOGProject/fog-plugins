@@ -77,6 +77,7 @@ $expect = [
                     'grpMemberAttr' => 'groupMemberAttr',
                     'grpSearchDN' => 'groupSearchDn'
                 ],
+                'v2Added' => ['otherHosts'],
                 'v2Values' => ['searchScope' => ['base' => ['0', ''], 'one-level' => ['1'], 'subtree' => ['2']]]
             ],
             'ldapgrouproleassociation' => ['v2Fields' => ['ldapgroupID' => 'ldapGroupId']],

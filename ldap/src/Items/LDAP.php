@@ -137,8 +137,12 @@ class LDAP extends \FOG\Base\FOGController
         // signs nobody in.
         'kerberos' => 'lsKerberos',
         'kerberosRealms' => 'lsKerberosRealms',
-        // The constructor takes it out while the column is missing.
-        'domain' => 'lsDomain'
+        // The constructor takes these two out while their column is missing.
+        'domain' => 'lsDomain',
+        // The other host names that people open this server with, one per
+        // line. See LDAPKerberos::absoluteUrl(). Last, because an import file
+        // without a header row is read by position.
+        'otherHosts' => 'lsOtherHosts'
     ];
     /**
      * The longest domain. FOG usernames have 50 characters at most, so this
@@ -151,6 +155,13 @@ class LDAP extends \FOG\Base\FOGController
      * @var bool|null
      */
     private static $_hasDomains = null;
+    /**
+     * Whether the column of the other addresses exists. hasDomains() asks for
+     * both in one query.
+     *
+     * @var bool
+     */
+    private static $_hasOtherHosts = false;
     /**
      * See domainNotes().
      *
@@ -600,6 +611,15 @@ class LDAP extends \FOG\Base\FOGController
         if (self::addresses($this->get('address')) === self::addresses($stored->get('address'))) {
             $stored->set('address', $this->get('address'));
         }
+        // save() stores the other addresses in one spelling. A list that it
+        // refuses is a change.
+        try {
+            if (self::normalizeHosts($this->get('otherHosts')) === self::normalizeHosts($stored->get('otherHosts'))) {
+                $stored->set('otherHosts', $this->get('otherHosts'));
+            }
+        } catch (\Exception $e) {
+            unset($e);
+        }
         $changed = $id < 1;
         // save() ignores a domain that a caller sets.
         foreach (array_diff(array_keys($this->databaseFields), ['id', 'name', 'description', 'domain']) as $key) {
@@ -657,6 +677,11 @@ class LDAP extends \FOG\Base\FOGController
         $this->set('tlsCaCert', trim((string)$this->get('tlsCaCert')));
         self::assertValidCaCertPath($this->get('tlsCaCert'));
         $this->_assertAddressesValid();
+        // Set only for a change, because core writes each field that was set.
+        $hosts = self::normalizeHosts($this->get('otherHosts'));
+        if ($hosts !== (string)$this->get('otherHosts')) {
+            $this->set('otherHosts', $hosts);
+        }
         $row = $this->_keepStoredDomain();
         // Before the probe below, which connects to the new address.
         $this->assertAssignable();
@@ -673,7 +698,8 @@ class LDAP extends \FOG\Base\FOGController
         return $saved;
     }
     /**
-     * Takes the domain out of the fields while its column is missing.
+     * Takes the domain and the other addresses out of the fields while their
+     * column is missing.
      *
      * The files of a new release arrive before an administrator runs the
      * update of the plugin. Core names every field when it reads a row, and
@@ -686,13 +712,17 @@ class LDAP extends \FOG\Base\FOGController
     {
         try {
             $has = self::hasDomains();
+            $hasHosts = self::hasOtherHosts();
         } catch (\Throwable $e) {
             // Without an answer there is no domain here. A sign-in asks
             // domains(), and that one throws.
-            $has = false;
+            $has = $hasHosts = false;
         }
         if (!$has) {
             unset($this->databaseFields['domain']);
+        }
+        if (!$hasHosts) {
+            unset($this->databaseFields['otherHosts']);
         }
         parent::__construct($data);
     }
@@ -706,15 +736,28 @@ class LDAP extends \FOG\Base\FOGController
     {
         if (null === self::$_hasDomains) {
             $rows = LDAPDatabase::readRows(
-                'SELECT COUNT(*) AS `n` FROM `information_schema`.`COLUMNS` '
+                "SELECT SUM(LOWER(`COLUMN_NAME`) = 'lsdomain') AS `n`, "
+                . "SUM(LOWER(`COLUMN_NAME`) = 'lsotherhosts') AS `hosts` "
+                . 'FROM `information_schema`.`COLUMNS` '
                 . 'WHERE `TABLE_SCHEMA` = DATABASE() '
-                . "AND LOWER(`TABLE_NAME`) = 'ldapservers' "
-                . "AND LOWER(`COLUMN_NAME`) = 'lsdomain'",
+                . "AND LOWER(`TABLE_NAME`) = 'ldapservers'",
                 []
             );
+            self::$_hasOtherHosts = (int)($rows[0]['hosts'] ?? 0) > 0;
             self::$_hasDomains = (int)($rows[0]['n'] ?? 0) > 0;
         }
         return self::$_hasDomains;
+    }
+    /**
+     * Whether the column of the other addresses exists.
+     *
+     * @throws \Exception when the database cannot answer
+     * @return bool
+     */
+    public static function hasOtherHosts()
+    {
+        self::hasDomains();
+        return self::$_hasOtherHosts;
     }
     /**
      * The domains, by server. Servers without one are not in the list.
@@ -3306,6 +3349,83 @@ class LDAP extends \FOG\Base\FOGController
             );
         }
         return $list;
+    }
+    /**
+     * Normalize the list of other addresses: lower case, one per line, no
+     * duplicates.
+     *
+     * Each one is a DNS name, an IPv4 address or an IPv6 address in brackets,
+     * with an optional port. Anything else is refused: a saved value goes
+     * into the URLs of LDAPKerberos::absoluteUrl().
+     *
+     * Copied from the OIDC plugin, so this plugin does not depend on it.
+     *
+     * @param string $hosts the list as supplied, by line or by comma
+     *
+     * @throws \Exception
+     * @return string
+     */
+    public static function normalizeHosts($hosts)
+    {
+        if (null !== $hosts && !is_scalar($hosts)) {
+            // A JSON list from the API. A cast would store the word "array".
+            throw new \Exception(
+                _('Enter the other addresses of this server as text, one per line')
+            );
+        }
+        $out = [];
+        foreach (preg_split('#[\r\n,]+#', (string)$hosts) as $host) {
+            $host = trim($host);
+            if ('' === $host) {
+                continue;
+            }
+            if (!self::_isHost(strtolower($host))) {
+                throw new \Exception(
+                    sprintf(
+                        _('This is not a host name or an IP address with an optional port: %s'),
+                        $host
+                    )
+                );
+            }
+            $out[strtolower($host)] = strtolower($host);
+        }
+        $out = implode("\n", $out);
+        if (strlen($out) > 255) {
+            // The column is VARCHAR(255). A cut name is another name.
+            throw new \Exception(
+                sprintf(
+                    _('The list of other addresses is too long: %s'),
+                    str_replace("\n", ', ', $out)
+                )
+            );
+        }
+        return $out;
+    }
+    /**
+     * Whether a value has the form of a host with an optional port.
+     *
+     * @param string $value the value, in lower case
+     *
+     * @return bool
+     */
+    private static function _isHost($value)
+    {
+        if (!preg_match('#^(\[[0-9a-f:.]+\]|[a-z0-9.-]+)(?::([1-9][0-9]{0,4}))?$#D', $value, $match)
+            || (int)($match[2] ?? 0) > 65535
+        ) {
+            return false;
+        }
+        $host = $match[1];
+        if ('[' === $host[0]) {
+            return false !== filter_var(substr($host, 1, -1), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6);
+        }
+        // A browser reads a name that ends in a number as an IPv4 address.
+        if (preg_match('#(^|\.)[0-9]+$#D', $host)) {
+            return false !== filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_IPV4);
+        }
+        $label = '(?!-)[a-z0-9-]{1,63}(?<!-)';
+        return strlen($host) <= 253
+            && 1 === preg_match("#^$label(\.$label)*$#D", $host);
     }
     /**
      * Looks a user up without that user's password.

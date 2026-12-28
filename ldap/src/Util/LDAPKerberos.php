@@ -269,18 +269,68 @@ class LDAPKerberos extends \FOG\Base\FOGBase
     /**
      * An absolute https URL for a path inside this FOG install.
      *
+     * The host is FOG_WEB_HOST, or the host of the request when it is
+     * exactly a saved other address. See _host().
+     *
      * @param string $path a path relative to the webroot
      *
      * @return string
      */
     public static function absoluteUrl($path)
     {
-        $host = trim((string)self::getSetting('FOG_WEB_HOST'), '/');
         return sprintf(
             'https://%s%s',
-            $host,
+            self::_host(),
             rtrim(self::webrootBase(), '/') . '/' . ltrim((string)$path, '/')
         );
+    }
+    /**
+     * The host for the URLs of this request.
+     *
+     * The browser chooses the Host header, so it counts only when it is
+     * exactly one of the saved addresses. In every other case it is
+     * FOG_WEB_HOST, in its own spelling.
+     *
+     * Copied from the OIDC plugin, for the reason on webrootBase().
+     *
+     * @return string
+     */
+    private static function _host()
+    {
+        $main = trim((string)self::getSetting('FOG_WEB_HOST'), '/');
+        $asked = strtolower((string)self::$httphost);
+        if ('' === $asked
+            || $asked === strtolower($main)
+            || !in_array($asked, self::_otherHosts(), true)
+        ) {
+            return $main;
+        }
+        return $asked;
+    }
+    /**
+     * The other addresses of every server that has Kerberos sign-in on.
+     *
+     * All of them together, because one sign-in URL serves every server. A
+     * list that cannot be read is empty, also before the update of the plugin
+     * adds the column: the login page must show in both cases.
+     *
+     * @return array the addresses, in lower case as LDAP::save() stores them
+     */
+    private static function _otherHosts()
+    {
+        $hosts = [];
+        try {
+            $rows = LDAPDatabase::readRows(
+                'SELECT `lsOtherHosts` AS `hosts` FROM `LDAPServers` WHERE `lsKerberos` = 1',
+                []
+            );
+            foreach ($rows as $row) {
+                $hosts = array_merge($hosts, explode("\n", (string)$row['hosts']));
+            }
+        } catch (\Throwable $e) {
+            return [];
+        }
+        return $hosts;
     }
     /**
      * The configured webroot, with a leading and a trailing slash.

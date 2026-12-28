@@ -293,10 +293,12 @@ namespace {
     FOGController::$newId = 0;
 
     // No test here can run the script. Core puts the headers in the order of
-    // the fields, and the domain must be the one that slice() leaves out.
+    // the fields, and slice() leaves out the last ones. The update adds the
+    // domain first, and the other addresses after it.
     preg_match_all('/\{data: \'(\w+)\'/', file_get_contents("$root/ldap/js/fog.ldap.export.js"), $exported);
-    $check('the export has the domain, as its last column', 'domain' === end($exported[1]));
-    $check('the domain is the last field', 'domain' === array_key_last((new ReflectionClass(LDAP::class))->getDefaultProperties()['databaseFields']));
+    $last = ['domain', 'otherHosts'];
+    $check('the export has the domain and the other addresses, as its last columns', $last === array_slice($exported[1], -2));
+    $check('they are the last fields', $last === array_slice(array_keys((new ReflectionClass(LDAP::class))->getDefaultProperties()['databaseFields']), -2));
 
     /*
      * The update of the plugin.

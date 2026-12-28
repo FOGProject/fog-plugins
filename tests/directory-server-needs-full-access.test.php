@@ -68,14 +68,14 @@ namespace {
             return '*' === $perm && DirectoryServerAuthorization::$full;
         }
     }
-    /** Only says that LDAPServers has its domain column, and its rows. */
+    /** Only says that LDAPServers has its newer columns, and its rows. */
     class DirectoryServerDb
     {
         public $error = false;
         private $_rows = [];
         public function query($sql)
         {
-            $this->_rows = false !== strpos($sql, "'lsdomain'") ? [['n' => 1]] : [];
+            $this->_rows = false !== strpos($sql, "'lsdomain'") ? [['n' => 1, 'hosts' => 1]] : [];
             if (false !== strpos($sql, '`lsDomain` AS `domain`')) {
                 foreach (\FOG\Base\FOGController::$stored['FOG\Plugins\LDAP\Items\LDAP'] ?? [] as $row) {
                     $this->_rows[] = ['id' => $row['id'], 'name' => $row['name'], 'base' => $row['searchDN'] ?? '', 'domain' => $row['domain'] ?? null];

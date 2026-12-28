@@ -91,8 +91,16 @@ namespace {
         require $root . '/oidc/src/Items/OIDC.php';
         require $root . '/oidc/src/Pages/OIDCManagement.php';
         require $root . '/directorygroups/src/Pages/DirectoryDomainManagement.php';
+        // The answer of the database: the column of the other addresses only.
+        foreach (['_hasDomains' => false, '_hasOtherHosts' => true] as $name => $has) {
+            $column = new \ReflectionProperty(\FOG\Plugins\LDAP\Items\LDAP::class, $name);
+            if (PHP_VERSION_ID < 80100) {
+                $column->setAccessible(true);
+            }
+            $column->setValue(null, $has);
+        }
 
-        $page = static function ($class, array $stored) {
+        $page =static function ($class, array $stored) {
             $page = (new \ReflectionClass($class))->newInstanceWithoutConstructor();
             $obj = new \ReflectionProperty($class, 'obj');
             // PHP 7.4 and 8.0 need setAccessible(). PHP 8.5 warns about it.
@@ -249,6 +257,7 @@ namespace {
         'nestedGroups' => ['show' => [$match, ['nestedGroups' => ['chain']]]],
         'nestedDepth' => ['show' => [$match + ['nestedGroups' => ['expand']], ['nestedDepth' => $set]]],
         'kerberosRealms' => ['show' => [$kerberos, ['kerberosRealms' => $set]], 'require' => $kerberos],
+        'otherHosts' => ['show' => [$kerberos, ['otherHosts' => $set]]],
         'bindDN' => ['require' => $kerberos],
         'bindPwd' => ['show' => $bind],
         'displayNameAttr' => ['show' => $display, 'require' => $display]

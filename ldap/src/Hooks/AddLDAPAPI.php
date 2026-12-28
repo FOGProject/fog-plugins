@@ -213,6 +213,8 @@ class AddLDAPAPI extends \FOG\Base\Hook
                 'grpMemberAttr' => 'groupMemberAttr',
                 'grpSearchDN' => 'groupSearchDn'
             ],
+            // Newer than the freeze of v2, so a PUT may leave it out.
+            'v2Added' => ['otherHosts'],
             // LDAP::_searchMethod() reads any other text as the base.
             'v2Values' => [
                 'searchScope' => [
