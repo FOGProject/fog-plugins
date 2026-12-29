@@ -91,6 +91,20 @@ class OIDCManagement extends \FOG\Base\FOGPage
         . '</small>';
     }
     /**
+     * The help below "Allow API". An older FOG does not keep an off of an
+     * administrator, so the text is not true there and does not show.
+     *
+     * @return string
+     */
+    private static function _allowApiHelp()
+    {
+        return OIDC::keepsApiOff()
+            ? '<small class="form-text text-muted">'
+            . _('Off: a person loses API access at their next sign-in here. Until then their User API Token still works. To stop it now, turn off API access of the person. On: a new person starts with API access, and an administrator can turn it off for one person.')
+            . '</small>'
+            : '';
+    }
+    /**
      * Read-only fields with the URLs to register at the provider.
      *
      * One for each address of this server. They do not depend on the address
@@ -545,7 +559,7 @@ class OIDCManagement extends \FOG\Base\FOGPage
                 -1,
                 -1,
                 $checked('allowapi')
-            ),
+            ) . self::_allowApiHelp(),
             self::makeLabel(
                 $this->_labelClass,
                 'singleLogout',

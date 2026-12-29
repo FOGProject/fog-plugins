@@ -69,6 +69,11 @@ namespace {
         $lock->setAccessible(true);
         $lock->setValue(null, false);
     };
+    // API access is off already. Otherwise the current core stores an off before
+    // the lock, and that stays after a refusal.
+    $isOff = static function () {
+        TableUser::$rows[3] = ['api' => '0', 'apiOffBy' => 'signin'] + TableUser::$rows[3];
+    };
     $holds = static function (array $roles, array $groups) {
         $has = [TableUser::$rows[3]['roles'], TableUser::$rows[3]['usergroups']];
         array_walk($has, 'sort');
@@ -178,6 +183,7 @@ namespace {
         $onLock = static function () {
             throw new \Exception('busy', 409);
         };
+        $isOff();
         $start = $state();
         $is('the lock is busy: refused, and nothing changes', 0 === $enter('kim') && $start === $state() && $refused('busy'));
 
@@ -271,11 +277,13 @@ namespace {
         TableDb::$credentials = [];
         // Core takes no role from anybody then.
         $given([['role', '3']], ['2']);
+        $isOff();
         $start = $state();
         $is('FOG has no administrator at all: core refuses', 0 === $enter('kim') && $start === $state() && $refused('core: no administrator would remain'));
         foreach (['any', 'interactiveOnly'] as $test) {
             $given([['role', '3']], ['2'], [], ['roles' => ['1']]);
             $adminUnread = $test;
+            $isOff();
             $start = $state();
             $is("the test for $test cannot be read: refused, and nothing changes", 0 === $enter('kim') && $start === $state() && $refused('database error'));
         }
@@ -291,31 +299,65 @@ namespace {
         foreach (['database error' => new \PDOException('SELECT secret'), 'core says no' => new \Exception('core says no')] as $text => $thrown) {
             $given([['role', '2']], ['1', '2']);
             $saveThrows = $thrown;
+            $isOff();
             $start = $state();
             $is("the save throws, and nothing goes: refused, and the log says \"$text\"", 0 === $enter('kim') && $start === $state() && $refused($text));
         }
         $given([['role', '2']], ['1', '2']);
         $saveFails = 1;
+        $saveThrows = null;
+        $isOff();
         $start = $state();
         $is('the save fails, and nothing goes: refused, and nothing is recorded', 0 === $enter('kim') && $start === $state() && $refused('database error'));
-        $saveThrows = null;
 
-        // Each read and each save under the lock fails in turn.
-        foreach (['failAfter' => 8, 'saveFails' => 2] as $what => $least) {
-            for ($i = 0; $i < 30; $i++) {
-                $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
-                $onLock = static function () use ($what, $i) {
-                    $GLOBALS[$what] = 'saveFails' === $what ? $i + 1 : $i;
-                };
-                $start = $state();
-                $got = $enter('kim');
-                if (3 === $got && $holds(['2', '5'], ['8'])) {
-                    break;
+        // Each read and each save under the lock fails in turn, by "Allow API"
+        // and the API access before.
+        $cases = [
+            'off, and off before' => ['0', ['api' => '0', 'apiOffBy' => 'signin']],
+            'off, and on before' => ['0', ['api' => '1', 'apiOffBy' => '']],
+            'on, and off before' => ['1', ['api' => '0', 'apiOffBy' => 'signin']]
+        ];
+        foreach ($cases as $case => list($allowed, $access)) {
+            foreach (['failAfter' => 8, 'saveFails' => 2] as $what => $least) {
+                $late = 0;
+                for ($i = 0; $i < 30; $i++) {
+                    $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+                    $servers[1]['row']['allowapi'] = $allowed;
+                    TableUser::$rows[3] = $access + TableUser::$rows[3];
+                    $onLock = static function () use ($what, $i) {
+                        $GLOBALS[$what] = 'saveFails' === $what ? $i + 1 : $i;
+                    };
+                    $start = $state();
+                    if (!$old && 'off, and on before' === $case) {
+                        // The off is stored before the lock, and it stays.
+                        $start[0][3] = ['api' => '0', 'apiOffBy' => 'signin'] + $start[0][3];
+                    }
+                    $got = $enter('kim');
+                    if (3 === $got && $holds(['2', '5'], ['8'])) {
+                        break;
+                    }
+                    $isRefused = 0 === $got && 1 === count(preg_grep('/was refused: /', $errorLog));
+                    if (!$old && '1' === $allowed && $holds(['2', '5'], ['8'])) {
+                        // The current core turns API access on after the lock.
+                        $late++;
+                        $is("$case, $what $i: refused, the grants are stored, and API access stays off", $isRefused && '0' === TableUser::$rows[3]['api']);
+                        continue;
+                    }
+                    $now = $state();
+                    ksort($start[0][3]);
+                    ksort($now[0][3]);
+                    $is("$case, $what $i: refused, and nothing changes" . ('1' === $access['api'] ? ' but the off' : ''), $isRefused && $start === $now);
                 }
-                $is("$what $i: refused, and nothing changes", 0 === $got && $start === $state() && 1 === count(preg_grep('/was refused: /', $errorLog)));
+                $is("$case, $what: each one was tried", $i >= $least && $i < 30);
+                $is("$case, $what: also the on of API access", (!$old && '1' === $allowed ? 1 : 0) === $late);
             }
-            $is("$what: each one was tried", $i >= $least && $i < 30);
         }
+        // The off itself fails.
+        $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
+        $start = $state();
+        $saveFails = $old ? null : 1;
+        $is('the off of API access fails: refused, and nothing changes', $old || (0 === $enter('kim') && $start === $state() && 0 === $asked));
+        $saveFails = null;
     }
 
     if (!$old) {

@@ -202,6 +202,16 @@ class OIDC extends \FOG\Base\FOGController
         }
     }
     /**
+     * Whether core keeps API access off when an administrator turned it off.
+     * On an older FOG each sign-in writes the setting of the provider over it.
+     *
+     * @return bool
+     */
+    public static function keepsApiOff()
+    {
+        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_API_OFF');
+    }
+    /**
      * Validate before storing.
      *
      * Every rule here is enforced in the model rather than on the management

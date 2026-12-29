@@ -298,9 +298,16 @@ namespace {
             $_SESSION['FOG_USER'] = $this->get('id');
         }
     }
-    /** The current core can also insert only. */
+    /** The current core can also insert only, and remembers who turned API access off. */
+    require $root . '/tests/stubs/api-off-by.php';
     class ProofNewUser extends ProofUser
     {
+        use ApiOffBy;
+        const SIGN_IN_KEEPS_API_OFF = true;
+        protected static function apiUnread($sql)
+        {
+            return FOGBase::$DB && FOGBase::$DB->isUnread($sql);
+        }
         public function plainInsert($on = true)
         {
             $this->plain = $on;
@@ -1720,6 +1727,7 @@ namespace {
         $check("the save throws, and nothing goes: refused with \"$text\"", !$enters() && [] === ProofUser::$sessions && $text === FOGBase::$message);
     }
     // A save fails: of the grants, and of the API access that goes off first.
+    // The current core stores API access itself, and has its own text.
     $lee = ['roles' => ['1']];
     foreach (['nothing goes' => [['1', '2'], '0'], 'the API access goes' => [['1', '2'], '1'], 'also a role goes' => [['1'], '1']] as $label => list($gives, $api)) {
         $admin([['role', '2']], $gives, [], $lee);
@@ -1728,7 +1736,8 @@ namespace {
         $start = $state();
         $check(
             "the first save fails, $label: refused, and nothing is recorded",
-            !$enters() && $start === $state() && [] === ProofUser::$sessions && 'The database could not be read' === FOGBase::$message
+            !$enters() && $start === $state() && [] === ProofUser::$sessions
+            && ($api && !$old ? 'The API access of the account could not be stored.' : 'The database could not be read') === FOGBase::$message
         );
         $check('the next sign-in stores all', $enters() && $holds(array_merge($gives, ['5']), ['8']) && '0' === ProofUser::$rows[7]['api']);
     }

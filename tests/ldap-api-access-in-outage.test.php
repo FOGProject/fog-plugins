@@ -53,7 +53,9 @@ namespace {
     $directory['groups'] = ['cn=fog-admins,dc=x' => ['cn' => ['fog-admins'], 'member' => [$dn]]];
 
     // $api holds the API setting of each server, $stored that of the account.
-    $start = static function (array $api, $stored) use ($directory) {
+    // $offBy says who turned an off of the account off: a sign-in, or '' for an
+    // administrator.
+    $start = static function (array $api, $stored, $offBy = 'signin') use ($directory) {
         $GLOBALS['servers'] = $GLOBALS['mapped'] = [];
         foreach ($api as $i => $allowed) {
             $id = $i + 1;
@@ -68,7 +70,7 @@ namespace {
         \FOG\Db\PDODB::$throwOnQueryError = false;
         TableUser::$rows = null === $stored ? [] : [3 => [
             'id' => 3, 'name' => 'kim', 'authsource' => 'ldap', 'password' => 'x',
-            'api' => $stored, 'roles' => ['1', '5'], 'usergroups' => []
+            'api' => $stored, 'apiOffBy' => '0' === $stored ? $offBy : '', 'roles' => ['1', '5'], 'usergroups' => []
         ]];
         TableDb::$links = [];
         TableDb::$grants = null === $stored ? [] : [3 => [['role', '1']]];
@@ -231,6 +233,9 @@ namespace {
         }
     }
 
+    // An off by an administrator stays, whatever the servers say. FOG 1.6 does
+    // not know who did it.
+    $kept = $old ? '1' : '0';
     foreach (['password' => false, 'Kerberos' => true] as $how => $kerberos) {
         foreach ($silent + ($kerberos ? [] : $unsure) as $what => $break) {
             $label = "$how: server 1 $what";
@@ -241,6 +246,14 @@ namespace {
             $check("$label: one log line names it", $names('server1'));
             $check("$label: the log has no message of the server", !preg_grep('/LdapErr/', array_merge($GLOBALS['errorLog'], $GLOBALS['serverLog'])));
             $check("$label: the roles follow server 2", $row && ['5', '2'] === array_values($row['roles']));
+            if (!$old) {
+                $check("$label: the next sure sign-in can turn it on", 'signin' === $row['apiOffBy']);
+            }
+
+            $start(['0', '1'], '0', '');
+            $break();
+            $row = $in($kerberos);
+            $check("$label: an off by an administrator stays theirs", $row && '0' === (string)$row['api'] && '' === $row['apiOffBy']);
 
             $start(['0', '1'], '1');
             $break();
@@ -276,6 +289,10 @@ namespace {
                 $check("$how: server 1 $what: API access goes from $stored to $allowed", $row && $allowed === (string)$row['api']);
                 $check("$how: server 1 $what: no log line", [] === $lines());
             }
+            $start(['0', '1'], '0', '');
+            $set();
+            $row = $in($kerberos);
+            $check("$how: server 1 $what: an off by an administrator goes to $kept", $row && $kept === (string)$row['api']);
         }
 
         // Both accept: server 1 decides, as before.
@@ -296,6 +313,10 @@ namespace {
                 $check("$how: both accept: no log line, stored " . var_export($stored, true), [] === $lines());
             }
         }
+
+        $start(['1', '0'], '0', '');
+        $row = $in($kerberos);
+        $check("$how: both accept: an off by an administrator goes to $kept", $row && $kept === (string)$row['api']);
 
         // The setting of server 1 applies, so an outage after it does not count.
         $start(['1', '0'], '0');

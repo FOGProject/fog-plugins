@@ -221,6 +221,7 @@ namespace {
         && 1 === count(preg_grep('/recorded grants/', $errorLog))
     );
     $check('the API access, tokens, clients and remembered sign-ins end', !TableUser::$rows[3]['api'] && [] === array_filter(TableDb::$credentials));
+    $check('a sign-in took the API access, so a sign-in can give it back', 'signin' === TableUser::$rows[3]['apiOffBy']);
     $grantsFail = null;
     $check('and the next refused sign-in ends the rest', 0 === $signIn('kim') && $holds(['5'], ['8']) && [] === $records());
 

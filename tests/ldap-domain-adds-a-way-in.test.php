@@ -259,10 +259,13 @@ namespace {
     TableDb::link(3, $one, 3);
     $down = ['dc2', 'dc3'];
     $check('two links, and both servers are down: the copy lets the person in', 'kim' === $enter('kim') && ['dc1'] === $told());
-    $linked($one, ['allowapi' => '1']);
-    $down = ['dc2'];
-    TableUser::$rows[3]['api'] = '0';
-    $check('the copy comes first, so it decides about API access', 'kim' === $enter('kim') && TableUser::$rows[3]['api']);
+    // Only what a sign-in turned off comes on. An off by an administrator stays.
+    foreach (['signin' => '1', '' => '0'] as $offBy => $api) {
+        $linked($one, ['allowapi' => '1']);
+        $down = ['dc2'];
+        TableUser::$rows[3] = ['api' => '0', 'apiOffBy' => $offBy] + TableUser::$rows[3];
+        $check("the copy comes first, so it decides about API access that '$offBy' turned off", 'kim' === $enter('kim') && $api === TableUser::$rows[3]['api']);
+    }
     foreach (['another ID' => $two, 'no ID' => ''] as $label => $at) {
         $linked($at);
         $down = ['dc2'];

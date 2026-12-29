@@ -656,7 +656,9 @@ class LDAPPluginHook extends \FOG\Base\Hook
         //
         // A server before it that gave no definite answer could be the one that
         // keeps API access off. So this sign-in can turn it off, and never on.
+        // On a FOG that keeps an off of an administrator, _applyApi() decides.
         $api = $answers[0]['server']->get('allowapi');
+        $isAllowed = (bool)$api;
         if ($answers[0]['silent']) {
             $api = $api && $tmpUser->get('api') ? $api : '0';
             error_log(
@@ -664,15 +666,22 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 . ', so this sign-in does not turn on API access for FOG account ' . $tmpUser->get('id')
             );
         }
+        // Off first and on last, so an old User API Token never has a new right.
+        // directoryApi() saves the whole account, so only the name can be set on it yet:
+        // a changed authsource would take the administrator lock after the row.
+        if (!$isAllowed && !self::_applyApi($tmpUser, $answers[0])) {
+            return null;
+        }
         // A lookup that fails answers false. That must not clear a name that
         // an earlier sign-in stored.
         $display = $answers[0]['display']();
         if (false === $display) {
             $display = (string)$tmpUser->get('display') ?: $tmpUser->get('name');
         }
-        $tmpUser
-            ->set('display', $display)
-            ->set('api', $api);
+        $tmpUser->set('display', $display);
+        if (!LDAP::keepsApiOff()) {
+            $tmpUser->set('api', $api);
+        }
         // Core checks for a local administrator when somebody sets this, also
         // to the same value.
         if (self::AUTH_SOURCE !== $tmpUser->get('authsource')) {
@@ -682,7 +691,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $given = ['roles' => array_map('strval', $roleIds), 'usergroups' => array_map('strval', $groupIds)];
         try {
             if (array_filter(self::_toTake($prior, self::_held($tmpUser), $given))) {
-                return self::_syncLess($tmpUser, $given);
+                $user = self::_syncLess($tmpUser, $given);
+                return $isAllowed ? self::_applyApi($user, $answers[0]) : $user;
             }
             self::_syncTargets($tmpUser, $roleIds, $groupIds, $prior);
             if (!$tmpUser->save()) {
@@ -693,7 +703,35 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         self::_recordGrants($tmpUser, $roleIds, $groupIds, $prior);
-        return $tmpUser;
+        return $isAllowed ? self::_applyApi($tmpUser, $answers[0]) : $tmpUser;
+    }
+    /**
+     * Applies "Allow API" of the first server that counts. The caller does it
+     * before the grants are stored when it is off, and after them when it is
+     * on. User::directoryApi() holds the rule.
+     *
+     * An older FOG stores API access together with the grants.
+     *
+     * @param \FOG\Items\User $user   the stored account
+     * @param array           $answer the first answer that counts
+     *
+     * @return \FOG\Items\User|null the account, or null when API access cannot
+     *                              be read or stored
+     */
+    private static function _applyApi($user, array $answer)
+    {
+        if (!LDAP::keepsApiOff()) {
+            return $user;
+        }
+        try {
+            // Not sure while a server before it gave no definite answer: that
+            // one could be the one that keeps API access off.
+            $user->directoryApi((bool)$answer['server']->get('allowapi'), !$answer['silent']);
+        } catch (\Exception $e) {
+            self::_logRefusal($e instanceof \PDOException ? 'database error' : $e->getMessage());
+            return null;
+        }
+        return $user;
     }
     /**
      * Stores a sign-in that takes something away, but never the last
@@ -727,7 +765,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
                 $user->set($kind, $all[$kind]);
             }
             // The lock read the source of the account, and it is LDAP.
-            foreach (['display', 'api'] as $key) {
+            // _applyApi() stores API access on a FOG that keeps an off.
+            foreach (LDAP::keepsApiOff() ? ['display'] : ['display', 'api'] as $key) {
                 $user->set($key, $tmpUser->get($key));
             }
             if (!$user->save()) {
@@ -2078,7 +2117,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
      * when the name exists.
      *
      * It starts without API access, because the column defaults to on.
-     * provisionFromDirectory() then stores what the directory allows.
+     * provisionFromDirectory() then stores what the directory allows. That off
+     * is of the sign-in, so the first sure answer can turn it on.
      *
      * @param string $name the username
      *
@@ -2094,10 +2134,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $new = (new \FOG\Items\User())
             ->set('name', $name)
             ->set('authsource', self::AUTH_SOURCE)
-            ->set('api', '0')
             // Never the directory password: only something that no typed
             // password can match.
             ->set('password', self::getToken(64));
+        if (LDAP::keepsApiOff()) {
+            $new->startDirectoryApi(false);
+        } else {
+            $new->set('api', '0');
+        }
         if (method_exists($new, 'plainInsert')) {
             try {
                 $saved = $new->plainInsert()->save();
@@ -2434,8 +2478,13 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // stay until the next sign-in.
             self::_syncTargets($user, $keep['roles'], $keep['usergroups'], $prior);
             if ($done['api']) {
-                // This also stops the token on the account itself.
-                $user->set('api', '0');
+                // This also stops the token on the account itself. The off is
+                // of the sign-in, so it ends when the person comes back.
+                if (LDAP::keepsApiOff()) {
+                    $user->endDirectoryApi();
+                } else {
+                    $user->set('api', '0');
+                }
             }
             if ($done['api'] || $done['roles'] || $done['usergroups']) {
                 if (!$user->save()) {

@@ -16,6 +16,7 @@ namespace FOG\Plugins\LDAP\Hooks;
 use FOG\Plugins\LDAP\Items\LDAP;
 use FOG\Plugins\LDAP\Items\LDAPIdentity;
 use FOG\Plugins\LDAP\Items\LDAPPastLink;
+use FOG\Plugins\LDAP\Util\LDAPDatabase;
 
 /**
  * Shows and removes the directory links of an account on the user edit page.
@@ -72,7 +73,71 @@ class AddLDAPUserTab extends \FOG\Base\Hook
         $this->registerInstalled([
             ['PLUGINS_INJECT_TABDATA', 'injectTabData'],
             ['USER_EDIT_SUCCESS', 'editSuccess'],
+            // Only a FOG that keeps an off of an administrator fires this.
+            ['USER_API_LIMIT', 'apiLimit'],
         ]);
+    }
+    /**
+     * Says that the next sign-in can turn API access off again, when an
+     * administrator turned it on and "Allow API" is off.
+     *
+     * Counts the servers that the account is linked to, or every server when
+     * it has no link. The sentence is text and not HTML.
+     *
+     * @param mixed $arguments The user, and the notes to add to.
+     *
+     * @return void
+     */
+    public function apiLimit($arguments)
+    {
+        $user = $arguments['User'];
+        if (LDAPPluginHook::AUTH_SOURCE !== trim((string)$user->get('authsource'))) {
+            return;
+        }
+        try {
+            $linked = array_column(LDAPIdentity::forUser($user->get('id')), 'serverID');
+            $servers = LDAPDatabase::readRows(
+                'SELECT `lsID` AS `id`, `lsName` AS `name`, `lsAllowAPI` AS `allowapi` '
+                . 'FROM `LDAPServers` ORDER BY `lsID`',
+                []
+            );
+        } catch (\Exception $e) {
+            // The user is saved, and a guess would not help.
+            error_log('FOG LDAP: no note about API access: ' . $e->getMessage());
+            return;
+        }
+        if ($linked) {
+            $servers = array_filter($servers, static function ($row) use ($linked) {
+                return in_array($row['id'], $linked);
+            });
+        }
+        $off = array_filter($servers, static function ($row) {
+            return !$row['allowapi'];
+        });
+        if (!$off) {
+            return;
+        }
+        $isAll = count($off) === count($servers);
+        if (!\FOG\Auth\Authorization::can('ldap.view')) {
+            $arguments['notes'][] = $isAll
+                ? _('API access is on now. "Allow API" is off on the sign-in server, so the next sign-in of this user turns it off again.')
+                : _('API access is on now. "Allow API" is off on the sign-in server, so a sign-in through it can turn it off again.');
+            return;
+        }
+        if (1 === count($off)) {
+            $text = $isAll
+                /* translators: %s is the name of an LDAP server */
+                ? _('API access is on now. "Allow API" is off on the LDAP server %s, so the next sign-in of this user turns it off again.')
+                /* translators: %s is the name of an LDAP server */
+                : _('API access is on now. "Allow API" is off on the LDAP server %s, so a sign-in through it can turn it off again.');
+        } else {
+            $text = $isAll
+                /* translators: %s is a list of names of LDAP servers */
+                ? _('API access is on now. "Allow API" is off on the LDAP servers %s, so the next sign-in of this user turns it off again.')
+                /* translators: %s is a list of names of LDAP servers */
+                : _('API access is on now. "Allow API" is off on the LDAP servers %s, so a sign-in through one of them can turn it off again.');
+        }
+        $arguments['notes'][] = sprintf($text, implode(', ', array_column($off, 'name')));
     }
     /**
      * Adds the tab when the account has a link, or had one.

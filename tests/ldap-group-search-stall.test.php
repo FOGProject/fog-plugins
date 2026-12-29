@@ -48,7 +48,8 @@ namespace {
         $GLOBALS['settings'] = $GLOBALS['groupCodes'] = $GLOBALS['down'] = [];
         TableUser::$rows = [3 => [
             'id' => 3, 'name' => 'kim', 'authsource' => 'ldap', 'password' => 'x', 'display' => 'Old',
-            'api' => '0', 'roles' => ['1', '5'], 'usergroups' => ['7', '8']
+            // A sign-in turned it off, so a sign-in can turn it on.
+            'api' => '0', 'apiOffBy' => 'signin', 'roles' => ['1', '5'], 'usergroups' => ['7', '8']
         ]];
         TableDb::$links = [];
         TableDb::$grants = [3 => [['role', '1'], ['usergroup', '7']]];
@@ -115,6 +116,12 @@ namespace {
             $row = TableUser::$rows[3];
             $check("$how: another error in $source syncs the rights", ['5', '2'] === array_values($row['roles'])
                 && ['8'] === array_values($row['usergroups']) && '1' === $row['api']);
+            $prepare(1);
+            TableUser::$rows[3]['apiOffBy'] = '';
+            $in($kerberos);
+            $row = TableUser::$rows[3];
+            $check("$how: another error in $source: an off by an administrator stays", ['5', '2'] === array_values($row['roles'])
+                && '0' === $row['api'] && '' === $row['apiOffBy']);
         }
         // The next server is still asked.
         $start();
