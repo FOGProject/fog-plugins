@@ -667,7 +667,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             );
         }
         // Off first and on last, so an old User API Token never has a new right.
-        // directoryApi() saves the whole account, so nothing is set on it yet:
+        // directoryApi() saves the whole account, so only the name can be set on it yet:
         // a changed authsource would take the administrator lock after the row.
         if (!$isAllowed && !self::_applyApi($tmpUser, $answers[0])) {
             return null;
