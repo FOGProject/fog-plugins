@@ -234,20 +234,49 @@ namespace {
         $enter('kim');
         $is('and a server that gave no answer makes it not sure', [[true, false]] === $apiAsked);
 
-        // A failure refuses, on both ways out, and gives nothing.
-        foreach (['nothing goes' => [], 'a role goes' => ['other']] as $label => $lost) {
+        // Both ways out: kim gets role 2, and in the second case loses role 1.
+        foreach (['nothing goes' => [], 'a role goes' => [['role', '1']]] as $label => $prior) {
             foreach (['1', '0'] as $allowed) {
-                $given([1 => $allowed], '0' === $allowed ? '1' : '0', '0' === $allowed ? '' : 'signin');
-                TableDb::$grants = [3 => $lost ? [['role', '1'], ['role', '2']] : [['role', '2']]];
-                $leaves($lost);
-                $was = $api();
+                $start = static function () use ($given, $allowed, $prior) {
+                    $given([1 => $allowed], '0' === $allowed ? '1' : '0', '0' === $allowed ? '' : 'signin');
+                    TableUser::$rows[3]['roles'] = $prior ? ['1', '5'] : ['5'];
+                    TableDb::$grants = [3 => $prior];
+                    $GLOBALS['storedStates'] = $GLOBALS['apiAsked'] = [];
+                };
+                // Off first and on last: no stored row has API access and a
+                // role that comes now, or one that goes now.
+                $start();
+                $is("$label, allowed $allowed: signs in", 3 === $enter('kim') && ('1' === $allowed ? '1' : '0signin') === $api());
+                $is("$label, allowed $allowed: directoryApi() is asked once", [['1' === $allowed, true]] === $apiAsked);
+                $bad = array_filter($storedStates, static function ($row) use ($allowed) {
+                    return $row['api'] && ('1' === $allowed ? in_array('1', $row['roles'], true) || !in_array('2', $row['roles'], true) : true);
+                });
+                $is("$label, allowed $allowed: API access goes off before the grants and on after them", count($storedStates) > 1 && [] === $bad);
+                if ('0' === $allowed) {
+                    $first = $storedStates[0];
+                    $is(
+                        "$label: the off stores nothing else",
+                        ['0', 'signin', '', $prior ? ['1', '5'] : ['5']] === [$first['api'], $first['apiOffBy'], $first['display'], $first['roles']]
+                    );
+                }
+
+                // A failure refuses. Before the grants, nothing changes. The
+                // link of the entry is stored before, and it gives no right.
+                $start();
+                $rows = [TableUser::$rows, TableDb::$grants];
+                $after = static function () use ($allowed, $rows) {
+                    return '0' === $allowed
+                        ? $rows === [TableUser::$rows, TableDb::$grants]
+                        : '0signin' === TableUser::$rows[3]['api'] . TableUser::$rows[3]['apiOffBy'] && in_array('2', TableUser::$rows[3]['roles'], true);
+                };
+                $what = '0' === $allowed ? 'nothing changes' : 'the grants are stored, and API access stays off';
                 $apiFails = true;
-                $is("$label, the account cannot be read, allowed $allowed: refused", 0 === $enter('kim') && $was === $api());
+                $is("$label, the account cannot be read, allowed $allowed: refused, $what", 0 === $enter('kim') && $after());
                 $is("$label, allowed $allowed: the log says it", ['FOG LDAP: a directory user was refused: The account could not be read.'] === $errorLog);
-                $apiFails = false;
-                // The save of the grants comes first.
-                $saveFails = 2;
-                $is("$label, API access cannot be stored, allowed $allowed: refused", 0 === $enter('kim') && $was === $api() && 0 === $saveFails);
+                $start();
+                // The saves of the grants come first when it is on.
+                $saveFails = '0' === $allowed ? 1 : ($prior ? 3 : 2);
+                $is("$label, API access cannot be stored, allowed $allowed: refused, $what", 0 === $enter('kim') && $after() && 0 === $saveFails);
                 unset($GLOBALS['saveFails']);
                 $is("$label, allowed $allowed: the next sign-in stores it", 3 === $enter('kim') && ('1' === $allowed ? '1' : '0signin') === $api());
             }

@@ -305,7 +305,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
      */
     private static function _allowApiHelp()
     {
-        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_API_OFF')
+        return LDAP::keepsApiOff()
             ? '<small class="form-text text-muted">'
             . _('Off: a person loses API access at their next sign-in here. Until then their User API Token still works. To stop it now, turn off API access of the person. On: a new person starts with API access, and an administrator can turn it off for one person.')
             . '</small>'

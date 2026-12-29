@@ -840,6 +840,16 @@ class LDAP extends \FOG\Base\FOGController
         return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_ACCOUNT');
     }
     /**
+     * Whether core keeps API access off when an administrator turned it off.
+     * On an older FOG each sign-in writes the setting of the server over it.
+     *
+     * @return bool
+     */
+    public static function keepsApiOff()
+    {
+        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_API_OFF');
+    }
+    /**
      * Whether core has the list of domains on the Directory sign-in page.
      * Without it people type the domain.
      *

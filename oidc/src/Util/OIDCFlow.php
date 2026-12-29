@@ -259,6 +259,11 @@ class OIDCFlow extends \FOG\Base\FOGBase
     private static function _signIn($provider, array $claims, $user, array $logout)
     {
         $user = self::_applyGrants($provider, $claims, $user);
+        if (OIDC::keepsApiOff() && $provider->get('allowapi')) {
+            // After the grants, so a lost right is gone before API access
+            // comes back. The provider itself answered, so this is sure.
+            $user->directoryApi(true, true);
+        }
 
         /*
          * An identity already in this session must not decide the new
@@ -910,7 +915,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      *
      * The LDAP plugin already does this (LDAPPluginHook sets the display
      * name on every login, new row or not), so this is the OIDC plugin
-     * catching up to the behaviour beside it rather than a new idea.
+     * catching up to the behavior beside it rather than a new idea.
      *
      * Deliberately NOT refreshed here:
      *
@@ -924,10 +929,11 @@ class OIDCFlow extends \FOG\Base\FOGBase
      *   rows this plugin made; those are the only ones that get it.
      *
      * uAllowAPI follows "Allow API" of the provider as the upper limit. When
-     * it is off, API access goes off. When it is on, API access that a
-     * sign-in turned off comes back, and an off by an administrator stays.
-     * User::directoryApi() holds that rule, for LDAP too. An older FOG does
-     * not know who turned it off, so there the setting of the provider wins.
+     * it is off, API access goes off here. When it is on, _signIn() brings
+     * back API access that a sign-in turned off, and an off by an
+     * administrator stays. User::directoryApi() holds that rule, for LDAP too.
+     * An older FOG does not know who turned it off, so there the setting of
+     * the provider wins.
      *
      * Saves only when something actually changed, so an unchanged sign-in
      * costs no write and leaves no history row.
@@ -955,27 +961,18 @@ class OIDCFlow extends \FOG\Base\FOGBase
             $user->set('display', $display);
             $changed = true;
         }
-        if (!self::_keepsApiOff() && $api !== (string)$user->get('api')) {
+        if (!OIDC::keepsApiOff() && $api !== (string)$user->get('api')) {
             $user->set('api', $api);
             $changed = true;
         }
         if ($changed && !$user->save()) {
             throw new \Exception(_('The database could not be read'));
         }
-        if (self::_keepsApiOff()) {
-            // The provider itself answered, so this is always sure.
-            $user->directoryApi((bool)$api, true);
+        if (OIDC::keepsApiOff() && !$api) {
+            // Before the grants, so an old User API Token never has a new
+            // right. _signIn() turns it on after them.
+            $user->directoryApi(false, true);
         }
-    }
-    /**
-     * Whether core keeps API access off when an administrator turned it off.
-     * On an older FOG each sign-in writes the setting of the provider over it.
-     *
-     * @return bool
-     */
-    private static function _keepsApiOff()
-    {
-        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_API_OFF');
     }
     /**
      * Creates the FOG account for an identity that has none.
@@ -1017,7 +1014,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
             ->set('password', self::getToken(64));
         // The setting of the provider is the start value. An off here is of
         // the sign-in, so a later one can turn it on.
-        if (self::_keepsApiOff()) {
+        if (OIDC::keepsApiOff()) {
             $user->startDirectoryApi((bool)$provider->get('allowapi'));
         } else {
             $user->set('api', $provider->get('allowapi'));

@@ -658,12 +658,19 @@ class LDAPPluginHook extends \FOG\Base\Hook
         // keeps API access off. So this sign-in can turn it off, and never on.
         // On a FOG that keeps an off of an administrator, _applyApi() decides.
         $api = $answers[0]['server']->get('allowapi');
+        $isAllowed = (bool)$api;
         if ($answers[0]['silent']) {
             $api = $api && $tmpUser->get('api') ? $api : '0';
             error_log(
                 'FOG LDAP: no definite answer from ' . implode(', ', $answers[0]['silent'])
                 . ', so this sign-in does not turn on API access for FOG account ' . $tmpUser->get('id')
             );
+        }
+        // Off first and on last, so an old User API Token never has a new right.
+        // directoryApi() saves the whole account, so nothing is set on it yet:
+        // a changed authsource would take the administrator lock after the row.
+        if (!$isAllowed && !self::_applyApi($tmpUser, $answers[0])) {
+            return null;
         }
         // A lookup that fails answers false. That must not clear a name that
         // an earlier sign-in stored.
@@ -672,7 +679,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             $display = (string)$tmpUser->get('display') ?: $tmpUser->get('name');
         }
         $tmpUser->set('display', $display);
-        if (!self::_keepsApiOff()) {
+        if (!LDAP::keepsApiOff()) {
             $tmpUser->set('api', $api);
         }
         // Core checks for a local administrator when somebody sets this, also
@@ -684,7 +691,8 @@ class LDAPPluginHook extends \FOG\Base\Hook
         $given = ['roles' => array_map('strval', $roleIds), 'usergroups' => array_map('strval', $groupIds)];
         try {
             if (array_filter(self::_toTake($prior, self::_held($tmpUser), $given))) {
-                return self::_applyApi(self::_syncLess($tmpUser, $given), $answers[0]);
+                $user = self::_syncLess($tmpUser, $given);
+                return $isAllowed ? self::_applyApi($user, $answers[0]) : $user;
             }
             self::_syncTargets($tmpUser, $roleIds, $groupIds, $prior);
             if (!$tmpUser->save()) {
@@ -695,23 +703,14 @@ class LDAPPluginHook extends \FOG\Base\Hook
             return null;
         }
         self::_recordGrants($tmpUser, $roleIds, $groupIds, $prior);
-        return self::_applyApi($tmpUser, $answers[0]);
+        return $isAllowed ? self::_applyApi($tmpUser, $answers[0]) : $tmpUser;
     }
     /**
-     * Whether core keeps API access off when an administrator turned it off.
-     * On an older FOG each sign-in writes the setting of the server over it.
+     * Applies "Allow API" of the first server that counts. The caller does it
+     * before the grants are stored when it is off, and after them when it is
+     * on. User::directoryApi() holds the rule.
      *
-     * @return bool
-     */
-    private static function _keepsApiOff()
-    {
-        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_API_OFF');
-    }
-    /**
-     * Applies "Allow API" of the first server that counts, after the grants
-     * are stored. User::directoryApi() holds the rule.
-     *
-     * An older FOG stored API access together with the grants.
+     * An older FOG stores API access together with the grants.
      *
      * @param \FOG\Items\User $user   the stored account
      * @param array           $answer the first answer that counts
@@ -721,7 +720,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
      */
     private static function _applyApi($user, array $answer)
     {
-        if (!self::_keepsApiOff()) {
+        if (!LDAP::keepsApiOff()) {
             return $user;
         }
         try {
@@ -767,7 +766,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             }
             // The lock read the source of the account, and it is LDAP.
             // _applyApi() stores API access on a FOG that keeps an off.
-            foreach (self::_keepsApiOff() ? ['display'] : ['display', 'api'] as $key) {
+            foreach (LDAP::keepsApiOff() ? ['display'] : ['display', 'api'] as $key) {
                 $user->set($key, $tmpUser->get($key));
             }
             if (!$user->save()) {
@@ -2138,7 +2137,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             // Never the directory password: only something that no typed
             // password can match.
             ->set('password', self::getToken(64));
-        if (self::_keepsApiOff()) {
+        if (LDAP::keepsApiOff()) {
             $new->startDirectoryApi(false);
         } else {
             $new->set('api', '0');
@@ -2481,7 +2480,7 @@ class LDAPPluginHook extends \FOG\Base\Hook
             if ($done['api']) {
                 // This also stops the token on the account itself. The off is
                 // of the sign-in, so it ends when the person comes back.
-                if (self::_keepsApiOff()) {
+                if (LDAP::keepsApiOff()) {
                     $user->endDirectoryApi();
                 } else {
                     $user->set('api', '0');

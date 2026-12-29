@@ -7,7 +7,8 @@
  * tests/user-api-off-by-db.test.php.
  *
  * $GLOBALS['apiAsked'] gets the arguments of each directoryApi(). With
- * $GLOBALS['apiFails'] it cannot read the account.
+ * $GLOBALS['apiFails'] it cannot read the account. $GLOBALS['storedStates'] gets
+ * the row after each save.
  */
 trait ApiOffBy
 {
@@ -42,7 +43,11 @@ trait ApiOffBy
             }
             $this->data['apiOffBy'] = $bySignIn && !$this->data['api'] ? 'signin' : '';
         }
-        return parent::save();
+        $saved = parent::save();
+        if ($saved) {
+            $GLOBALS['storedStates'][] = self::$rows[$this->data['id']];
+        }
+        return $saved;
     }
     public function directoryApi(bool $allowed, bool $sure): void
     {
@@ -51,6 +56,7 @@ trait ApiOffBy
         if (!$row || !empty($GLOBALS['apiFails']) || self::apiUnread('SELECT `uAllowAPI`, `uAPIOffBy` FROM `users`')) {
             throw new \Exception('The account could not be read.', 500);
         }
+        $before = $this->data;
         // The default of uAllowAPI is on.
         $this->data = ['api' => $row['api'] ?? '1', 'apiOffBy' => $row['apiOffBy'] ?? ''] + $this->data;
         if ($this->data['api']) {
@@ -63,8 +69,14 @@ trait ApiOffBy
         } else {
             return;
         }
-        if (!$this->save()) {
-            throw new \Exception('The API access of the account could not be stored.', 500);
+        try {
+            if (!$this->save()) {
+                throw new \Exception('The API access of the account could not be stored.', 500);
+            }
+        } catch (\Throwable $e) {
+            // As core: the object is as it was before.
+            $this->data = $before;
+            throw $e;
         }
     }
     public function endDirectoryApi(): void
@@ -76,7 +88,7 @@ trait ApiOffBy
     public function startDirectoryApi(bool $allowed): void
     {
         // As the table gives it back.
-        $this->set('api', $allowed ? '1' : '0');
+        $this->set('api', $allowed ? '1' : '0')->set('apiOffBy', $allowed ? '' : 'signin');
         $this->_bySignIn = true;
     }
 }

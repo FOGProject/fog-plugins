@@ -88,9 +88,9 @@ the rest.
 |---|---|---|
 | `directorygroups` | 1.6.0 | Group hosts by Active Directory OU, across one or more domains |
 | `helloworld` | 1.6.0 | Skeleton example: config, model, manager, page, hooks, JS |
-| `ldap` | 1.6.0 | Authenticate FOG users against an LDAP or AD directory |
+| `ldap` | 1.8.0 | Authenticate FOG users against an LDAP or AD directory |
 | `ntfy` | 1.6.0 | Notifications via ntfy.sh or a self-hosted ntfy server |
-| `oidc` | 1.6.0 | Sign in through an OpenID Connect provider; the reference for a plugin that adds a route rather than a resource |
+| `oidc` | 1.7.0 | Sign in through an OpenID Connect provider; the reference for a plugin that adds a route rather than a resource |
 | `pushbullet` | 1.6.0 | Pushbullet notifications |
 | `slack` | 1.6.0 | Slack API integration |
 | `subnetgroup` | 1.6.0 | Assign hosts to groups automatically by IP subnet |

@@ -266,7 +266,7 @@ namespace {
                 }
             } elseif (0 === strpos($sql, 'SELECT DISTINCT `opID` AS `id`, `opName` AS `name`, `opAllowAPI` AS `allowapi` FROM `oidcIdentity`')) {
                 foreach ($providers as $id => $row) {
-                    if (in_array([$id, $bind['user']], array_map(static function ($one) {
+                    if ((!$has("AND `opEnabled` = '1'") || '1' === $row['enabled']) && in_array([$id, $bind['user']], array_map(static function ($one) {
                         return [$one['providerId'], $one['userId']];
                     }, $this->_links()), true)) {
                         $this->_rows[] = ['id' => $id, 'name' => $row['name'], 'allowapi' => $row['allowapi']];
@@ -464,19 +464,53 @@ namespace {
     if ($knows) {
         $given('1', '1', '');
         $enter();
-        $is('the provider answered, so it is sure', [[true, true]] === $apiAsked);
-        foreach (['1', '0'] as $allowed) {
-            $given($allowed, '0' === $allowed ? '1' : '0', '0' === $allowed ? '' : 'signin');
-            $was = $api();
-            $apiFails = true;
-            $is("the account cannot be read, allowed $allowed: refused", 0 === $enter() && $was === $api() && 'The account could not be read.' === FOGBase::$message);
-            $apiFails = false;
-            KeptUser::$saveFails = 1;
-            $is(
-                "API access cannot be stored, allowed $allowed: refused",
-                0 === $enter() && $was === $api() && 'The API access of the account could not be stored.' === FOGBase::$message
-            );
-            $is("allowed $allowed: the next sign-in stores it", 7 === $enter() && ('1' === $allowed ? '1' : '0signin') === $api());
+        $is('the provider answered, so it is sure, and it is asked once', [[true, true]] === $apiAsked);
+        $given('0', '1', '');
+        $enter();
+        $is('also when it is off', [[false, true]] === $apiAsked);
+
+        // bob gets role 3, and in the second case loses role 2 too.
+        foreach (['nothing goes' => [], 'a role goes' => [['role', '2']]] as $label => $prior) {
+            foreach (['1', '0'] as $allowed) {
+                $start = static function () use ($given, $allowed, $prior) {
+                    $given($allowed, '0' === $allowed ? '1' : '0', '0' === $allowed ? '' : 'signin');
+                    KeptUser::$rows[7]['roles'] = $prior ? ['5', '2'] : ['5'];
+                    FOGBase::$DB->grants = $prior;
+                    FOGBase::$DB->gives = ['3'];
+                    $GLOBALS['storedStates'] = [];
+                };
+                // Off first and on last: no stored row has API access and a
+                // role that comes now, or one that goes now.
+                $start();
+                $is("$label, allowed $allowed: signs in", 7 === $enter() && ('1' === $allowed ? '1' : '0signin') === $api());
+                $bad = array_filter($storedStates, static function ($row) use ($allowed) {
+                    return $row['api'] && ('1' === $allowed ? in_array('2', $row['roles'], true) || !in_array('3', $row['roles'], true) : true);
+                });
+                $is("$label, allowed $allowed: API access goes off before the grants and on after them", count($storedStates) > 1 && [] === $bad);
+
+                // A failure refuses. Before the grants, nothing changes.
+                $start();
+                $rows = [KeptUser::$rows, FOGBase::$DB->grants];
+                $after = static function () use ($allowed, $rows) {
+                    return '0' === $allowed
+                        ? $rows === [KeptUser::$rows, FOGBase::$DB->grants]
+                        : '0signin' === KeptUser::$rows[7]['api'] . KeptUser::$rows[7]['apiOffBy'] && in_array('3', KeptUser::$rows[7]['roles'], true);
+                };
+                $what = '0' === $allowed ? 'nothing changes' : 'the grants are stored, and API access stays off';
+                $apiFails = true;
+                $is(
+                    "$label, the account cannot be read, allowed $allowed: refused, $what",
+                    0 === $enter() && $after() && 'The account could not be read.' === FOGBase::$message
+                );
+                $start();
+                // The saves of the grants come first when it is on.
+                KeptUser::$saveFails = '0' === $allowed ? 1 : ($prior ? 3 : 2);
+                $is(
+                    "$label, API access cannot be stored, allowed $allowed: refused, $what",
+                    0 === $enter() && $after() && 'The API access of the account could not be stored.' === FOGBase::$message
+                );
+                $is("$label, allowed $allowed: the next sign-in stores it", 7 === $enter() && ('1' === $allowed ? '1' : '0signin') === $api());
+            }
         }
         // The display name is still refreshed, and touches no off.
         $given('1', '0', '');
@@ -500,7 +534,11 @@ namespace {
         $some = ', so a sign-in through it can turn it off again.';
         foreach (
             [
-                // "Allow API" of the linked providers, and the text for each caller.
+                // "Allow API" of the linked providers, and the text for each
+                // caller. An x marks a disabled provider.
+                'the one that is off is disabled' => [['1', '0x'], null, null],
+                'the one that is on is disabled' => [['1x', '0'], "identity provider p2$next", "sign-in server$next"],
+                'each one is disabled' => [['0x'], null, null],
                 'no link' => [[], null, null],
                 'one provider, on' => [['1'], null, null],
                 'one provider, off' => [['0'], "identity provider p1$next", "sign-in server$next"],
@@ -515,10 +553,12 @@ namespace {
                 $given('0', '1', '');
                 FOGController::$saved = [];
                 // Provider 9 is off, and only another account has a link to it.
-                FOGController::$stored[OIDC::class] = [9 => ['id' => 9, 'name' => 'p9', 'allowapi' => '0']];
+                FOGController::$stored[OIDC::class] = [9 => ['id' => 9, 'name' => 'p9', 'enabled' => '1', 'allowapi' => '0']];
                 FOGController::$saved[] = [OIDCIdentity::class, ['providerId' => 9, 'subject' => 'other', 'userId' => 8]];
                 foreach ($allowed as $i => $one) {
-                    FOGController::$stored[OIDC::class][$i + 1] = ['id' => $i + 1, 'name' => 'p' . ($i + 1), 'allowapi' => $one];
+                    FOGController::$stored[OIDC::class][$i + 1] = [
+                        'id' => $i + 1, 'name' => 'p' . ($i + 1), 'enabled' => 'x' === substr($one, 1) ? '0' : '1', 'allowapi' => $one[0]
+                    ];
                     FOGController::$saved[] = [OIDCIdentity::class, ['providerId' => $i + 1, 'subject' => "s$i", 'userId' => 7]];
                 }
                 Authorization::$lacks = [$lacks];

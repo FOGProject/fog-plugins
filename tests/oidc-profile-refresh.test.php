@@ -162,22 +162,31 @@ if (preg_match('/if\s*\(\s*\$changed\s*&&\s*!\s*\$user->save\(\)\s*\)/', $s)) {
 
 echo "\n4. core decides about API access\n";
 
-if (false !== strpos($bodySquashed, 'if(self::_keepsApiOff()){$user->directoryApi((bool)$api,true);}')) {
-    ok('_refreshProfile() calls directoryApi(), and the answer is sure');
+if (false !== strpos($bodySquashed, 'if(OIDC::keepsApiOff()&&!$api){$user->directoryApi(false,true);}')) {
+    ok('_refreshProfile() turns it off with directoryApi(), before the grants');
 } else {
-    bad('_refreshProfile() does not call directoryApi()');
+    bad('_refreshProfile() does not turn it off with directoryApi()');
+}
+if (false !== strpos(
+    $squashed,
+    '$user=self::_applyGrants($provider,$claims,$user);if(OIDC::keepsApiOff()&&$provider->get(\'allowapi\')){$user->directoryApi(true,true);}'
+)) {
+    ok('_signIn() turns it on with directoryApi(), after the grants');
+} else {
+    bad('_signIn() does not turn it on after the grants');
 }
 if (1 === substr_count($bodySquashed, "set('api'")
-    && false !== strpos($bodySquashed, "if(!self::_keepsApiOff()&&\$api!==(string)\$user->get('api')){\$user->set('api',\$api);")
+    && false !== strpos($bodySquashed, "if(!OIDC::keepsApiOff()&&\$api!==(string)\$user->get('api')){\$user->set('api',\$api);")
 ) {
     ok("sets 'api' itself only on a FOG without the rule");
 } else {
     bad("sets 'api' itself also on a FOG with the rule, so an off by an administrator is lost");
 }
-if (false !== strpos($squashed, "staticfunction_keepsApiOff(){returndefined(\\FOG\\Items\\User::class.'::SIGN_IN_KEEPS_API_OFF');}")) {
+$item = preg_replace('/\s+/', '', src(dirname(__DIR__) . '/oidc/src/Items/OIDC.php'));
+if (false !== strpos($item, "staticfunctionkeepsApiOff(){returndefined(\\FOG\\Items\\User::class.'::SIGN_IN_KEEPS_API_OFF');}")) {
     ok('the constant of core tells which FOG has the rule');
 } else {
-    bad('_keepsApiOff() does not test User::SIGN_IN_KEEPS_API_OFF');
+    bad('OIDC::keepsApiOff() does not test User::SIGN_IN_KEEPS_API_OFF');
 }
 
 printf("\n%d passed, %d failed\n", $pass, $fail);

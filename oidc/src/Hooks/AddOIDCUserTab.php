@@ -80,9 +80,9 @@ class AddOIDCUserTab extends \FOG\Base\Hook
      * Says that the next sign-in can turn API access off again, when an
      * administrator turned it on and "Allow API" is off.
      *
-     * Counts the providers that the account is linked to, whoever owns the
-     * account: a sign-in with a link applies "Allow API" to each of them. The
-     * sentence is text and not HTML.
+     * Counts the enabled providers that the account is linked to, whoever owns
+     * the account: a sign-in with a link applies "Allow API" to each of them.
+     * A disabled provider signs nobody in. The sentence is text and not HTML.
      *
      * @param mixed $arguments The user, and the notes to add to.
      *
@@ -95,7 +95,7 @@ class AddOIDCUserTab extends \FOG\Base\Hook
                 'SELECT DISTINCT `opID` AS `id`, `opName` AS `name`, `opAllowAPI` AS `allowapi` '
                 . 'FROM `oidcIdentity` '
                 . 'INNER JOIN `OIDCProviders` ON `opID` = `oiProviderID` '
-                . 'WHERE `oiUserID` = :user ORDER BY `opID`',
+                . "WHERE `oiUserID` = :user AND `opEnabled` = '1' ORDER BY `opID`",
                 ['user' => (int)$arguments['User']->get('id')]
             );
         } catch (\Exception $e) {
