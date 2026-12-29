@@ -298,6 +298,20 @@ class LDAPManagement extends \FOG\Base\FOGPage
         ];
     }
     /**
+     * The help below "Allow API". An older FOG does not keep an off of an
+     * administrator, so the text is not true there and does not show.
+     *
+     * @return string
+     */
+    private static function _allowApiHelp()
+    {
+        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_API_OFF')
+            ? '<small class="form-text text-muted">'
+            . _('Off: a person loses API access at their next sign-in here. Until then their User API Token still works. To stop it now, turn off API access of the person. On: a new person starts with API access, and an administrator can turn it off for one person.')
+            . '</small>'
+            : '';
+    }
+    /**
      * The domain as plain text, once the table has the column. FOG sets it, and
      * only a FOG with the Directory sign-in page uses it.
      *
@@ -812,7 +826,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 -1,
                 'checked'
-            ),
+            ) . self::_allowApiHelp(),
             self::makeLabel(
                 $labelClass,
                 'kerberos',
@@ -1526,7 +1540,7 @@ class LDAPManagement extends \FOG\Base\FOGPage
                 -1,
                 -1,
                 $isAPI
-            ),
+            ) . self::_allowApiHelp(),
             self::makeLabel(
                 $labelClass,
                 'kerberos',

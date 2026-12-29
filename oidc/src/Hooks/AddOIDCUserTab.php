@@ -14,6 +14,7 @@
 namespace FOG\Plugins\OIDC\Hooks;
 
 use FOG\Plugins\OIDC\Items\OIDCIdentity;
+use FOG\Plugins\OIDC\Util\OIDCDatabase;
 
 /**
  * Shows and changes the identities of an account on the user edit page.
@@ -71,7 +72,64 @@ class AddOIDCUserTab extends \FOG\Base\Hook
         $this->registerInstalled([
             ['PLUGINS_INJECT_TABDATA', 'injectTabData'],
             ['USER_EDIT_SUCCESS', 'editSuccess'],
+            // Only a FOG that keeps an off of an administrator fires this.
+            ['USER_API_LIMIT', 'apiLimit'],
         ]);
+    }
+    /**
+     * Says that the next sign-in can turn API access off again, when an
+     * administrator turned it on and "Allow API" is off.
+     *
+     * Counts the providers that the account is linked to, whoever owns the
+     * account: a sign-in with a link applies "Allow API" to each of them. The
+     * sentence is text and not HTML.
+     *
+     * @param mixed $arguments The user, and the notes to add to.
+     *
+     * @return void
+     */
+    public function apiLimit($arguments)
+    {
+        try {
+            $providers = OIDCDatabase::readRows(
+                'SELECT DISTINCT `opID` AS `id`, `opName` AS `name`, `opAllowAPI` AS `allowapi` '
+                . 'FROM `oidcIdentity` '
+                . 'INNER JOIN `OIDCProviders` ON `opID` = `oiProviderID` '
+                . 'WHERE `oiUserID` = :user ORDER BY `opID`',
+                ['user' => (int)$arguments['User']->get('id')]
+            );
+        } catch (\Exception $e) {
+            // The user is saved, and a guess would not help.
+            error_log('FOG OIDC: no note about API access: ' . $e->getMessage());
+            return;
+        }
+        $off = array_filter($providers, static function ($row) {
+            return !$row['allowapi'];
+        });
+        if (!$off) {
+            return;
+        }
+        $isAll = count($off) === count($providers);
+        if (!\FOG\Auth\Authorization::can('oidc.view')) {
+            $arguments['notes'][] = $isAll
+                ? _('API access is on now. "Allow API" is off on the sign-in server, so the next sign-in of this user turns it off again.')
+                : _('API access is on now. "Allow API" is off on the sign-in server, so a sign-in through it can turn it off again.');
+            return;
+        }
+        if (1 === count($off)) {
+            $text = $isAll
+                /* translators: %s is the name of an identity provider */
+                ? _('API access is on now. "Allow API" is off on the identity provider %s, so the next sign-in of this user turns it off again.')
+                /* translators: %s is the name of an identity provider */
+                : _('API access is on now. "Allow API" is off on the identity provider %s, so a sign-in through it can turn it off again.');
+        } else {
+            $text = $isAll
+                /* translators: %s is a list of names of identity providers */
+                ? _('API access is on now. "Allow API" is off on the identity providers %s, so the next sign-in of this user turns it off again.')
+                /* translators: %s is a list of names of identity providers */
+                : _('API access is on now. "Allow API" is off on the identity providers %s, so a sign-in through one of them can turn it off again.');
+        }
+        $arguments['notes'][] = sprintf($text, implode(', ', array_column($off, 'name')));
     }
     /**
      * Adds the tab when the account has a linked identity.

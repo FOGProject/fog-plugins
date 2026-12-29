@@ -5,7 +5,8 @@
  * LDAPPluginHook on top of them.
  *
  * The users table cuts a name that does not fit and has a unique name, like
- * MySQL without a strict sql_mode. With the argument old-core it is FOG 1.6.
+ * MySQL without a strict sql_mode. With the argument old-core it is FOG 1.6, and
+ * with no-api-record a FOG that does not know who turned API access off.
  *
  * $GLOBALS['before'] holds what another request does before a query that
  * starts with the key.
@@ -255,9 +256,10 @@ namespace FOG\Auth {
             isset($GLOBALS['onLock']) && $GLOBALS['onLock']();
             $GLOBALS['lockLog'][] = 'lock';
         }
+        /** $GLOBALS['cannot'] is a list of permissions that the caller lacks. */
         public static function can($permission)
         {
-            return empty($GLOBALS['notFull']);
+            return empty($GLOBALS['notFull']) && !in_array($permission, $GLOBALS['cannot'] ?? [], true);
         }
         public static function unlockAdminGuard()
         {
@@ -656,6 +658,17 @@ namespace {
             return $this;
         }
     }
+    /** FOG 1.9 remembers who turned API access off. */
+    require __DIR__ . '/api-off-by.php';
+    class TableApiUser extends TableNewUser
+    {
+        use ApiOffBy;
+        const SIGN_IN_KEEPS_API_OFF = true;
+        protected static function apiUnread($sql)
+        {
+            return TableDb::isUnread($sql);
+        }
+    }
     /** An API token, an OAuth client: setEnabled(false) turns it off. */
     class TableCredential
     {
@@ -685,11 +698,15 @@ namespace {
     class_alias('TableClient', 'FOG\Items\OAuthClient');
     class_alias('TableCredential', 'FOG\Items\UserAuth');
     /** FOG 1.9: the Directory sign-in page has the list. For a test that defines FOG_STUB_LIST. */
-    class TableListUser extends TableNewUser
+    class TableListUser extends TableApiUser
     {
         const SIGN_IN_LOCAL = ':local';
     }
-    class_alias($old ? 'TableUser' : (defined('FOG_STUB_LIST') ? 'TableListUser' : 'TableNewUser'), 'FOG\Items\User');
+    class_alias(
+        ['old-core' => 'TableUser', 'no-api-record' => 'TableNewUser'][$argv[1] ?? '']
+            ?? (defined('FOG_STUB_LIST') ? 'TableListUser' : 'TableApiUser'),
+        'FOG\Items\User'
+    );
 
     /**
      * The users, ldapIdentity and ldapPastLink tables, and nothing else.
@@ -909,6 +926,10 @@ namespace {
             } elseif ('SELECT `lsID` AS `id` FROM `LDAPServers`' === $sql) {
                 foreach (array_keys($GLOBALS['servers']) as $id) {
                     $this->_rows[] = ['id' => $id];
+                }
+            } elseif ('SELECT `lsID` AS `id`, `lsName` AS `name`, `lsAllowAPI` AS `allowapi` FROM `LDAPServers` ORDER BY `lsID`' === $sql) {
+                foreach ($GLOBALS['servers'] as $id => $one) {
+                    $this->_rows[] = ['id' => (string)$id, 'name' => $one['row']['name'], 'allowapi' => $one['row']['allowapi']];
                 }
             } elseif (0 === strpos($sql, 'SELECT `settingValue` AS `value` FROM `globalSettings`')) {
                 $value = $GLOBALS['settings']['FOG_PLUGIN_LDAP_NOMATCH_ROLE'] ?? null;

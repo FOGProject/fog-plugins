@@ -21,6 +21,8 @@
  *      admin created, which is the opposite of break-glass.
  *   3. An empty name claim does not blank a good value. Some providers omit
  *      it depending on scopes.
+ *   4. API access goes through User::directoryApi(), which keeps an off by an
+ *      administrator. Only on a FOG without that rule does the method set it.
  *
  * Source assertions only -- no DB, no provider, no session.
  *
@@ -156,6 +158,26 @@ if (preg_match('/if\s*\(\s*\$changed\s*&&\s*!\s*\$user->save\(\)\s*\)/', $s)) {
     ok('saves only when a value actually changed');
 } else {
     bad('saves unconditionally -- every sign-in writes a row and a history entry');
+}
+
+echo "\n4. core decides about API access\n";
+
+if (false !== strpos($bodySquashed, 'if(self::_keepsApiOff()){$user->directoryApi((bool)$api,true);}')) {
+    ok('_refreshProfile() calls directoryApi(), and the answer is sure');
+} else {
+    bad('_refreshProfile() does not call directoryApi()');
+}
+if (1 === substr_count($bodySquashed, "set('api'")
+    && false !== strpos($bodySquashed, "if(!self::_keepsApiOff()&&\$api!==(string)\$user->get('api')){\$user->set('api',\$api);")
+) {
+    ok("sets 'api' itself only on a FOG without the rule");
+} else {
+    bad("sets 'api' itself also on a FOG with the rule, so an off by an administrator is lost");
+}
+if (false !== strpos($squashed, "staticfunction_keepsApiOff(){returndefined(\\FOG\\Items\\User::class.'::SIGN_IN_KEEPS_API_OFF');}")) {
+    ok('the constant of core tells which FOG has the rule');
+} else {
+    bad('_keepsApiOff() does not test User::SIGN_IN_KEEPS_API_OFF');
 }
 
 printf("\n%d passed, %d failed\n", $pass, $fail);

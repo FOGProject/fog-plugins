@@ -908,10 +908,9 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * to be the source of truth for who this is, and a value copied once is
      * a value that starts drifting immediately.
      *
-     * The LDAP plugin already does this (LDAPPluginHook sets name,
-     * display, api and authsource on every login, new row or not), so this
-     * is the OIDC plugin catching up to the behaviour beside it rather than
-     * a new idea.
+     * The LDAP plugin already does this (LDAPPluginHook sets the display
+     * name on every login, new row or not), so this is the OIDC plugin
+     * catching up to the behaviour beside it rather than a new idea.
      *
      * Deliberately NOT refreshed here:
      *
@@ -924,10 +923,11 @@ class OIDCFlow extends \FOG\Base\FOGBase
      *   them, which is the opposite of break-glass. _provisionUser() stamps
      *   rows this plugin made; those are the only ones that get it.
      *
-     * uAllowAPI IS re-asserted, and that is a real behaviour choice: the
-     * provider's setting wins over a FOG-side edit at the next sign-in. It
-     * matches LDAP, and it means "can these accounts use the API" is
-     * answered in one place instead of drifting per user.
+     * uAllowAPI follows "Allow API" of the provider as the upper limit. When
+     * it is off, API access goes off. When it is on, API access that a
+     * sign-in turned off comes back, and an off by an administrator stays.
+     * User::directoryApi() holds that rule, for LDAP too. An older FOG does
+     * not know who turned it off, so there the setting of the provider wins.
      *
      * Saves only when something actually changed, so an unchanged sign-in
      * costs no write and leaves no history row.
@@ -936,7 +936,7 @@ class OIDCFlow extends \FOG\Base\FOGBase
      * @param array $claims   the verified claims
      * @param User  $user     the account being signed in
      *
-     * @throws \Exception when the account cannot be stored
+     * @throws \Exception when the account cannot be read or stored
      * @return void
      */
     private static function _refreshProfile($provider, array $claims, $user)
@@ -955,13 +955,27 @@ class OIDCFlow extends \FOG\Base\FOGBase
             $user->set('display', $display);
             $changed = true;
         }
-        if ($api !== (string)$user->get('api')) {
+        if (!self::_keepsApiOff() && $api !== (string)$user->get('api')) {
             $user->set('api', $api);
             $changed = true;
         }
         if ($changed && !$user->save()) {
             throw new \Exception(_('The database could not be read'));
         }
+        if (self::_keepsApiOff()) {
+            // The provider itself answered, so this is always sure.
+            $user->directoryApi((bool)$api, true);
+        }
+    }
+    /**
+     * Whether core keeps API access off when an administrator turned it off.
+     * On an older FOG each sign-in writes the setting of the provider over it.
+     *
+     * @return bool
+     */
+    private static function _keepsApiOff()
+    {
+        return defined(\FOG\Items\User::class . '::SIGN_IN_KEEPS_API_OFF');
     }
     /**
      * Creates the FOG account for an identity that has none.
@@ -997,11 +1011,17 @@ class OIDCFlow extends \FOG\Base\FOGBase
             ->set('name', $username)
             ->set('display', self::_claimText($claims['name'] ?? '') ?: $username)
             ->set('authsource', OIDC::AUTH_SOURCE)
-            ->set('api', $provider->get('allowapi'))
             // Never a password anybody could type. The identity is proven by
             // the ID token, so uPass only has to be something no typed
             // password can ever match.
             ->set('password', self::getToken(64));
+        // The setting of the provider is the start value. An off here is of
+        // the sign-in, so a later one can turn it on.
+        if (self::_keepsApiOff()) {
+            $user->startDirectoryApi((bool)$provider->get('allowapi'));
+        } else {
+            $user->set('api', $provider->get('allowapi'));
+        }
         OIDCDatabase::inTransaction(
             static function () use ($user, $provider, $claims, $username) {
                 self::_insertUser($user);

@@ -26,7 +26,8 @@
  *   4. No server gets a password that it did not get before, except the
  *      server of the domain.
  *   5. API access and rights are as before. A refusal ends no right that the
- *      reference keeps.
+ *      reference keeps. No sign-in turns on API access that an administrator
+ *      turned off.
  *   6. No account gets a link to an entry of another person, unless the
  *      reference does the same.
  *
@@ -358,7 +359,7 @@ namespace {
     // A sign-in as text, without what is random.
     $asText = static function (array $result) use ($linkOf) {
         foreach ($result['users'] as &$row) {
-            unset($row['password'], $row['disabled']);
+            unset($row['password'], $row['disabled'], $row['apiOffBy']);
             ksort($row);
         }
         unset($row);
@@ -371,7 +372,7 @@ namespace {
     };
 
     $fails = [];
-    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'refused beside a past link' => 0, 'no choice, refused beside a disabled one' => 0, 'as recorded' => 0];
+    $cases = ['in before' => 0, 'refused before' => 0, 'in with a domain' => 0, 'a new account in place of a refusal' => 0, 'refused beside a past link' => 0, 'no choice, refused beside a disabled one' => 0, 'API access off by an administrator' => 0, 'as recorded' => 0];
     $n = 0;
     $fixture = __DIR__ . '/fixtures/ldap-domains-reference.txt';
     $expected = [];
@@ -381,6 +382,14 @@ namespace {
     }
     foreach (array_merge(array_keys($found), range($first, $first + $worlds - 1)) as $seed) {
         $world = is_int($seed) ? $make($seed) : $found[$seed] + ['users' => [], 'links' => [], 'pasts' => [], 'down' => []];
+        // Who turned API access off. The recorded worlds are of a FOG where each
+        // sign-in could turn it on, as it still can after an off by a sign-in.
+        // In each second world after them an administrator did it.
+        $byAdmin = is_int($seed) && $seed > 300 && $seed % 2;
+        foreach ($world['users'] as &$row) {
+            $row['apiOffBy'] = $byAdmin || $row['api'] ? '' : 'signin';
+        }
+        unset($row);
         $domains = $world['domains'] = $record ? [] : $start($world, true);
         // Whose entry an ID is. A remade entry had the other one before.
         $personOf = [];
@@ -671,6 +680,12 @@ namespace {
                         // 5.
                         foreach ($world['users'] as $id => $row) {
                             $is = $rights($now['users'][$id]);
+                            if ($byAdmin && !$row['api']) {
+                                $cases['API access off by an administrator'] += $id === $now['id'];
+                                if ($is[1]) {
+                                    $bad(5, "a sign-in turned on what an administrator turned off: $id");
+                                }
+                            }
                             if ($id !== $now['id']) {
                                 $may = [$rights($begin[$id]), $rights($was['users'][$id])];
                                 foreach ($given as $one) {

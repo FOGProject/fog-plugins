@@ -300,8 +300,10 @@ namespace {
         $is('the save fails, and nothing goes: refused, and nothing is recorded', 0 === $enter('kim') && $start === $state() && $refused('database error'));
         $saveThrows = null;
 
-        // Each read and each save under the lock fails in turn.
+        // Each read and each save under the lock fails in turn. After the lock
+        // the current core stores API access, and a failure there refuses too.
         foreach (['failAfter' => 8, 'saveFails' => 2] as $what => $least) {
+            $late = 0;
             for ($i = 0; $i < 30; $i++) {
                 $given([['role', '1']], ['2'], [], ['roles' => ['1']]);
                 $onLock = static function () use ($what, $i) {
@@ -312,9 +314,12 @@ namespace {
                 if (3 === $got && $holds(['2', '5'], ['8'])) {
                     break;
                 }
-                $is("$what $i: refused, and nothing changes", 0 === $got && $start === $state() && 1 === count(preg_grep('/was refused: /', $errorLog)));
+                $isLate = $holds(['2', '5'], ['8']) && '1' === TableUser::$rows[3]['api'];
+                $late += $isLate ? 1 : 0;
+                $is("$what $i: refused, and nothing changes", 0 === $got && ($isLate || $start === $state()) && 1 === count(preg_grep('/was refused: /', $errorLog)));
             }
             $is("$what: each one was tried", $i >= $least && $i < 30);
+            $is("$what: also the one of API access", ($old ? 0 : 1) === $late);
         }
     }
 

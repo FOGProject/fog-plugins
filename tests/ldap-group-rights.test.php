@@ -275,8 +275,20 @@ namespace {
         // Back in the group.
         $servers[1]['groups']['cn=fog-admins,ou=groups,dc=x']['member'][] = $user('nobody');
         $roleRows = [['target' => '1']];
+        $is('a sign-in took the API access', $old || 'signin' === TableUser::$rows[3]['apiOffBy']);
         $is('back in the group, the person signs in', 3 === $in('nobody', $kerberos));
         $is('and has the role and the API access', $ended(['5', '1']) && '1' === TableUser::$rows[3]['api']);
+        $roleRows = [];
+        // The same, and an administrator had turned API access off before.
+        $start(['api' => '0', 'apiOffBy' => '']);
+        $is('API access is off already: the rest ends', 0 === $in('nobody', $kerberos) && $ended() && $stopped());
+        $is('and the off stays the one of an administrator', '' === TableUser::$rows[3]['apiOffBy']);
+        $servers[1]['groups']['cn=fog-admins,ou=groups,dc=x']['member'][] = $user('nobody');
+        $roleRows = [['target' => '1']];
+        $is(
+            'back in the group, the person has the role, and API access stays off',
+            3 === $in('nobody', $kerberos) && $ended(['5', '1']) && ($old ? '1' : '0') === TableUser::$rows[3]['api']
+        );
         $roleRows = [];
 
         /*
