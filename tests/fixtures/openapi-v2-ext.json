@@ -10,7 +10,7 @@
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "joinUser": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
 "ouBase": {"maxLength":255,"type":"string"},
@@ -27,7 +27,7 @@
 "bindPwd": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "caCert": {"maxLength":255,"type":"string"},
 "description": {"type":"string"},
-"joinPwd": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"joinPwd": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "joinUser": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
 "ouBase": {"maxLength":255,"type":"string"},
@@ -60,8 +60,8 @@
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"joinPwd": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"joinPwd": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "joinUser": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
 "ouBase": {"maxLength":255,"type":"string"},
@@ -80,8 +80,8 @@
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"joinPwd": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"joinPwd": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "joinUser": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
 "ouBase": {"maxLength":255,"type":"string"},
@@ -99,10 +99,10 @@
 "createdBy": {"maxLength":40,"readOnly":true,"type":"string"},
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
-"domainId": {"type":["integer","null"]},
+"domainId": {"format":"int64","type":["integer","null"]},
 "etag": {"readOnly":true,"type":"string"},
-"groupId": {"readOnly":true,"type":["integer","null"]},
-"id": {"readOnly":true,"type":"integer"},
+"groupId": {"format":"int64","readOnly":true,"type":["integer","null"]},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
 "ou": {"maxLength":255,"type":"string"}
 },
@@ -113,7 +113,7 @@
 "additionalProperties": false,
 "properties": {
 "description": {"type":"string"},
-"domainId": {"type":["integer","null"]},
+"domainId": {"format":"int64","type":["integer","null"]},
 "name": {"maxLength":255,"type":"string"},
 "ou": {"maxLength":255,"type":"string"}
 },
@@ -139,10 +139,10 @@
 "createdBy": {"maxLength":40,"readOnly":true,"type":"string"},
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
-"domainId": {"type":["integer","null"]},
+"domainId": {"format":"int64","type":["integer","null"]},
 "etag": {"type":"string"},
-"groupId": {"readOnly":true,"type":["integer","null"]},
-"id": {"readOnly":true,"type":"integer"},
+"groupId": {"format":"int64","readOnly":true,"type":["integer","null"]},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
 "ou": {"maxLength":255,"type":"string"}
 },
@@ -154,10 +154,10 @@
 "createdBy": {"maxLength":40,"readOnly":true,"type":"string"},
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
-"domainId": {"type":["integer","null"]},
+"domainId": {"format":"int64","type":["integer","null"]},
 "etag": {"type":"string"},
-"groupId": {"readOnly":true,"type":["integer","null"]},
-"id": {"readOnly":true,"type":"integer"},
+"groupId": {"format":"int64","readOnly":true,"type":["integer","null"]},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
 "ou": {"maxLength":255,"type":"string"}
 },
@@ -171,9 +171,9 @@
 "ExtLdapGroup": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"serverId": {"type":"integer"}
+"serverId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -182,7 +182,7 @@
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":255,"type":"string"},
-"serverId": {"type":"integer"}
+"serverId": {"format":"int64","type":"integer"}
 },
 "required": ["serverId","name"],
 "type": "object"
@@ -204,9 +204,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"serverId": {"type":"integer"}
+"serverId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -214,9 +214,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"serverId": {"type":"integer"}
+"serverId": {"format":"int64","type":"integer"}
 },
 "required": ["serverId","name"],
 "type": "object"
@@ -224,10 +224,10 @@
 "ExtLdapGroupRoleAssociation": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"ldapGroupId": {"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"roleId": {"type":"integer"}
+"roleId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -235,9 +235,9 @@
 "ExtLdapGroupRoleAssociationCreate": {
 "additionalProperties": false,
 "properties": {
-"ldapGroupId": {"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"roleId": {"type":"integer"}
+"roleId": {"format":"int64","type":"integer"}
 },
 "required": ["ldapGroupId","roleId"],
 "type": "object"
@@ -259,10 +259,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"ldapGroupId": {"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"roleId": {"type":"integer"}
+"roleId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -270,10 +270,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"ldapGroupId": {"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"roleId": {"type":"integer"}
+"roleId": {"format":"int64","type":"integer"}
 },
 "required": ["name","ldapGroupId","roleId"],
 "type": "object"
@@ -289,10 +289,10 @@
 "ExtLdapGroupUserGroupAssociation": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"ldapGroupId": {"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"userGroupId": {"type":"integer"}
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -300,9 +300,9 @@
 "ExtLdapGroupUserGroupAssociationCreate": {
 "additionalProperties": false,
 "properties": {
-"ldapGroupId": {"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"userGroupId": {"type":"integer"}
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "required": ["ldapGroupId","userGroupId"],
 "type": "object"
@@ -324,10 +324,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"ldapGroupId": {"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"userGroupId": {"type":"integer"}
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -335,10 +335,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"ldapGroupId": {"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"ldapGroupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"userGroupId": {"type":"integer"}
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "required": ["name","ldapGroupId","userGroupId"],
 "type": "object"
@@ -352,10 +352,10 @@
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "etag": {"readOnly":true,"type":"string"},
 "externalId": {"maxLength":64,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"serverId": {"type":"integer"},
-"userId": {"type":"integer"}
+"serverId": {"format":"int64","type":"integer"},
+"userId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -383,9 +383,9 @@
 "domain": {"maxLength":29,"type":["string","null"]},
 "etag": {"readOnly":true,"type":"string"},
 "externalId": {"maxLength":64,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"userId": {"type":"integer"}
+"userId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -422,15 +422,15 @@
 "groupMemberAttr": {"maxLength":255,"type":"string"},
 "groupNameAttr": {"maxLength":255,"type":"string"},
 "groupSearchDn": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "isLdaps": {"type":"boolean"},
 "kerberos": {"type":"boolean"},
 "kerberosRealms": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
-"nestedDepth": {"type":"integer"},
+"nestedDepth": {"format":"int32","type":"integer"},
 "nestedGroups": {"$ref":"#/components/schemas/ExtLdapServerNestedGroups"},
 "otherHosts": {"maxLength":255,"type":"string"},
-"port": {"type":"integer"},
+"port": {"format":"int32","type":"integer"},
 "searchDn": {"type":"string"},
 "searchScope": {"$ref":"#/components/schemas/ExtLdapServerSearchScope"},
 "tlsCaCert": {"maxLength":255,"type":"string"},
@@ -459,10 +459,10 @@
 "kerberos": {"type":"boolean"},
 "kerberosRealms": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
-"nestedDepth": {"type":"integer"},
+"nestedDepth": {"format":"int32","type":"integer"},
 "nestedGroups": {"$ref":"#/components/schemas/ExtLdapServerNestedGroups"},
 "otherHosts": {"maxLength":255,"type":"string"},
-"port": {"type":"integer"},
+"port": {"format":"int32","type":"integer"},
 "searchDn": {"type":"string"},
 "searchScope": {"$ref":"#/components/schemas/ExtLdapServerSearchScope"},
 "tlsCaCert": {"maxLength":255,"type":"string"},
@@ -507,15 +507,15 @@
 "groupMemberAttr": {"maxLength":255,"type":"string"},
 "groupNameAttr": {"maxLength":255,"type":"string"},
 "groupSearchDn": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "isLdaps": {"type":"boolean"},
 "kerberos": {"type":"boolean"},
 "kerberosRealms": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
-"nestedDepth": {"type":"integer"},
+"nestedDepth": {"format":"int32","type":"integer"},
 "nestedGroups": {"$ref":"#/components/schemas/ExtLdapServerNestedGroups"},
 "otherHosts": {"maxLength":255,"type":"string"},
-"port": {"type":"integer"},
+"port": {"format":"int32","type":"integer"},
 "searchDn": {"type":"string"},
 "searchScope": {"$ref":"#/components/schemas/ExtLdapServerSearchScope"},
 "tlsCaCert": {"maxLength":255,"type":"string"},
@@ -542,15 +542,15 @@
 "groupMemberAttr": {"maxLength":255,"type":"string"},
 "groupNameAttr": {"maxLength":255,"type":"string"},
 "groupSearchDn": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "isLdaps": {"type":"boolean"},
 "kerberos": {"type":"boolean"},
 "kerberosRealms": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
-"nestedDepth": {"type":"integer"},
+"nestedDepth": {"format":"int32","type":"integer"},
 "nestedGroups": {"$ref":"#/components/schemas/ExtLdapServerNestedGroups"},
 "otherHosts": {"maxLength":255,"type":"string"},
-"port": {"type":"integer"},
+"port": {"format":"int32","type":"integer"},
 "searchDn": {"type":"string"},
 "searchScope": {"$ref":"#/components/schemas/ExtLdapServerSearchScope"},
 "tlsCaCert": {"maxLength":255,"type":"string"},
@@ -577,11 +577,11 @@
 "ExtLdapUserGrant": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"targetId": {"type":"integer"},
+"targetId": {"format":"int64","type":"integer"},
 "targetType": {"$ref":"#/components/schemas/ExtLdapUserGrantTargetType"},
-"userId": {"type":"integer"}
+"userId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -610,7 +610,7 @@
 "ExtNtfyTopic": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "serverUrl": {"maxLength":255,"type":"string"},
 "topicEndpoint": {"maxLength":255,"type":"string"}
 },
@@ -620,7 +620,7 @@
 "ExtNtfyTopicCreate": {
 "additionalProperties": false,
 "properties": {
-"credentials": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"credentials": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "serverUrl": {"maxLength":255,"type":"string"},
 "topicEndpoint": {"maxLength":255,"type":"string"}
 },
@@ -643,9 +643,9 @@
 "ExtNtfyTopicPatch": {
 "additionalProperties": false,
 "properties": {
-"credentials": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"credentials": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "serverUrl": {"maxLength":255,"type":"string"},
 "topicEndpoint": {"maxLength":255,"type":"string"}
 },
@@ -654,9 +654,9 @@
 "ExtNtfyTopicReplace": {
 "additionalProperties": false,
 "properties": {
-"credentials": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"credentials": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "serverUrl": {"maxLength":255,"type":"string"},
 "topicEndpoint": {"maxLength":255,"type":"string"}
 },
@@ -670,9 +670,9 @@
 "ExtOidcGroup": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"}
+"providerId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -681,7 +681,7 @@
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"}
+"providerId": {"format":"int64","type":"integer"}
 },
 "required": ["providerId","name"],
 "type": "object"
@@ -703,9 +703,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"}
+"providerId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -713,9 +713,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"}
+"providerId": {"format":"int64","type":"integer"}
 },
 "required": ["providerId","name"],
 "type": "object"
@@ -723,10 +723,10 @@
 "ExtOidcGroupRoleAssociation": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"roleId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"roleId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -735,8 +735,8 @@
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"roleId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"roleId": {"format":"int64","type":"integer"}
 },
 "required": ["oidcGroupId","roleId"],
 "type": "object"
@@ -758,10 +758,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"roleId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"roleId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -769,10 +769,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"roleId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"roleId": {"format":"int64","type":"integer"}
 },
 "required": ["name","oidcGroupId","roleId"],
 "type": "object"
@@ -788,10 +788,10 @@
 "ExtOidcGroupUserGroupAssociation": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"userGroupId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -800,8 +800,8 @@
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"userGroupId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "required": ["oidcGroupId","userGroupId"],
 "type": "object"
@@ -823,10 +823,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"userGroupId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -834,10 +834,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"oidcGroupId": {"type":"integer"},
-"userGroupId": {"type":"integer"}
+"oidcGroupId": {"format":"int64","type":"integer"},
+"userGroupId": {"format":"int64","type":"integer"}
 },
 "required": ["name","oidcGroupId","userGroupId"],
 "type": "object"
@@ -850,11 +850,11 @@
 "properties": {
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"},
+"providerId": {"format":"int64","type":"integer"},
 "subject": {"maxLength":255,"type":"string"},
-"userId": {"type":"integer"}
+"userId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -863,9 +863,9 @@
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"},
+"providerId": {"format":"int64","type":"integer"},
 "subject": {"maxLength":255,"type":"string"},
-"userId": {"type":"integer"}
+"userId": {"format":"int64","type":"integer"}
 },
 "required": ["providerId","subject","userId"],
 "type": "object"
@@ -888,11 +888,11 @@
 "properties": {
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"},
+"providerId": {"format":"int64","type":"integer"},
 "subject": {"maxLength":255,"type":"string"},
-"userId": {"type":"integer"}
+"userId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -901,11 +901,11 @@
 "properties": {
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"providerId": {"type":"integer"},
+"providerId": {"format":"int64","type":"integer"},
 "subject": {"maxLength":255,"type":"string"},
-"userId": {"type":"integer"}
+"userId": {"format":"int64","type":"integer"}
 },
 "required": ["name","providerId","subject","userId"],
 "type": "object"
@@ -926,7 +926,7 @@
 "etag": {"readOnly":true,"type":"string"},
 "groupClaim": {"maxLength":255,"type":"string"},
 "icon": {"maxLength":255,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "issuer": {"maxLength":255,"type":"string"},
 "jitProvision": {"type":"boolean"},
 "name": {"maxLength":255,"type":"string"},
@@ -987,7 +987,7 @@
 "etag": {"type":"string"},
 "groupClaim": {"maxLength":255,"type":"string"},
 "icon": {"maxLength":255,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "issuer": {"maxLength":255,"type":"string"},
 "jitProvision": {"type":"boolean"},
 "name": {"maxLength":255,"type":"string"},
@@ -1012,7 +1012,7 @@
 "etag": {"type":"string"},
 "groupClaim": {"maxLength":255,"type":"string"},
 "icon": {"maxLength":255,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "issuer": {"maxLength":255,"type":"string"},
 "jitProvision": {"type":"boolean"},
 "name": {"maxLength":255,"type":"string"},
@@ -1031,11 +1031,11 @@
 "ExtOidcUserGrant": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":60,"type":"string"},
-"targetId": {"type":"integer"},
+"targetId": {"format":"int64","type":"integer"},
 "targetType": {"$ref":"#/components/schemas/ExtOidcUserGrantTargetType"},
-"userId": {"type":"integer"}
+"userId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -1065,7 +1065,7 @@
 "properties": {
 "email": {"maxLength":255,"type":"string"},
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"}
 },
 "required": ["id"],
@@ -1076,7 +1076,7 @@
 "properties": {
 "email": {"maxLength":255,"type":"string"},
 "name": {"maxLength":255,"type":"string"},
-"token": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"}
+"token": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"}
 },
 "required": ["token","name","email"],
 "type": "object"
@@ -1099,9 +1099,9 @@
 "properties": {
 "email": {"maxLength":255,"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"token": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"}
+"token": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"}
 },
 "type": "object"
 },
@@ -1110,9 +1110,9 @@
 "properties": {
 "email": {"maxLength":255,"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"token": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"}
+"token": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"}
 },
 "required": ["name","email"],
 "type": "object"
@@ -1124,7 +1124,7 @@
 "ExtSlackAccount": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"}
 },
 "required": ["id"],
@@ -1134,7 +1134,7 @@
 "additionalProperties": false,
 "properties": {
 "name": {"maxLength":255,"type":"string"},
-"token": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"}
+"token": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"}
 },
 "required": ["token","name"],
 "type": "object"
@@ -1156,9 +1156,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"token": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"}
+"token": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"}
 },
 "type": "object"
 },
@@ -1166,9 +1166,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"token": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"}
+"token": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"}
 },
 "required": ["name"],
 "type": "object"
@@ -1180,10 +1180,10 @@
 "ExtSubnetGroup": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"groupId": {"type":"integer"},
-"id": {"readOnly":true,"type":"integer"},
+"groupId": {"format":"int64","type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"subnets": {"type":"string"}
+"subnets": {"maxLength":65535,"type":"string"}
 },
 "required": ["id"],
 "type": "object"
@@ -1191,9 +1191,9 @@
 "ExtSubnetGroupCreate": {
 "additionalProperties": false,
 "properties": {
-"groupId": {"type":"integer"},
+"groupId": {"format":"int64","type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"subnets": {"type":"string"}
+"subnets": {"maxLength":65535,"type":"string"}
 },
 "required": ["name","groupId","subnets"],
 "type": "object"
@@ -1215,10 +1215,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"groupId": {"type":"integer"},
-"id": {"readOnly":true,"type":"integer"},
+"groupId": {"format":"int64","type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"subnets": {"type":"string"}
+"subnets": {"maxLength":65535,"type":"string"}
 },
 "type": "object"
 },
@@ -1226,10 +1226,10 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"groupId": {"type":"integer"},
-"id": {"readOnly":true,"type":"integer"},
+"groupId": {"format":"int64","type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"},
-"subnets": {"type":"string"}
+"subnets": {"maxLength":65535,"type":"string"}
 },
 "required": ["name","groupId","subnets"],
 "type": "object"
@@ -1244,7 +1244,7 @@
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"}
 },
 "required": ["id"],
@@ -1253,9 +1253,9 @@
 "ExtWindowsKeyAssociation": {
 "properties": {
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"imageId": {"type":"integer"},
-"windowsKeyId": {"type":"integer"}
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"imageId": {"format":"int64","type":"integer"},
+"windowsKeyId": {"format":"int64","type":"integer"}
 },
 "required": ["id"],
 "type": "object"
@@ -1263,8 +1263,8 @@
 "ExtWindowsKeyAssociationCreate": {
 "additionalProperties": false,
 "properties": {
-"imageId": {"type":"integer"},
-"windowsKeyId": {"type":"integer"}
+"imageId": {"format":"int64","type":"integer"},
+"windowsKeyId": {"format":"int64","type":"integer"}
 },
 "required": ["imageId","windowsKeyId"],
 "type": "object"
@@ -1286,9 +1286,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"imageId": {"type":"integer"},
-"windowsKeyId": {"type":"integer"}
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"imageId": {"format":"int64","type":"integer"},
+"windowsKeyId": {"format":"int64","type":"integer"}
 },
 "type": "object"
 },
@@ -1296,9 +1296,9 @@
 "additionalProperties": false,
 "properties": {
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"imageId": {"type":"integer"},
-"windowsKeyId": {"type":"integer"}
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"imageId": {"format":"int64","type":"integer"},
+"windowsKeyId": {"format":"int64","type":"integer"}
 },
 "required": ["imageId","windowsKeyId"],
 "type": "object"
@@ -1311,7 +1311,7 @@
 "additionalProperties": false,
 "properties": {
 "description": {"type":"string"},
-"key": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"key": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "name": {"maxLength":255,"type":"string"}
 },
 "required": ["name","key"],
@@ -1337,8 +1337,8 @@
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"key": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"key": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "name": {"maxLength":255,"type":"string"}
 },
 "type": "object"
@@ -1350,8 +1350,8 @@
 "createdTime": {"format":"date-time","readOnly":true,"type":["string","null"]},
 "description": {"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
-"key": {"format":"password","type":"string","writeOnly":true,"x-fog-sensitive":"always"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
+"key": {"format":"password","maxLength":65535,"type":"string","writeOnly":true,"x-fog-sensitive":"always"},
 "name": {"maxLength":255,"type":"string"}
 },
 "required": ["name","description"],
@@ -1366,7 +1366,7 @@
 "broadcast": {"maxLength":16,"type":"string"},
 "description": {"type":"string"},
 "etag": {"readOnly":true,"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"}
 },
 "required": ["id"],
@@ -1401,7 +1401,7 @@
 "broadcast": {"maxLength":16,"type":"string"},
 "description": {"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"}
 },
 "type": "object"
@@ -1412,7 +1412,7 @@
 "broadcast": {"maxLength":16,"type":"string"},
 "description": {"type":"string"},
 "etag": {"type":"string"},
-"id": {"readOnly":true,"type":"integer"},
+"id": {"format":"int64","readOnly":true,"type":"integer"},
 "name": {"maxLength":255,"type":"string"}
 },
 "required": ["name","description","broadcast"],
@@ -1430,210 +1430,210 @@
 "openapi": "3.1.0",
 "paths": {
 "/ext/directory-domains": {
-"get": {"operationId":"ExtDirectoryDomain_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryDomainField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryDomainSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"baseDn":{"$ref":"#/components/schemas/TextFilter"},"bindDn":{"$ref":"#/components/schemas/TextFilter"},"caCert":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"joinUser":{"$ref":"#/components/schemas/TextFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"ouBase":{"$ref":"#/components/schemas/TextFilter"},"uri":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomainList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.view"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.view"},
+"get": {"operationId":"ExtDirectoryDomain_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryDomainField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryDomainSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"baseDn":{"$ref":"#/components/schemas/TextFilter"},"bindDn":{"$ref":"#/components/schemas/TextFilter"},"caCert":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"joinUser":{"$ref":"#/components/schemas/TextFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"ouBase":{"$ref":"#/components/schemas/TextFilter"},"uri":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomainList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.view"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.view"},
 "post": {"operationId":"ExtDirectoryDomain_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomainCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomain"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.create"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.create"}
 },
 "/ext/directory-domains/{id}": {
 "delete": {"operationId":"ExtDirectoryDomain_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.delete"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.delete"},
-"get": {"operationId":"ExtDirectoryDomain_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryDomainField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomain"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.view"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.view"},
+"get": {"operationId":"ExtDirectoryDomain_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryDomainField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomain"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.view"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.view"},
 "patch": {"operationId":"ExtDirectoryDomain_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomainPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomain"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.edit"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.edit"},
 "put": {"operationId":"ExtDirectoryDomain_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomainReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryDomain"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorydomain.edit"]}],"tags":["plugins"],"x-fog-permission":"directorydomain.edit"}
 },
 "/ext/directory-groups": {
-"get": {"operationId":"ExtDirectoryGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryGroupField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryGroupSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"domainId":{"$ref":"#/components/schemas/IntegerFilter"},"groupId":{"$ref":"#/components/schemas/IntegerFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"ou":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.view"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.view"},
+"get": {"operationId":"ExtDirectoryGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryGroupField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryGroupSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"domainId":{"$ref":"#/components/schemas/IntegerFilter"},"groupId":{"$ref":"#/components/schemas/IntegerFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"ou":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.view"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.view"},
 "post": {"operationId":"ExtDirectoryGroup_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroupCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.create"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.create"}
 },
 "/ext/directory-groups/{id}": {
 "delete": {"operationId":"ExtDirectoryGroup_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.delete"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.delete"},
-"get": {"operationId":"ExtDirectoryGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryGroupField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.view"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.view"},
+"get": {"operationId":"ExtDirectoryGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtDirectoryGroupField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.view"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.view"},
 "patch": {"operationId":"ExtDirectoryGroup_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroupPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.edit"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.edit"},
 "put": {"operationId":"ExtDirectoryGroup_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroupReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtDirectoryGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["directorygroups.edit"]}],"tags":["plugins"],"x-fog-permission":"directorygroups.edit"}
 },
 "/ext/ldap-group-role-associations": {
-"get": {"operationId":"ExtLdapGroupRoleAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"ldapGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"roleId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
+"get": {"operationId":"ExtLdapGroupRoleAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"ldapGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"roleId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
 "post": {"operationId":"ExtLdapGroupRoleAssociation_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.create"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.create"}
 },
 "/ext/ldap-group-role-associations/{id}": {
 "delete": {"operationId":"ExtLdapGroupRoleAssociation_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.delete"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.delete"},
-"get": {"operationId":"ExtLdapGroupRoleAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
+"get": {"operationId":"ExtLdapGroupRoleAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
 "patch": {"operationId":"ExtLdapGroupRoleAssociation_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.edit"},
 "put": {"operationId":"ExtLdapGroupRoleAssociation_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociationReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.edit"}
 },
 "/ext/ldap-group-user-group-associations": {
-"get": {"operationId":"ExtLdapGroupUserGroupAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"ldapGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"userGroupId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
+"get": {"operationId":"ExtLdapGroupUserGroupAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"ldapGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"userGroupId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
 "post": {"operationId":"ExtLdapGroupUserGroupAssociation_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.create"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.create"}
 },
 "/ext/ldap-group-user-group-associations/{id}": {
 "delete": {"operationId":"ExtLdapGroupUserGroupAssociation_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.delete"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.delete"},
-"get": {"operationId":"ExtLdapGroupUserGroupAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
+"get": {"operationId":"ExtLdapGroupUserGroupAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
 "patch": {"operationId":"ExtLdapGroupUserGroupAssociation_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.edit"},
 "put": {"operationId":"ExtLdapGroupUserGroupAssociation_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociationReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.edit"}
 },
 "/ext/ldap-groups": {
-"get": {"operationId":"ExtLdapGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"serverId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
+"get": {"operationId":"ExtLdapGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"serverId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
 "post": {"operationId":"ExtLdapGroup_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.create"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.create"}
 },
 "/ext/ldap-groups/{id}": {
 "delete": {"operationId":"ExtLdapGroup_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.delete"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.delete"},
-"get": {"operationId":"ExtLdapGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
+"get": {"operationId":"ExtLdapGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapGroupField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.view"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.view"},
 "patch": {"operationId":"ExtLdapGroup_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.edit"},
 "put": {"operationId":"ExtLdapGroup_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroupReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldapgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"ldapgroup.edit"}
 },
 "/ext/ldap-identities": {
-"get": {"operationId":"ExtLdapIdentity_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapIdentityField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapIdentitySortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdTime":{"$ref":"#/components/schemas/DateFilter"},"externalId":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"serverId":{"$ref":"#/components/schemas/IntegerFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapIdentityList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapidentity"}
+"get": {"operationId":"ExtLdapIdentity_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapIdentityField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapIdentitySortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdTime":{"$ref":"#/components/schemas/DateFilter"},"externalId":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"serverId":{"$ref":"#/components/schemas/IntegerFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapIdentityList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapidentity"}
 },
 "/ext/ldap-identities/{id}": {
 "delete": {"operationId":"ExtLdapIdentity_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapidentity"},
-"get": {"operationId":"ExtLdapIdentity_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapIdentityField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapIdentity"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapidentity"}
+"get": {"operationId":"ExtLdapIdentity_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapIdentityField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapIdentity"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapidentity"}
 },
 "/ext/ldap-past-links": {
-"get": {"operationId":"ExtLdapPastLink_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapPastLinkField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapPastLinkSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdTime":{"$ref":"#/components/schemas/DateFilter"},"domain":{"$ref":"#/components/schemas/TextFilter"},"externalId":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapPastLinkList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldappastlink"}
+"get": {"operationId":"ExtLdapPastLink_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapPastLinkField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapPastLinkSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdTime":{"$ref":"#/components/schemas/DateFilter"},"domain":{"$ref":"#/components/schemas/TextFilter"},"externalId":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapPastLinkList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldappastlink"}
 },
 "/ext/ldap-past-links/{id}": {
 "delete": {"operationId":"ExtLdapPastLink_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldappastlink"},
-"get": {"operationId":"ExtLdapPastLink_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapPastLinkField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapPastLink"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldappastlink"}
+"get": {"operationId":"ExtLdapPastLink_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapPastLinkField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapPastLink"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldappastlink"}
 },
 "/ext/ldap-servers": {
-"get": {"operationId":"ExtLdapServer_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"address":{"$ref":"#/components/schemas/TextFilter"},"allowApi":{"$ref":"#/components/schemas/BooleanFilter"},"bindDn":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"displayNameAttr":{"$ref":"#/components/schemas/TextFilter"},"displayNameOn":{"$ref":"#/components/schemas/BooleanFilter"},"domain":{"$ref":"#/components/schemas/TextFilter"},"groupMemberAttr":{"$ref":"#/components/schemas/TextFilter"},"groupNameAttr":{"$ref":"#/components/schemas/TextFilter"},"groupSearchDn":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"isLdaps":{"$ref":"#/components/schemas/BooleanFilter"},"kerberos":{"$ref":"#/components/schemas/BooleanFilter"},"kerberosRealms":{"$ref":"#/components/schemas/TextFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"nestedDepth":{"$ref":"#/components/schemas/IntegerFilter"},"nestedGroups":{"$ref":"#/components/schemas/TextFilter"},"otherHosts":{"$ref":"#/components/schemas/TextFilter"},"port":{"$ref":"#/components/schemas/IntegerFilter"},"searchDn":{"$ref":"#/components/schemas/TextFilter"},"searchScope":{"$ref":"#/components/schemas/NameFilter"},"tlsCaCert":{"$ref":"#/components/schemas/TextFilter"},"tlsVerify":{"$ref":"#/components/schemas/TextFilter"},"useGroupMatch":{"$ref":"#/components/schemas/BooleanFilter"},"userNameAttr":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.view"]}],"tags":["plugins"],"x-fog-permission":"ldap.view"},
+"get": {"operationId":"ExtLdapServer_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"address":{"$ref":"#/components/schemas/TextFilter"},"allowApi":{"$ref":"#/components/schemas/BooleanFilter"},"bindDn":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"displayNameAttr":{"$ref":"#/components/schemas/TextFilter"},"displayNameOn":{"$ref":"#/components/schemas/BooleanFilter"},"domain":{"$ref":"#/components/schemas/TextFilter"},"groupMemberAttr":{"$ref":"#/components/schemas/TextFilter"},"groupNameAttr":{"$ref":"#/components/schemas/TextFilter"},"groupSearchDn":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"isLdaps":{"$ref":"#/components/schemas/BooleanFilter"},"kerberos":{"$ref":"#/components/schemas/BooleanFilter"},"kerberosRealms":{"$ref":"#/components/schemas/TextFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"nestedDepth":{"$ref":"#/components/schemas/IntegerFilter"},"nestedGroups":{"$ref":"#/components/schemas/TextFilter"},"otherHosts":{"$ref":"#/components/schemas/TextFilter"},"port":{"$ref":"#/components/schemas/IntegerFilter"},"searchDn":{"$ref":"#/components/schemas/TextFilter"},"searchScope":{"$ref":"#/components/schemas/NameFilter"},"tlsCaCert":{"$ref":"#/components/schemas/TextFilter"},"tlsVerify":{"$ref":"#/components/schemas/TextFilter"},"useGroupMatch":{"$ref":"#/components/schemas/BooleanFilter"},"userNameAttr":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.view"]}],"tags":["plugins"],"x-fog-permission":"ldap.view"},
 "post": {"operationId":"ExtLdapServer_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServer"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.create"]}],"tags":["plugins"],"x-fog-permission":"ldap.create"}
 },
 "/ext/ldap-servers/{id}": {
 "delete": {"operationId":"ExtLdapServer_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.delete"]}],"tags":["plugins"],"x-fog-permission":"ldap.delete"},
-"get": {"operationId":"ExtLdapServer_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServer"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.view"]}],"tags":["plugins"],"x-fog-permission":"ldap.view"},
+"get": {"operationId":"ExtLdapServer_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapServerField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServer"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.view"]}],"tags":["plugins"],"x-fog-permission":"ldap.view"},
 "patch": {"operationId":"ExtLdapServer_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServer"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.edit"]}],"tags":["plugins"],"x-fog-permission":"ldap.edit"},
 "put": {"operationId":"ExtLdapServer_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServerReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapServer"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ldap.edit"]}],"tags":["plugins"],"x-fog-permission":"ldap.edit"}
 },
 "/ext/ldap-user-grants": {
-"get": {"operationId":"ExtLdapUserGrant_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapUserGrantField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapUserGrantSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"targetId":{"$ref":"#/components/schemas/IntegerFilter"},"targetType":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapUserGrantList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapusergrant"}
+"get": {"operationId":"ExtLdapUserGrant_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapUserGrantField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtLdapUserGrantSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"targetId":{"$ref":"#/components/schemas/IntegerFilter"},"targetType":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapUserGrantList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapusergrant"}
 },
 "/ext/ldap-user-grants/{id}": {
 "delete": {"operationId":"ExtLdapUserGrant_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapusergrant"},
-"get": {"operationId":"ExtLdapUserGrant_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapUserGrantField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapUserGrant"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapusergrant"}
+"get": {"operationId":"ExtLdapUserGrant_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtLdapUserGrantField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtLdapUserGrant"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.ldapusergrant"}
 },
 "/ext/ntfy-topics": {
-"get": {"operationId":"ExtNtfyTopic_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtNtfyTopicField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtNtfyTopicSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"serverUrl":{"$ref":"#/components/schemas/TextFilter"},"topicEndpoint":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopicList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.view"]}],"tags":["plugins"],"x-fog-permission":"ntfy.view"},
+"get": {"operationId":"ExtNtfyTopic_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtNtfyTopicField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtNtfyTopicSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"serverUrl":{"$ref":"#/components/schemas/TextFilter"},"topicEndpoint":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopicList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.view"]}],"tags":["plugins"],"x-fog-permission":"ntfy.view"},
 "post": {"operationId":"ExtNtfyTopic_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopicCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopic"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.create"]}],"tags":["plugins"],"x-fog-permission":"ntfy.create"}
 },
 "/ext/ntfy-topics/{id}": {
 "delete": {"operationId":"ExtNtfyTopic_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.delete"]}],"tags":["plugins"],"x-fog-permission":"ntfy.delete"},
-"get": {"operationId":"ExtNtfyTopic_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtNtfyTopicField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopic"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.view"]}],"tags":["plugins"],"x-fog-permission":"ntfy.view"},
+"get": {"operationId":"ExtNtfyTopic_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtNtfyTopicField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopic"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.view"]}],"tags":["plugins"],"x-fog-permission":"ntfy.view"},
 "patch": {"operationId":"ExtNtfyTopic_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopicPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopic"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.edit"]}],"tags":["plugins"],"x-fog-permission":"ntfy.edit"},
 "put": {"operationId":"ExtNtfyTopic_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopicReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtNtfyTopic"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["ntfy.edit"]}],"tags":["plugins"],"x-fog-permission":"ntfy.edit"}
 },
 "/ext/oidc-group-role-associations": {
-"get": {"operationId":"ExtOidcGroupRoleAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"oidcGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"roleId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
+"get": {"operationId":"ExtOidcGroupRoleAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"oidcGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"roleId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
 "post": {"operationId":"ExtOidcGroupRoleAssociation_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.create"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.create"}
 },
 "/ext/oidc-group-role-associations/{id}": {
 "delete": {"operationId":"ExtOidcGroupRoleAssociation_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.delete"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.delete"},
-"get": {"operationId":"ExtOidcGroupRoleAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
+"get": {"operationId":"ExtOidcGroupRoleAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
 "patch": {"operationId":"ExtOidcGroupRoleAssociation_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.edit"},
 "put": {"operationId":"ExtOidcGroupRoleAssociation_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociationReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupRoleAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.edit"}
 },
 "/ext/oidc-group-user-group-associations": {
-"get": {"operationId":"ExtOidcGroupUserGroupAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"oidcGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"userGroupId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
+"get": {"operationId":"ExtOidcGroupUserGroupAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"oidcGroupId":{"$ref":"#/components/schemas/IntegerFilter"},"userGroupId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
 "post": {"operationId":"ExtOidcGroupUserGroupAssociation_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.create"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.create"}
 },
 "/ext/oidc-group-user-group-associations/{id}": {
 "delete": {"operationId":"ExtOidcGroupUserGroupAssociation_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.delete"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.delete"},
-"get": {"operationId":"ExtOidcGroupUserGroupAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
+"get": {"operationId":"ExtOidcGroupUserGroupAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
 "patch": {"operationId":"ExtOidcGroupUserGroupAssociation_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.edit"},
 "put": {"operationId":"ExtOidcGroupUserGroupAssociation_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociationReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupUserGroupAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.edit"}
 },
 "/ext/oidc-groups": {
-"get": {"operationId":"ExtOidcGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"providerId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
+"get": {"operationId":"ExtOidcGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"providerId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
 "post": {"operationId":"ExtOidcGroup_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.create"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.create"}
 },
 "/ext/oidc-groups/{id}": {
 "delete": {"operationId":"ExtOidcGroup_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.delete"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.delete"},
-"get": {"operationId":"ExtOidcGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
+"get": {"operationId":"ExtOidcGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcGroupField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.view"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.view"},
 "patch": {"operationId":"ExtOidcGroup_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.edit"},
 "put": {"operationId":"ExtOidcGroup_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroupReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidcgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"oidcgroup.edit"}
 },
 "/ext/oidc-identities": {
-"get": {"operationId":"ExtOidcIdentity_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcIdentityField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcIdentitySortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdTime":{"$ref":"#/components/schemas/DateFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"providerId":{"$ref":"#/components/schemas/IntegerFilter"},"subject":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentityList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"},
+"get": {"operationId":"ExtOidcIdentity_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcIdentityField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcIdentitySortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdTime":{"$ref":"#/components/schemas/DateFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"providerId":{"$ref":"#/components/schemas/IntegerFilter"},"subject":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentityList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"},
 "post": {"operationId":"ExtOidcIdentity_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentityCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentity"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"}
 },
 "/ext/oidc-identities/{id}": {
 "delete": {"operationId":"ExtOidcIdentity_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"},
-"get": {"operationId":"ExtOidcIdentity_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcIdentityField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentity"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"},
+"get": {"operationId":"ExtOidcIdentity_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcIdentityField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentity"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"},
 "patch": {"operationId":"ExtOidcIdentity_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentityPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentity"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"},
 "put": {"operationId":"ExtOidcIdentity_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentityReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcIdentity"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcidentity"}
 },
 "/ext/oidc-providers": {
-"get": {"operationId":"ExtOidcProvider_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcProviderField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcProviderSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"allowApi":{"$ref":"#/components/schemas/BooleanFilter"},"autoRedirect":{"$ref":"#/components/schemas/BooleanFilter"},"clientId":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"enabled":{"$ref":"#/components/schemas/BooleanFilter"},"groupClaim":{"$ref":"#/components/schemas/TextFilter"},"icon":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"issuer":{"$ref":"#/components/schemas/TextFilter"},"jitProvision":{"$ref":"#/components/schemas/BooleanFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"otherHosts":{"$ref":"#/components/schemas/TextFilter"},"scopes":{"$ref":"#/components/schemas/TextFilter"},"singleLogout":{"$ref":"#/components/schemas/BooleanFilter"},"userClaim":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProviderList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.view"]}],"tags":["plugins"],"x-fog-permission":"oidc.view"},
+"get": {"operationId":"ExtOidcProvider_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcProviderField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcProviderSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"allowApi":{"$ref":"#/components/schemas/BooleanFilter"},"autoRedirect":{"$ref":"#/components/schemas/BooleanFilter"},"clientId":{"$ref":"#/components/schemas/TextFilter"},"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"enabled":{"$ref":"#/components/schemas/BooleanFilter"},"groupClaim":{"$ref":"#/components/schemas/TextFilter"},"icon":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"issuer":{"$ref":"#/components/schemas/TextFilter"},"jitProvision":{"$ref":"#/components/schemas/BooleanFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"otherHosts":{"$ref":"#/components/schemas/TextFilter"},"scopes":{"$ref":"#/components/schemas/TextFilter"},"singleLogout":{"$ref":"#/components/schemas/BooleanFilter"},"userClaim":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProviderList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.view"]}],"tags":["plugins"],"x-fog-permission":"oidc.view"},
 "post": {"operationId":"ExtOidcProvider_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProviderCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProvider"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.create"]}],"tags":["plugins"],"x-fog-permission":"oidc.create"}
 },
 "/ext/oidc-providers/{id}": {
 "delete": {"operationId":"ExtOidcProvider_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.delete"]}],"tags":["plugins"],"x-fog-permission":"oidc.delete"},
-"get": {"operationId":"ExtOidcProvider_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcProviderField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProvider"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.view"]}],"tags":["plugins"],"x-fog-permission":"oidc.view"},
+"get": {"operationId":"ExtOidcProvider_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcProviderField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProvider"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.view"]}],"tags":["plugins"],"x-fog-permission":"oidc.view"},
 "patch": {"operationId":"ExtOidcProvider_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProviderPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProvider"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.edit"]}],"tags":["plugins"],"x-fog-permission":"oidc.edit"},
 "put": {"operationId":"ExtOidcProvider_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProviderReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcProvider"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["oidc.edit"]}],"tags":["plugins"],"x-fog-permission":"oidc.edit"}
 },
 "/ext/oidc-user-grants": {
-"get": {"operationId":"ExtOidcUserGrant_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcUserGrantField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcUserGrantSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"targetId":{"$ref":"#/components/schemas/IntegerFilter"},"targetType":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcUserGrantList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcusergrant"}
+"get": {"operationId":"ExtOidcUserGrant_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcUserGrantField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtOidcUserGrantSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"targetId":{"$ref":"#/components/schemas/IntegerFilter"},"targetType":{"$ref":"#/components/schemas/TextFilter"},"userId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcUserGrantList"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcusergrant"}
 },
 "/ext/oidc-user-grants/{id}": {
 "delete": {"operationId":"ExtOidcUserGrant_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcusergrant"},
-"get": {"operationId":"ExtOidcUserGrant_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcUserGrantField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcUserGrant"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcusergrant"}
+"get": {"operationId":"ExtOidcUserGrant_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtOidcUserGrantField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtOidcUserGrant"}}}}},"security":[{"bearerAuth":[]}],"tags":["plugins"],"x-fog-permission":"adminonly.oidcusergrant"}
 },
 "/ext/pushbullet-accounts": {
-"get": {"operationId":"ExtPushbulletAccount_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtPushbulletAccountField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtPushbulletAccountSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"email":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccountList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.view"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.view"},
+"get": {"operationId":"ExtPushbulletAccount_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtPushbulletAccountField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtPushbulletAccountSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"email":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccountList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.view"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.view"},
 "post": {"operationId":"ExtPushbulletAccount_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccountCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.create"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.create"}
 },
 "/ext/pushbullet-accounts/{id}": {
 "delete": {"operationId":"ExtPushbulletAccount_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.delete"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.delete"},
-"get": {"operationId":"ExtPushbulletAccount_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtPushbulletAccountField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.view"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.view"},
+"get": {"operationId":"ExtPushbulletAccount_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtPushbulletAccountField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.view"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.view"},
 "patch": {"operationId":"ExtPushbulletAccount_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccountPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.edit"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.edit"},
 "put": {"operationId":"ExtPushbulletAccount_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccountReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtPushbulletAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["pushbullet.edit"]}],"tags":["plugins"],"x-fog-permission":"pushbullet.edit"}
 },
 "/ext/slack-accounts": {
-"get": {"operationId":"ExtSlackAccount_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSlackAccountField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtSlackAccountSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccountList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.view"]}],"tags":["plugins"],"x-fog-permission":"slack.view"},
+"get": {"operationId":"ExtSlackAccount_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSlackAccountField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtSlackAccountSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccountList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.view"]}],"tags":["plugins"],"x-fog-permission":"slack.view"},
 "post": {"operationId":"ExtSlackAccount_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccountCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.create"]}],"tags":["plugins"],"x-fog-permission":"slack.create"}
 },
 "/ext/slack-accounts/{id}": {
 "delete": {"operationId":"ExtSlackAccount_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.delete"]}],"tags":["plugins"],"x-fog-permission":"slack.delete"},
-"get": {"operationId":"ExtSlackAccount_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSlackAccountField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.view"]}],"tags":["plugins"],"x-fog-permission":"slack.view"},
+"get": {"operationId":"ExtSlackAccount_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSlackAccountField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.view"]}],"tags":["plugins"],"x-fog-permission":"slack.view"},
 "patch": {"operationId":"ExtSlackAccount_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccountPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.edit"]}],"tags":["plugins"],"x-fog-permission":"slack.edit"},
 "put": {"operationId":"ExtSlackAccount_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccountReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSlackAccount"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["slack.edit"]}],"tags":["plugins"],"x-fog-permission":"slack.edit"}
 },
 "/ext/subnet-groups": {
-"get": {"operationId":"ExtSubnetGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSubnetGroupField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtSubnetGroupSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"groupId":{"$ref":"#/components/schemas/IntegerFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"subnets":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.view"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.view"},
+"get": {"operationId":"ExtSubnetGroup_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSubnetGroupField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtSubnetGroupSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"groupId":{"$ref":"#/components/schemas/IntegerFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"},"subnets":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroupList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.view"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.view"},
 "post": {"operationId":"ExtSubnetGroup_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroupCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.create"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.create"}
 },
 "/ext/subnet-groups/{id}": {
 "delete": {"operationId":"ExtSubnetGroup_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.delete"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.delete"},
-"get": {"operationId":"ExtSubnetGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSubnetGroupField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.view"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.view"},
+"get": {"operationId":"ExtSubnetGroup_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtSubnetGroupField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.view"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.view"},
 "patch": {"operationId":"ExtSubnetGroup_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroupPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.edit"},
 "put": {"operationId":"ExtSubnetGroup_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroupReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtSubnetGroup"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["subnetgroup.edit"]}],"tags":["plugins"],"x-fog-permission":"subnetgroup.edit"}
 },
 "/ext/windows-key-associations": {
-"get": {"operationId":"ExtWindowsKeyAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"imageId":{"$ref":"#/components/schemas/IntegerFilter"},"windowsKeyId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
+"get": {"operationId":"ExtWindowsKeyAssociation_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"id":{"$ref":"#/components/schemas/IntegerFilter"},"imageId":{"$ref":"#/components/schemas/IntegerFilter"},"windowsKeyId":{"$ref":"#/components/schemas/IntegerFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
 "post": {"operationId":"ExtWindowsKeyAssociation_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.create"]}],"tags":["plugins"],"x-fog-permission":"windowskey.create"}
 },
 "/ext/windows-key-associations/{id}": {
 "delete": {"operationId":"ExtWindowsKeyAssociation_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.delete"]}],"tags":["plugins"],"x-fog-permission":"windowskey.delete"},
-"get": {"operationId":"ExtWindowsKeyAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
+"get": {"operationId":"ExtWindowsKeyAssociation_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
 "patch": {"operationId":"ExtWindowsKeyAssociation_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.edit"]}],"tags":["plugins"],"x-fog-permission":"windowskey.edit"},
 "put": {"operationId":"ExtWindowsKeyAssociation_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociationReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyAssociation"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.edit"]}],"tags":["plugins"],"x-fog-permission":"windowskey.edit"}
 },
 "/ext/windows-keys": {
-"get": {"operationId":"ExtWindowsKey_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeySortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
+"get": {"operationId":"ExtWindowsKey_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeySortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"createdBy":{"$ref":"#/components/schemas/TextFilter"},"createdTime":{"$ref":"#/components/schemas/DateFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
 "post": {"operationId":"ExtWindowsKey_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKey"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.create"]}],"tags":["plugins"],"x-fog-permission":"windowskey.create"}
 },
 "/ext/windows-keys/{id}": {
 "delete": {"operationId":"ExtWindowsKey_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.delete"]}],"tags":["plugins"],"x-fog-permission":"windowskey.delete"},
-"get": {"operationId":"ExtWindowsKey_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKey"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
+"get": {"operationId":"ExtWindowsKey_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWindowsKeyField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKey"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.view"]}],"tags":["plugins"],"x-fog-permission":"windowskey.view"},
 "patch": {"operationId":"ExtWindowsKey_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKey"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.edit"]}],"tags":["plugins"],"x-fog-permission":"windowskey.edit"},
 "put": {"operationId":"ExtWindowsKey_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKeyReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWindowsKey"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["windowskey.edit"]}],"tags":["plugins"],"x-fog-permission":"windowskey.edit"}
 },
 "/ext/wol-broadcasts": {
-"get": {"operationId":"ExtWolBroadcast_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWolBroadcastField"},"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtWolBroadcastSortField"},"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"broadcast":{"$ref":"#/components/schemas/TextFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcastList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.view"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.view"},
+"get": {"operationId":"ExtWolBroadcast_List","parameters":[{"$ref":"#/components/parameters/Limit"},{"$ref":"#/components/parameters/Cursor"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWolBroadcastField"},"maxItems":100,"type":"array"},"style":"form"},{"explode":false,"in":"query","name":"sort","schema":{"items":{"$ref":"#/components/schemas/ExtWolBroadcastSortField"},"maxItems":5,"type":"array"},"style":"form"},{"explode":true,"in":"query","name":"filter","schema":{"additionalProperties":false,"properties":{"broadcast":{"$ref":"#/components/schemas/TextFilter"},"description":{"$ref":"#/components/schemas/TextFilter"},"id":{"$ref":"#/components/schemas/IntegerFilter"},"name":{"$ref":"#/components/schemas/TextFilter"}},"type":"object"},"style":"deepObject"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcastList"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.view"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.view"},
 "post": {"operationId":"ExtWolBroadcast_Create","parameters":[{"$ref":"#/components/parameters/IdempotencyKey"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcastCreate"}}},"required":true},"responses":{"201":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcast"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.create"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.create"}
 },
 "/ext/wol-broadcasts/{id}": {
 "delete": {"operationId":"ExtWolBroadcast_Delete","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"responses":{"204":{}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.delete"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.delete"},
-"get": {"operationId":"ExtWolBroadcast_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWolBroadcastField"},"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcast"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.view"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.view"},
+"get": {"operationId":"ExtWolBroadcast_Get","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfNoneMatch"},{"explode":false,"in":"query","name":"fields","schema":{"items":{"$ref":"#/components/schemas/ExtWolBroadcastField"},"maxItems":100,"type":"array"},"style":"form"}],"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcast"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.view"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.view"},
 "patch": {"operationId":"ExtWolBroadcast_Patch","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcastPatch"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcast"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.edit"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.edit"},
 "put": {"operationId":"ExtWolBroadcast_Replace","parameters":[{"$ref":"#/components/parameters/Id"},{"$ref":"#/components/parameters/IfMatch"}],"requestBody":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcastReplace"}}},"required":true},"responses":{"200":{"content":{"application/json":{"schema":{"$ref":"#/components/schemas/ExtWolBroadcast"}}}}},"security":[{"bearerAuth":[]},{"clientCredentials":["wolbroadcast.edit"]}],"tags":["plugins"],"x-fog-permission":"wolbroadcast.edit"}
 }

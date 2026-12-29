@@ -47,7 +47,7 @@ class TaskstateeditManagement extends \FOG\Base\FOGPage
         ];
         $this->attributes = [
             [],
-            ['width' => 5]
+            []
         ];
     }
     /**
