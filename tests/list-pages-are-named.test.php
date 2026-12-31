@@ -7,6 +7,9 @@
  * page with the first: "List All Oidcs", "List All Windowskeys". A node is
  * listed when its menu hook adds it to the search pages.
  *
+ * The Delete selected button of a list counts its rows by the node name,
+ * "Delete 2 windowskeys", unless the list script gives a noun (#108).
+ *
  * Usage: php tests/list-pages-are-named.test.php
  * Exit status 0 = pass, 1 = fail.
  */
@@ -36,6 +39,18 @@ foreach ((array)glob(dirname(__DIR__) . '/*/src/Hooks/*.php') as $file) {
 }
 if ($listed < 1) {
     $fails[] = 'no plugin hook adds a search page: this test reads the wrong place';
+}
+$scripts = (array)glob(dirname(__DIR__) . '/*/js/fog.*.list.js');
+foreach ($scripts as $script) {
+    $js = (string)file_get_contents($script);
+    if (false !== strpos($js, '$.registerListPage(')
+        && !preg_match('/\bnoun: \'\w/', $js)
+    ) {
+        $fails[] = basename($script) . ' gives the delete button no noun';
+    }
+}
+if (count($scripts) < 15) {
+    $fails[] = 'found ' . count($scripts) . ' list scripts, expected at least 15';
 }
 foreach ($fails as $fail) {
     echo "FAIL: $fail\n";

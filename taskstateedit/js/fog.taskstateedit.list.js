@@ -21,6 +21,8 @@
                 },
                 targets: 1
             }
-        ]
+        ],
+        // The node is 'taskstateedit' (#108).
+        noun: 'task state'
     });
 })(jQuery);

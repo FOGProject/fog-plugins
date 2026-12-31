@@ -24,6 +24,8 @@
                 responsivePriority: 0,
                 targets: 1
             }
-        ]
+        ],
+        // The node is 'oidcgroup' (#108).
+        noun: 'provider group'
     });
 })(jQuery);

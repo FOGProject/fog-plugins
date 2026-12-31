@@ -15,6 +15,8 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'windowskey' (#108).
+        noun: 'Windows key'
     });
 })(jQuery);
