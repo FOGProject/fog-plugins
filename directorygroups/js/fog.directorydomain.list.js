@@ -13,6 +13,8 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'directorydomain' (#108).
+        noun: 'domain'
     });
 })(jQuery);

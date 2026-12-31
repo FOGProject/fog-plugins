@@ -14,7 +14,9 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'ldap' (#108).
+        noun: 'LDAP server'
     });
 
     // The create modal asks for the display name attribute only while display

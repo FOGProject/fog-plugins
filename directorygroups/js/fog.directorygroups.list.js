@@ -13,6 +13,8 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'directorygroups' (#108).
+        noun: 'OU'
     });
 })(jQuery);

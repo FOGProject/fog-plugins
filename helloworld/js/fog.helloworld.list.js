@@ -23,6 +23,8 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'helloworld' (#108).
+        noun: 'Hello World item'
     });
 })(jQuery);

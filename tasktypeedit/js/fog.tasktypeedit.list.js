@@ -14,6 +14,8 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'tasktypeedit' (#108).
+        noun: 'task type'
     });
 })(jQuery);

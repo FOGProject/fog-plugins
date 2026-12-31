@@ -13,6 +13,8 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'wolbroadcast' (#108).
+        noun: 'broadcast'
     });
 })(jQuery);

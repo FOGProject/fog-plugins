@@ -14,6 +14,8 @@
                 responsivePriority: -1,
                 targets: 0
             }
-        ]
+        ],
+        // The node is 'subnetgroup' (#108).
+        noun: 'subnet group'
     });
 })(jQuery);

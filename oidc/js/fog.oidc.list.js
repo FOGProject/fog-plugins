@@ -33,6 +33,8 @@
                 },
                 targets: 2
             }
-        ]
+        ],
+        // The node is 'oidc' (#108).
+        noun: 'OpenID Connect provider'
     });
 })(jQuery);

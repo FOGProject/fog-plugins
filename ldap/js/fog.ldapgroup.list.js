@@ -17,6 +17,8 @@
                 responsivePriority: 0,
                 targets: 1
             }
-        ]
+        ],
+        // The node is 'ldapgroup' (#108).
+        noun: 'LDAP group'
     });
 })(jQuery);
